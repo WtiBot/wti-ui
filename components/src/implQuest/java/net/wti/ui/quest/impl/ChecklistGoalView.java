@@ -21,6 +21,8 @@ import java.util.function.Consumer;
  * only changed membership, wording or explicit expansion changes rebuild the layout. */
 final class ChecklistGoalView extends Table {
     private final Consumer<String> complete;
+    private final Runnable stateChanged;
+    private String nextKey;
     private final Map<String, CheckBox> boxes = new LinkedHashMap<>();
     private final Map<String, ChecklistSnapshot.Entry> entries = new LinkedHashMap<>();
     private final Map<String, Boolean> branches = new LinkedHashMap<>();
@@ -35,8 +37,8 @@ final class ChecklistGoalView extends Table {
     private boolean expanded = true, pending, loading, retryShown;
     private String error;
 
-    ChecklistGoalView(final Skin skin, final Consumer<String> complete) {
-        super(skin); this.complete = complete;
+    ChecklistGoalView(final Skin skin, final Consumer<String> complete, final Runnable stateChanged) {
+        super(skin); this.complete = complete; this.stateChanged = stateChanged;
         normalStyle = skin.get(CheckBox.CheckBoxStyle.class);
         waitingStyle = new CheckBox.CheckBoxStyle(normalStyle);
         // Disable interaction while preserving acknowledged content contrast, rather than dimming every task.
@@ -52,6 +54,31 @@ final class ChecklistGoalView extends Table {
     void setLoading(final boolean value) { loading = value; render(); }
     void setError(final String value) { error = value; render(); }
     boolean isExpanded() { return expanded; }
+
+    boolean isPending() { return pending; }
+    boolean failedToLoad() { return snapshot == null && error != null; }
+    boolean awaitsSnapshot() { return snapshot == null && error == null; }
+
+    String firstEligibleRow() {
+        for (final Map.Entry<String, CheckBox> row : boxes.entrySet()) {
+            if (!row.getValue().isDisabled()) return row.getKey();
+        }
+        return null;
+    }
+
+    void markNext(final String key) {
+        if (java.util.Objects.equals(nextKey, key)) return;
+        final String previous = nextKey;
+        nextKey = key;
+        if (boxes.containsKey(previous)) updateTitle(previous);
+        if (key != null) updateTitle(key);
+    }
+
+    private void updateTitle(final String key) {
+        final int quantity = entries.get(key).getQuantity();
+        boxes.get(key).setText((key.equals(nextKey) ? "Up next: " : "") + titles.get(key)
+                + (quantity > 1 ? " x " + quantity : ""));
+    }
 
     private void render() {
         final List<String> next = new ArrayList<>();
@@ -168,7 +195,7 @@ final class ChecklistGoalView extends Table {
                 final CheckBox box = row.getValue();
                 final CheckBox.CheckBoxStyle style = (pending || loading) && !entry.isComplete() ? waitingStyle : normalStyle;
                 if (box.getStyle() != style) box.setStyle(style);
-                box.setText(titles.get(row.getKey()) + (entry.getQuantity() > 1 ? " x " + entry.getQuantity() : ""));
+                updateTitle(row.getKey());
                 box.setChecked(entry.isComplete());
                 final boolean active = entry.getStatus() == null || entry.getStatus() == QuestStatus.ACTIVE;
                 box.setDisabled(loading || complete == null || pending || entry.isComplete()
@@ -183,6 +210,7 @@ final class ChecklistGoalView extends Table {
             }
         }
         status.setText(error != null ? error : pending ? "Saving..." : loading && snapshot != null ? "Refreshing..." : "");
+        stateChanged.run();
     }
 
     private TextButton button(final String title, final String name, final Runnable action) {

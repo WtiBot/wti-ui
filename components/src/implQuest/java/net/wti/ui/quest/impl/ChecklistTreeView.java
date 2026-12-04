@@ -18,10 +18,18 @@ import java.util.function.Consumer;
 public final class ChecklistTreeView extends Table {
     private final Map<String, ChecklistGoalView> goals = new LinkedHashMap<>();
     private final Consumer<String> complete;
-    private boolean loading, fixedOrder;
+    private boolean loading, fixedOrder, waitingForAck;
+    private final Consumer<String> guidance;
 
     public ChecklistTreeView(final Skin skin, final Consumer<String> complete) {
+        this(skin, complete, null);
+    }
+
+    /** Marks the first enabled task checkbox in rendered order. Guidance receives loading, saving
+     * or empty text when no row can be recommended. The completion callback remains the only action. */
+    public ChecklistTreeView(final Skin skin, final Consumer<String> complete, final Consumer<String> guidance) {
         super(skin);
+        this.guidance = guidance;
         this.complete = complete;
         top().left();
     }
@@ -30,6 +38,7 @@ public final class ChecklistTreeView extends Table {
     public void setLoading(final boolean value) {
         loading = value;
         for (final ChecklistGoalView goal : goals.values()) goal.setLoading(loading);
+        updateGuidance();
     }
 
     /** Reserve every configured row before async reads. Reapplying the same order is a no-op. */
@@ -45,11 +54,12 @@ public final class ChecklistTreeView extends Table {
         final Map<String, ChecklistGoalView> arranged = new LinkedHashMap<>();
         for (final String identity : order) {
             ChecklistGoalView goal = goals.get(identity);
-            if (goal == null) { goal = new ChecklistGoalView(getSkin(), complete); goal.setLoading(loading); }
+            if (goal == null) { goal = new ChecklistGoalView(getSkin(), complete, this::updateGuidance); goal.setLoading(loading); }
             arranged.put(identity, goal);
         }
         goals.clear(); goals.putAll(arranged); clearChildren();
         for (final ChecklistGoalView goal : goals.values()) add(goal).growX().padBottom(16).row();
+        updateGuidance();
         if (focused != null && focused.getStage() == stage) stage.setKeyboardFocus(focused);
     }
 
@@ -59,7 +69,7 @@ public final class ChecklistTreeView extends Table {
         ChecklistGoalView goal = goals.get(identity);
         if (goal == null) {
             if (fixedOrder) throw new IllegalArgumentException("Goal is outside the configured order");
-            goal = new ChecklistGoalView(getSkin(), complete); goal.setLoading(loading); goals.put(identity, goal);
+            goal = new ChecklistGoalView(getSkin(), complete, this::updateGuidance); goal.setLoading(loading); goals.put(identity, goal);
             add(goal).growX().padBottom(16).row();
         }
         goal.setSnapshot(snapshot);
@@ -73,6 +83,33 @@ public final class ChecklistTreeView extends Table {
     public void setError(final String identity, final String error) {
         final ChecklistGoalView goal = goals.get(identity);
         if (goal != null) { goal.setError(error); }
+    }
+
+    /** Native recovery can project a tentative check before the server acknowledges it. */
+    public void setWaitingForAcknowledgment(final boolean waiting) {
+        waitingForAck = waiting;
+        updateGuidance();
+    }
+
+    private void updateGuidance() {
+        if (guidance == null) return;
+        boolean pending = waitingForAck;
+        for (final ChecklistGoalView goal : goals.values()) pending |= goal.isPending();
+        boolean unresolved = loading;
+        boolean found = false;
+        boolean failedToLoad = false;
+        for (final ChecklistGoalView goal : goals.values()) {
+            failedToLoad |= goal.failedToLoad();
+            String key = null;
+            if (!found && !pending && !unresolved) {
+                unresolved = goal.awaitsSnapshot();
+                if (!unresolved) key = goal.firstEligibleRow();
+            }
+            goal.markNext(key);
+            found |= key != null;
+        }
+        guidance.accept(pending ? "Saving..." : unresolved ? "Loading tasks..."
+                : found || failedToLoad ? "" : "No eligible task.");
     }
 
     public boolean hasGoal(final String identity) { return goals.containsKey(identity); }

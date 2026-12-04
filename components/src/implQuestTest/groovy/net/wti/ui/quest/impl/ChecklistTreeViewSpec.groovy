@@ -43,6 +43,52 @@ class ChecklistTreeViewSpec extends Specification {
     static java.util.List actors(Group group) { group.children.toList().collectMany { [it] + (it instanceof Group ? actors(it) : []) } }
     CheckBox checkbox(String key) { actors(view).find { it instanceof CheckBox && it.name == 'task:' + key + '-child' } }
 
+    def 'up next uses the same checkbox and waits for acknowledged completion'() {
+        given:
+        String guidance
+        view = new ChecklistTreeView(skin, { intents << it }, { guidance = it })
+        view.setGoalOrder(['a', 'b'])
+        view.setGoal('b', snapshot('b'))
+        expect:
+        guidance == 'Loading tasks...'
+        !checkbox('b').text.toString().startsWith('Up next')
+        when:
+        view.setGoal('a', snapshot('a'))
+        def first = checkbox('a')
+        then:
+        first.text.toString().startsWith('Up next: ')
+        when:
+        first.fire(new ChangeListener.ChangeEvent())
+        then:
+        guidance == 'Saving...'
+        intents == ['a-task']
+        !first.checked && !checkbox('b').text.toString().startsWith('Up next')
+        when:
+        view.setGoal('a', snapshot('a', true))
+        view.setPending('a', false)
+        then:
+        checkbox('a').is(first) && first.checked
+        checkbox('b').text.toString().startsWith('Up next: ')
+    }
+
+    def 'unavailable goal shows the retry instruction without announcing an empty checklist'() {
+        given:
+        String guidance
+        view = new ChecklistTreeView(skin, { intents << it }, { guidance = it })
+        view.setGoalOrder(['a'])
+        when:
+        view.setError('a', 'Could not load. Retry.')
+        then:
+        guidance == ''
+        actors(view).any { it instanceof Label && it.text.toString() == 'Could not load. Retry.' }
+        when:
+        view.setGoal('a', snapshot('a'))
+        view.setError('a', null)
+        then:
+        checkbox('a').text.toString().startsWith('Up next: ')
+        intents.empty
+    }
+
     def 'saving failure and acknowledgment update the same visible task actors'() {
         given:
         skin.get(CheckBox.CheckBoxStyle).fontColor = com.badlogic.gdx.graphics.Color.WHITE
