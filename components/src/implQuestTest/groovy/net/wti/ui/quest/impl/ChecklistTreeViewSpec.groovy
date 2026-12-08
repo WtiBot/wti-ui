@@ -61,12 +61,14 @@ class ChecklistTreeViewSpec extends Specification {
         first.fire(new ChangeListener.ChangeEvent())
         then:
         guidance == 'Saving...'
+        !actors(view).any { it instanceof Label && it.text.toString() == 'Saving...' }
         intents == ['a-task']
         !first.checked && !checkbox('b').text.toString().startsWith('Up next')
         when:
         view.setGoal('a', snapshot('a', true))
         view.setPending('a', false)
         then:
+        guidance == ''
         checkbox('a').is(first) && first.checked
         checkbox('b').text.toString().startsWith('Up next: ')
     }

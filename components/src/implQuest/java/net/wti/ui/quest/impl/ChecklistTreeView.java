@@ -54,7 +54,7 @@ public final class ChecklistTreeView extends Table {
         final Map<String, ChecklistGoalView> arranged = new LinkedHashMap<>();
         for (final String identity : order) {
             ChecklistGoalView goal = goals.get(identity);
-            if (goal == null) { goal = new ChecklistGoalView(getSkin(), complete, this::updateGuidance); goal.setLoading(loading); }
+            if (goal == null) { goal = newGoal(); }
             arranged.put(identity, goal);
         }
         goals.clear(); goals.putAll(arranged); clearChildren();
@@ -69,10 +69,17 @@ public final class ChecklistTreeView extends Table {
         ChecklistGoalView goal = goals.get(identity);
         if (goal == null) {
             if (fixedOrder) throw new IllegalArgumentException("Goal is outside the configured order");
-            goal = new ChecklistGoalView(getSkin(), complete, this::updateGuidance); goal.setLoading(loading); goals.put(identity, goal);
+            goal = newGoal(); goals.put(identity, goal);
             add(goal).growX().padBottom(16).row();
         }
         goal.setSnapshot(snapshot);
+    }
+
+    private ChecklistGoalView newGoal() {
+        final ChecklistGoalView goal = new ChecklistGoalView(getSkin(), complete,
+                guidance == null ? null : this::updateGuidance);
+        goal.setLoading(loading);
+        return goal;
     }
 
     public void setPending(final String identity, final boolean pending) {

@@ -21,7 +21,7 @@ import java.util.function.Consumer;
  * only changed membership, wording or explicit expansion changes rebuild the layout. */
 final class ChecklistGoalView extends Table {
     private final Consumer<String> complete;
-    private final Runnable stateChanged;
+    private final Runnable updateGuidance;
     private String nextKey;
     private final Map<String, CheckBox> boxes = new LinkedHashMap<>();
     private final Map<String, ChecklistSnapshot.Entry> entries = new LinkedHashMap<>();
@@ -37,8 +37,8 @@ final class ChecklistGoalView extends Table {
     private boolean expanded = true, pending, loading, retryShown;
     private String error;
 
-    ChecklistGoalView(final Skin skin, final Consumer<String> complete, final Runnable stateChanged) {
-        super(skin); this.complete = complete; this.stateChanged = stateChanged;
+    ChecklistGoalView(final Skin skin, final Consumer<String> complete, final Runnable updateGuidance) {
+        super(skin); this.complete = complete; this.updateGuidance = updateGuidance;
         normalStyle = skin.get(CheckBox.CheckBoxStyle.class);
         waitingStyle = new CheckBox.CheckBoxStyle(normalStyle);
         // Disable interaction while preserving acknowledged content contrast, rather than dimming every task.
@@ -209,8 +209,10 @@ final class ChecklistGoalView extends Table {
                 retry.setDisabled(!visible || loading || pending || complete == null);
             }
         }
-        status.setText(error != null ? error : pending ? "Saving..." : loading && snapshot != null ? "Refreshing..." : "");
-        stateChanged.run();
+        // Keep the card's save indicator only when there is no board-level guidance.
+        final String saving = updateGuidance == null ? "Saving..." : "";
+        status.setText(error != null ? error : pending ? saving : loading && snapshot != null ? "Refreshing..." : "");
+        if (updateGuidance != null) updateGuidance.run();
     }
 
     private TextButton button(final String title, final String name, final Runnable action) {
