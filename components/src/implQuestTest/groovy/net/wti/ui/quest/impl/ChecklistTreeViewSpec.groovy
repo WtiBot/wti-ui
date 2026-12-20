@@ -2,6 +2,7 @@ package net.wti.ui.quest.impl
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Graphics
+import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
@@ -387,6 +388,7 @@ class ChecklistTreeViewSpec extends Specification {
             }
         }
         def stage = new Stage(viewport, Stub(Batch))
+        def scope = new net.wti.ui.controls.focus.KeyboardFocusScope(stage)
         def label = skin.get(Label.LabelStyle)
         skin.add('default', new TextField.TextFieldStyle(label.font, Color.WHITE, null, null, null))
         skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(label, null))
@@ -400,6 +402,7 @@ class ChecklistTreeViewSpec extends Specification {
         view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [child], true))
         def pane = new ScrollPane(view, skin)
         pane.setScrollingDisabled(true, false)
+        pane.setSize(800, 220)
         stage.addActor(pane)
         def open = view.findActor('open:task:child')
         stage.setKeyboardFocus(open)
@@ -409,13 +412,20 @@ class ChecklistTreeViewSpec extends Specification {
 
         then:
         1 * notes.load('packing', 'child-member', _) >> { root, member, done ->
-            def saved = (1..4).collect { new ChecklistTreeView.NoteItem("n$it", it, "Saved $it") }
-            done.accept(new ChecklistTreeView.NoteResult(4L, saved, null))
+            def saved = (1..16).collect { new ChecklistTreeView.NoteItem("n$it", it, "Saved $it") }
+            done.accept(new ChecklistTreeView.NoteResult(16L, saved, null))
         }
 
         when:
         def fourth = view.findActor('quest-saved-note:n4')
-        fourth.fire(new ChangeListener.ChangeEvent())
+        stage.setKeyboardFocus(fourth)
+        pane.validate()
+        pane.scrollY = view.height - fourth.localToAscendantCoordinates(view, new Vector2(0, fourth.height)).y
+        pane.updateVisualScroll()
+        pane.layout()
+        assert Math.abs(fourth.localToStageCoordinates(new Vector2(0, fourth.height)).y - pane.height) <= 1
+        stage.keyDown(Input.Keys.F2)
+        stage.keyUp(Input.Keys.F2)
         def edit = view.findActor('quest-note-edit')
         edit.text = 'Unsent fourth draft'
         def actions = ['Save', 'Cancel', 'Delete note'].collect { view.findActor(it) }
@@ -425,8 +435,6 @@ class ChecklistTreeViewSpec extends Specification {
         [800, 640].each { width ->
             pane.setSize(width, 220)
             pane.validate()
-            pane.scrollY = pane.maxY
-            pane.updateVisualScroll()
             pane.layout()
             assert pane.getScrollY() > 0
             def top = edit.localToStageCoordinates(new Vector2(0, edit.height)).y
@@ -442,13 +450,18 @@ class ChecklistTreeViewSpec extends Specification {
         }
 
         when:
-        actions.last().fire(new ChangeListener.ChangeEvent())
-        def dismiss = actors(view).find { it instanceof TextButton && it.text.toString() == 'Cancel' }
-        dismiss.fire(new ChangeListener.ChangeEvent())
+        stage.keyDown(Input.Keys.F8)
+        stage.keyUp(Input.Keys.F8)
+        assert stage.keyboardFocus.text.toString() == 'Delete note'
+        stage.keyDown(Input.Keys.ESCAPE)
+        stage.keyUp(Input.Keys.ESCAPE)
+        pane.validate()
+        pane.layout()
 
         then:
         stage.keyboardFocus.is(edit)
         !edit.disabled && edit.text == 'Unsent fourth draft'
+        view.findActor('Save').localToStageCoordinates(new Vector2(0, 48)).y <= pane.height
         0 * notes._
 
         when:
@@ -462,7 +475,18 @@ class ChecklistTreeViewSpec extends Specification {
         intents.empty
         0 * notes._
 
+        when:
+        stage.setKeyboardFocus(view.findActor('quest-saved-note:n1'))
+        stage.keyDown(Input.Keys.SHIFT_LEFT)
+        stage.keyDown(Input.Keys.TAB)
+        stage.keyUp(Input.Keys.TAB)
+        stage.keyUp(Input.Keys.SHIFT_LEFT)
+
+        then:
+        stage.keyboardFocus.name == 'Reload notes'
+
         cleanup:
+        scope?.dispose()
         stage?.dispose()
         Gdx.graphics = previousGraphics
     }
