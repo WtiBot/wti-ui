@@ -4,6 +4,7 @@ import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
+import com.badlogic.gdx.scenes.scene2d.utils.FocusListener;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -20,6 +21,18 @@ public final class VerticalWheelScope implements AutoCloseable {
 
     private final ScrollPane viewport;
     private final Map<Actor, Surface> surfaces = new IdentityHashMap<>();
+    private final FocusListener scrollFocus = new FocusListener() {
+        @Override
+        public void scrollFocusChanged(FocusEvent event, Actor actor, boolean focused) {
+            // A nested ScrollPane asks for scroll focus on touchDown. Veto only that
+            // transfer, leaving the actual click, keyboard focus and dragging alone.
+            final Actor next = event.getRelatedActor();
+            if (!focused && actor == viewport && next instanceof ScrollPane
+                    && surfaces.containsKey(next) && next.isDescendantOf(viewport)) {
+                event.cancel();
+            }
+        }
+    };
     private final InputListener wheel = new InputListener() {
         @Override
         public boolean scrolled(InputEvent event, float x, float y, float amountX, float amountY) {
@@ -31,10 +44,13 @@ public final class VerticalWheelScope implements AutoCloseable {
     public VerticalWheelScope(ScrollPane viewport) {
         this.viewport = Objects.requireNonNull(viewport, "viewport");
         viewport.addCaptureListener(wheel);
+        viewport.addListener(scrollFocus);
     }
 
     /**
      * Register a clipped surface. Call the returned removal action when the view is disposed/replaced.
+     * While registered, a nested ScrollPane cannot take scroll focus from the viewport,
+     * even via an explicit Stage.setScrollFocus call.
      * Test rendered overflow, not cursor position or whether this particular delta can move the view.
      */
     public Runnable register(Actor actor, BooleanSupplier hasVerticalRange, DoubleConsumer scrollBy) {
@@ -74,6 +90,7 @@ public final class VerticalWheelScope implements AutoCloseable {
     @Override
     public void close() {
         viewport.removeCaptureListener(wheel);
+        viewport.removeListener(scrollFocus);
         surfaces.clear();
     }
 

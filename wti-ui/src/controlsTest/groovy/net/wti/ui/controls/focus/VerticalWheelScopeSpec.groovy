@@ -3,6 +3,7 @@ package net.wti.ui.controls.focus
 import com.badlogic.gdx.Application
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Graphics
+import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
@@ -14,12 +15,14 @@ import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.TextArea
 import com.badlogic.gdx.scenes.scene2d.ui.TextField
+import com.badlogic.gdx.scenes.scene2d.utils.BaseDrawable
 import com.badlogic.gdx.utils.viewport.ScreenViewport
 import spock.lang.Specification
 
 class VerticalWheelScopeSpec extends Specification {
     private final Application previousApp = Gdx.app
     private final Graphics previousGraphics = Gdx.graphics
+    private final Input previousInput = Gdx.input
     private Stage stage
     private ScrollPane outer
     private ScrollPane inner
@@ -30,6 +33,7 @@ class VerticalWheelScopeSpec extends Specification {
     def setup() {
         Gdx.app = Stub(Application) { getType() >> Application.ApplicationType.HeadlessDesktop }
         Gdx.graphics = Stub(Graphics) { getWidth() >> 800; getHeight() >> 600 }
+        Gdx.input = Stub(Input)
         def viewport = new ScreenViewport() {
             @Override void update(int width, int height, boolean center) {
                 setWorldSize(width, height)
@@ -55,6 +59,7 @@ class VerticalWheelScopeSpec extends Specification {
         def style = new TextField.TextFieldStyle(font(), Color.WHITE, null, null, null)
         editor = new TextArea('Keep this selection while the editor changes height.', style)
         editor.setPrefRows(4)
+        editor.setOnscreenKeyboard({ visible -> } as TextField.OnscreenKeyboard)
         inner = new ScrollPane(editor, new ScrollPane.ScrollPaneStyle())
         inner.setScrollingDisabled(true, false)
         inner.setBounds(20, (50 - page.y) as float, 160, 36)
@@ -76,6 +81,7 @@ class VerticalWheelScopeSpec extends Specification {
         stage?.dispose()
         Gdx.app = previousApp
         Gdx.graphics = previousGraphics
+        Gdx.input = previousInput
     }
 
     def 'a fitting editor yields to its parent and an overflowing one retains both limits'() {
@@ -128,6 +134,88 @@ class VerticalWheelScopeSpec extends Specification {
         then:
         outer.getScrollY() < 200
         stage.scrollFocus.is(outer)
+    }
+
+    def 'wheel immediately after a click routes by current range (height=#height)'() {
+        given:
+        inner.height = height
+        inner.validate()
+        assert stage.hit(35, 65, true).is(editor)
+        stage.keyboardFocus = null
+
+        when: 'click without another hover or mouse movement'
+        stage.touchDown(35, 535, 0, 0)
+        stage.touchUp(35, 535, 0, 0)
+        editor.setSelection(0, 4)
+        int caret = editor.cursorPosition
+        stage.scrolled(1, 1)
+
+        then:
+        stage.keyboardFocus.is(editor)
+        stage.scrollFocus.is(outer)
+        editor.selection == 'Keep'
+        editor.cursorPosition == caret
+        outer.getScrollX() > 0
+        (outer.getScrollY() > 200) == fits
+        inner.getScrollY() == (fits ? 0 : 18)
+
+        where:
+        height | fits
+        90     | true
+        36     | false
+    }
+
+    def 'the inner scrollbar still receives the drag while the viewport owns wheel focus'() {
+        given:
+        inner.style = new ScrollPane.ScrollPaneStyle(vScrollKnob: new BaseDrawable(minWidth: 8, minHeight: 8))
+        inner.setFadeScrollBars(false)
+        inner.validate()
+        // The knob starts at the top right of the 160 x 36 pane at stage (20, 50).
+        stage.mouseMoved(176, 518)
+
+        when:
+        stage.touchDown(176, 518, 0, 0)
+        stage.touchDragged(176, 530, 0)
+        stage.touchUp(176, 530, 0, 0)
+
+        then:
+        inner.getScrollY() > 0
+        outer.getScrollY() == 200
+        stage.scrollFocus.is(outer)
+        stage.keyboardFocus.is(editor)
+    }
+
+    def 'the focus guard releases unrelated, unregistered and detached panes'() {
+        given:
+        def sibling = new ScrollPane(new Group(), new ScrollPane.ScrollPaneStyle())
+        outer.actor.addActor(sibling)
+
+        expect:
+        stage.setScrollFocus(sibling)
+
+        when:
+        stage.scrollFocus = outer
+        unregister.run()
+
+        then:
+        stage.setScrollFocus(inner)
+
+        when:
+        stage.scrollFocus = outer
+        scope.register(inner, { true }, { ignored -> })
+        inner.remove()
+        stage.addActor(inner)
+
+        then:
+        stage.setScrollFocus(inner)
+
+        when:
+        outer.actor.addActor(inner)
+        stage.scrollFocus = outer
+        scope.close()
+
+        then:
+        stage.setScrollFocus(inner)
     }
 
     def 'mixed input routes only the horizontal remainder to a capable parent (horizontal=#horizontal)'() {
