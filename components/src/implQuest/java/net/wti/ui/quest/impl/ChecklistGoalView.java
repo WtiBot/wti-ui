@@ -99,6 +99,9 @@ final class ChecklistGoalView extends Table {
         }
         authoringAdd = add;
         authoringDraft = draft;
+        if (draft != null) {
+            expanded = true;
+        }
         layoutPreservingFocus(retainMatchingRows(snapshot));
         updateState();
     }
@@ -230,11 +233,7 @@ final class ChecklistGoalView extends Table {
             add(placeholder).growX().minWidth(0).minHeight(48).row();
         } else if (snapshot.getChildren().isEmpty()) {
             add(task(snapshot.getRoot(),false,retainedRows)).growX().minWidth(0).minHeight(48);
-            if (authoringAdd != null) {
-                add(authoringAdd).size(36).right().padRight(4);
-            } else if (authoringDraft != null) {
-                add().width(36).padRight(4);
-            }
+            addAuthoringSlot(this);
             row();
             if (authoringDraft != null) {
                 add(authoringDraft).colspan(2).growX().minWidth(0).padLeft(12).row();
@@ -251,7 +250,11 @@ final class ChecklistGoalView extends Table {
             });
             toggle.getLabel().setWrap(true);
             add(toggle).growX().minWidth(0).minHeight(48);
-            count = new Label("", getSkin()); add(count).padLeft(12).row();
+            count = new Label("", getSkin());
+            final Table trailing = new Table(getSkin());
+            trailing.add(count);
+            addAuthoringSlot(trailing);
+            add(trailing).padLeft(12).row();
             if (expanded) add(members(retainedRows)).colspan(2).growX().minWidth(0).padLeft(12).row();
             retry = button("Finish goal", "finish:" + snapshot.getRoot().getDefinitionKey(), () -> {
                 pending = true; updateState(); complete.accept(snapshot.getRoot().getLiveKey());
@@ -260,6 +263,12 @@ final class ChecklistGoalView extends Table {
             retryCell = add(retry).colspan(2).height(0).minWidth(48).left(); row();
         }
         add(status).colspan(2).growX().minWidth(0).minHeight(24).padLeft(12).row();
+    }
+
+    private void addAuthoringSlot(final Table row) {
+        if (authoringAdd != null || authoringDraft != null) {
+            row.add(authoringAdd).size(140, 48).padRight(4);
+        }
     }
 
     private Table members(final Map<String, ChecklistNoteRow> retainedRows) {
@@ -311,8 +320,6 @@ final class ChecklistGoalView extends Table {
         }
         if (authoringDraft != null) {
             body.add(authoringDraft).growX().minWidth(0).padTop(4).row();
-        } else if (authoringAdd != null) {
-            body.add(authoringAdd).size(36).right().pad(4, 0, 0, 4).row();
         }
         return body;
     }

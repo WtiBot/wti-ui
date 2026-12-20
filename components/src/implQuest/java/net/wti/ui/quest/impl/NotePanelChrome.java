@@ -10,20 +10,18 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextArea;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
-import net.wti.ui.api.GlyphConstants;
 
 /** Compact presentation only. The composer owns the draft, transport, and acknowledgement. */
 final class NotePanelChrome {
-    private final Table detail, form;
+    private final Table detail, form, strip;
     private final TextArea body;
     private final Label status;
     private final TextButton unfold;
     private final Button reload;
     private final Button save, cancel, closePanel;
     private boolean editing;
-    private final Cell<Button> saveSlot, cancelSlot, trashSlot;
-    private Button editSave, editCancel, editTrash;
-    private final Cell<Table> formSlot;
+    private final Cell<Button> saveSlot, cancelSlot;
+    private final Cell<Table> formSlot, stripSlot;
     private final Cell<Label> statusSlot;
 
     NotePanelChrome(final Table detail, final TextArea body, final Label status, final Runnable submit,
@@ -32,20 +30,20 @@ final class NotePanelChrome {
         this.detail=detail; this.body=body; this.status=status;
         final Skin skin=detail.getSkin();
         form=new Table(skin);
-        final Table strip=new Table(skin);
+        strip=new Table(skin);
         // The host currently presents an LTR interface and exposes no layout direction.
         strip.left().padLeft(12);
-        unfold=icon(skin,GlyphConstants.GLYPH_EXPAND,"Add note","note-pane-add",()->{
+        unfold=icon(skin,"+ Note","Add note","note-pane-add",()->{
             showForm(true);controls.run();
         });
         reload=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.RELOAD,"Reload notes",refresh);
         save=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,"Save",submit);
         cancel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel",cancelDraft);
         closePanel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Close subquest",close);
-        saveSlot=strip.add((Button)null);cancelSlot=strip.add((Button)null);trashSlot=strip.add((Button)null);
-        strip.add(unfold).minSize(48);
+        saveSlot=strip.add((Button)null);cancelSlot=strip.add((Button)null);
+        strip.add(unfold).size(96,48);
         strip.add(reload).minSize(48);
-        detail.add(strip).growX().minWidth(0).row();
+        stripSlot=detail.add(strip).growX().minWidth(0);detail.row();
         formSlot=detail.add((Table)null).growX().minWidth(0);detail.row();
         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
 
@@ -80,16 +78,23 @@ final class NotePanelChrome {
         }
     }
 
-    void editButtons(Button save, Button cancel, Button trash) {
-        editSave=save;editCancel=cancel;editTrash=trash;
-        refreshToolbar();
+    Table editor(TextArea edit, Button commit, Button dismiss, Button trash) {
+        final Table editor=new Table(detail.getSkin());
+        editor.setName("quest-note-editor");
+        final Table actions=new Table(detail.getSkin());
+        actions.add(commit).size(48);
+        actions.add(dismiss).size(48);
+        actions.add(trash).size(48);
+        editor.add(actions).left().padLeft(4).row();
+        editor.add(edit).growX().minWidth(0).minHeight(80).row();
+        return editor;
     }
 
     private void refreshToolbar() {
         final boolean adding = formSlot.getActor()!=null;
-        setControl(saveSlot, adding ? save : editSave);
-        setControl(cancelSlot, adding ? cancel : editing ? editCancel : closePanel);
-        setControl(trashSlot, adding ? null : editTrash);
+        stripSlot.setActor(editing ? null : strip);
+        setControl(saveSlot, adding ? save : null);
+        setControl(cancelSlot, adding ? cancel : closePanel);
         detail.invalidateHierarchy();
     }
 

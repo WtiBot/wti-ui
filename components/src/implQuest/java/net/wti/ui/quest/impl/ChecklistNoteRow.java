@@ -490,7 +490,7 @@ final class ChecklistNoteRow extends Table {
                     if (claimMenu == null) {
                         panel.add(edit).growX().minWidth(0).minHeight(80).row();
                     } else {
-                        noteSlot.setActor(edit).minHeight(80);
+                        if (chrome==null) noteSlot.setActor(edit).minHeight(80);
                         installEditorKeys();
                     }
                 }
@@ -503,11 +503,11 @@ final class ChecklistNoteRow extends Table {
                     trash=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.TRASH,"Delete note",()->{
                         if(active==this && !loading && !retryOnly && !conflict) form(true);
                     });
-                    chrome.editButtons(commit,cancel,trash);
+                    noteSlot.setActor(chrome.editor(edit,commit,cancel,trash)).minHeight(80);
                 } else {
                     if(chrome!=null) {
                         cancel=button("Cancel",this::cancelDelete);
-                        chrome.editButtons(null,null,null);
+                        noteSlot.setActor(edit).minHeight(80);
                         commit.addListener(new InputListener() {
                             @Override public boolean keyDown(InputEvent event,int key) {
                                 if (key==Input.Keys.ESCAPE) cancelDelete();
@@ -586,7 +586,6 @@ final class ChecklistNoteRow extends Table {
                     if ("Waiting for save…".contentEquals(status.getText())) setStatus("");
                     if(result.error==null&&operation.equals(result.operation)){
                         clearEditorFocus();
-                        if(chrome!=null) chrome.editButtons(null,null,null);
                         active=null;install(result);
                         setStatus(chrome!=null?"":delete?"Note deleted":"Note updated");
                     }else{
@@ -608,7 +607,6 @@ final class ChecklistNoteRow extends Table {
                     noteSlot.setActor(savedText).minHeight(Value.minHeight);
                     noteSlot.getTable().invalidateHierarchy();
                 }
-                if(chrome!=null)chrome.editButtons(null,null,null);
                 final boolean requiresReload=conflict||retryOnly;
                 edit=null;commit=cancel=null;trash=null;id=pendingText=null;
                 delete=retryOnly=conflict=false;
