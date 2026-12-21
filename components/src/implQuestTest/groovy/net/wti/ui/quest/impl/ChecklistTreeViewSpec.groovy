@@ -522,6 +522,51 @@ class ChecklistTreeViewSpec extends Specification {
         Gdx.graphics = previousGraphics
     }
 
+    def 'the disclosure retains the same row and a dirty editor stays open during a scoped refresh'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def notes = Mock(ChecklistTreeView.Notes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        def row = new ChecklistSnapshot.Entry('one', 'live-one', 'one', null, 1, null, false, false, 'member')
+        view.setGoalOrder(['g','active'])
+        view.setGoal('g', new ChecklistSnapshot(snapshot('g').root, [row], true))
+        view.setGoal('active', snapshot('active'))
+        def link = new TextButton('Archived...', skin)
+        stage.addActor(view)
+        def title = view.findActor('goal:g')
+
+        expect:
+        view.setGoalHeader('g', link, true)
+        !view.findActor('goal:g')
+        view.findActor('goal:active')
+        view.children.peek() == link
+        view.setGoalHeader('g', link, false)
+        view.findActor('goal:g').is(title)
+
+        when:
+        view.findActor('open:task:one').fire(new ChangeListener.ChangeEvent())
+        view.findActor('note-pane-add').fire(new ChangeListener.ChangeEvent())
+        def input = view.findActor('quest-note-text')
+        input.text = 'draft'
+        input.fire(new ChangeListener.ChangeEvent())
+        view.reloadOpenNotes('other','member')
+        view.reloadOpenNotes('g','member')
+
+        then:
+        2 * notes.load('g','member',_) >> { root, member, done ->
+            done.accept(new ChecklistTreeView.NoteResult(1L, [], null))
+        }
+        0 * notes.load(_,_,_)
+        !view.setGoalHeader('g', link, true)
+        input.text == 'draft'
+        input.stage == stage
+
+        cleanup:
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
+
     def 'a blocked switch keeps the new note and its recovery action until reload'() {
         given:
         def previousGraphics = Gdx.graphics

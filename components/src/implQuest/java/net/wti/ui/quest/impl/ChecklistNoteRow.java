@@ -197,6 +197,10 @@ final class ChecklistNoteRow extends Table {
         return currentComposer == null || currentComposer.mayLeave();
     }
 
+    boolean matches(String root, String member) {
+        return this.root.equals(root) && member != null && member.equals(this.member);
+    }
+
     boolean reloadIfOpen() {
         if (!editorShown) return false;
         if (currentComposer!=null) currentComposer.refresh();

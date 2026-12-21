@@ -148,6 +148,18 @@ final class ChecklistGoalView extends Table {
     }
     void setLoading(final boolean value) { loading = value; render(); }
     void setError(final String value) { error = value; render(); }
+    boolean mayFold() {
+        if (authoringDraft != null || !memberDrafts.isEmpty()) {
+            return false;
+        }
+        for (final ChecklistNoteRow row : actionRows.values()) {
+            if (!row.mayLeave()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     boolean isExpanded() { return expanded; }
 
     private void render() { render(null); }
@@ -268,11 +280,8 @@ final class ChecklistGoalView extends Table {
             }
         } else {
             toggle = button("", "goal:" + snapshot.getRoot().getDefinitionKey(), () -> {
-                if (expanded) {
-                    if (authoringDraft != null || !memberDrafts.isEmpty()) {
-                        return;
-                    }
-                    for (final ChecklistNoteRow row : actionRows.values()) if (!row.mayLeave()) return;
+                if (expanded && !mayFold()) {
+                    return;
                 }
                 expanded = !expanded; rebuild();
             });
