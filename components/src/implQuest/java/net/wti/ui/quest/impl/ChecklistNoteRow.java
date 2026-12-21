@@ -383,6 +383,10 @@ final class ChecklistNoteRow extends Table {
 
         void install(ChecklistTreeView.NoteResult result) {
             revision=result.revision;count=result.notes.size();
+            final Stage stage = chrome == null ? null : getStage();
+            final Actor focused = stage == null ? null : stage.getKeyboardFocus();
+            final String previous = focused instanceof NoteSummaryButton && focused.isDescendantOf(saved)
+                    ? focused.getName() : null;
             saved.clearChildren();
             if (chrome==null) saved.add(label("Saved notes")).growX().minWidth(0).row();
             if (count == 0) {
@@ -435,8 +439,11 @@ final class ChecklistNoteRow extends Table {
                 }
             }
             saved.invalidateHierarchy();
-            if(chrome!=null && getStage()!=null && getStage().getKeyboardFocus()==null && count>0)
-                getStage().setKeyboardFocus(saved.findActor("quest-saved-note:"+result.notes.get(0).id));
+            if (stage != null && stage.getKeyboardFocus() == null && count > 0) {
+                final Actor restored = previous == null ? null : saved.findActor(previous);
+                stage.setKeyboardFocus(restored != null ? restored
+                        : saved.findActor("quest-saved-note:" + result.notes.get(0).id));
+            }
         }
         void controls() {
             exit.setText(body.getText().isEmpty()?"Close":"Discard changes");

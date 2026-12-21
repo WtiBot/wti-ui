@@ -612,8 +612,10 @@ class ChecklistTreeViewSpec extends Specification {
         def scope = new net.wti.ui.controls.focus.KeyboardFocusScope(stage)
         def notes = Mock(ChecklistTreeView.Notes)
         view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
-        def row = new ChecklistSnapshot.Entry('one', 'live-one', 'One', null, 1, null, false, false, 'one')
-        view.setGoal('g', new ChecklistSnapshot(snapshot('g').root, [row], true))
+        def rows = ['one', 'two'].collect { id ->
+            new ChecklistSnapshot.Entry(id, 'live-' + id, id, null, 1, null, false, false, id)
+        }
+        view.setGoal('g', new ChecklistSnapshot(snapshot('g').root, rows, true))
         view.setSize(640, 480)
         stage.addActor(view)
         def click = { name -> view.findActor(name).fire(new ChangeListener.ChangeEvent()) }
@@ -631,7 +633,7 @@ class ChecklistTreeViewSpec extends Specification {
 
         then:
         1 * notes.load('g', 'one', _) >> { root, member, done ->
-            done.accept(new ChecklistTreeView.NoteResult(1L, [older], null))
+            done.accept(new ChecklistTreeView.NoteResult(1L, first ? [] : [older], null))
         }
         1 * notes.append('g', 'one', 1L, _, 'My draft', _) >> { root, member, rev, id, text, done ->
             pending.id = id
@@ -639,23 +641,24 @@ class ChecklistTreeViewSpec extends Specification {
         }
 
         when:
-        if (moved) {
-            stage.setKeyboardFocus(view.findActor('open:task:one'))
+        if (destination) {
+            stage.setKeyboardFocus(view.findActor(destination))
         }
         def created = new ChecklistTreeView.NoteItem(pending.id, 2L, 'My draft')
         def other = new ChecklistTreeView.NoteItem('other', 3L, 'Concurrent note')
-        pending.done.accept(new ChecklistTreeView.NoteResult(3L, [other, created, older], null, pending.id))
+        def returned = first ? [created] : [other, created, older]
+        pending.done.accept(new ChecklistTreeView.NoteResult(3L, returned, null, pending.id))
         view.validate()
 
         then:
-        stage.keyboardFocus?.name == (moved ? 'open:task:one' : 'quest-saved-note:' + pending.id)
+        stage.keyboardFocus?.name == (destination ?: 'quest-saved-note:' + pending.id)
 
         when:
         stage.keyDown(Input.Keys.TAB)
         stage.keyUp(Input.Keys.TAB)
 
         then:
-        moved || stage.keyboardFocus.name == 'quest-saved-note:older'
+        destination != null || stage.keyboardFocus.name == (first ? 'task:two' : 'quest-saved-note:older')
 
         cleanup:
         scope?.dispose()
@@ -663,10 +666,12 @@ class ChecklistTreeViewSpec extends Specification {
         Gdx.graphics = previousGraphics
 
         where:
-        origin            | moved
-        'quest-note-text' | false
-        'Save'            | false
-        'Save'            | true
+        origin            | first | destination
+        'quest-note-text' | true  | null
+        'quest-note-text' | false | null
+        'Save'            | false | null
+        'Save'            | false | 'open:task:one'
+        'quest-note-text' | false | 'quest-saved-note:older'
     }
 
     def 'a blocked switch keeps the new note and its recovery action until reload'() {
