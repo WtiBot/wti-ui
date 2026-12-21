@@ -567,6 +567,44 @@ class ChecklistTreeViewSpec extends Specification {
         Gdx.graphics = previousGraphics
     }
 
+    def 'a late read and a pending edit each coalesce posted updates until notes can reload'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def requests = []
+        def notes = Stub(ChecklistTreeView.Notes) {
+            load('g','one',_) >> { key, member, done -> requests << done }
+        }
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        def row = new ChecklistSnapshot.Entry('one', 'live-one', 'one', null, 1, null, false, false, 'one')
+        view.setGoal('g', new ChecklistSnapshot(snapshot('g').root, [row], true))
+        stage.addActor(view)
+        def click = { name -> view.findActor(name).fire(new ChangeListener.ChangeEvent()) }
+        def saved = new ChecklistTreeView.NoteResult(1L, [new ChecklistTreeView.NoteItem('a',1L,'saved')], null)
+
+        when:
+        click('open:task:one')
+        view.reloadOpenNotes('g','one')
+        requests[0].accept(saved)
+        requests[1].accept(saved)
+        click('quest-saved-note:a')
+        view.reloadOpenNotes('g','one')
+        view.reloadOpenNotes('g','one')
+
+        then:
+        requests.size() == 2
+
+        when:
+        click('Cancel')
+
+        then:
+        requests.size() == 3
+
+        cleanup:
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
+
     def 'a blocked switch keeps the new note and its recovery action until reload'() {
         given:
         def previousGraphics = Gdx.graphics

@@ -203,7 +203,10 @@ final class ChecklistNoteRow extends Table {
 
     boolean reloadIfOpen() {
         if (!editorShown) return false;
-        if (currentComposer!=null) currentComposer.refresh();
+        if (currentComposer != null) {
+            currentComposer.refreshPending = true;
+            currentComposer.refreshWhenReady();
+        }
         return true;
     }
 
@@ -298,7 +301,7 @@ final class ChecklistNoteRow extends Table {
         private long revision;
         private String attemptId,attemptText;
         private Object readTicket;
-        private boolean loading, readingNotes, needsReload;
+        private boolean loading, readingNotes, needsReload, refreshPending;
         private int count, request;
         private EntryActions active;
         private final Table saved=new Table(getSkin());
@@ -464,8 +467,16 @@ final class ChecklistNoteRow extends Table {
                     setStatus(result.error==null?"Could not confirm note. Reload to check.":result.error);
                 }
                 controls();
+                refreshWhenReady();
             });
         }
+        private void refreshWhenReady() {
+            if (refreshPending && !loading && active == null) {
+                refreshPending = false;
+                loadNotes(false);
+            }
+        }
+
         // A refresh is a read, not permission to navigate away or discard an unsent add.
         void refresh() { if (active==null && !loading) loadNotes(false); }
 
@@ -480,6 +491,10 @@ final class ChecklistNoteRow extends Table {
                 if(!ownsRequest(request)||currentComposer!=this||readTicket!=ticket)return;
                 readTicket=null;
                 loading=false;readingNotes=false;
+                if (refreshPending) {
+                    refreshWhenReady();
+                    return;
+                }
                 if(result.error!=null){setStatus(result.error);controls();return;}
                 install(result);needsReload=false;
                 if(attemptId!=null&&acknowledged(result,attemptId,attemptText)){
@@ -691,6 +706,7 @@ final class ChecklistNoteRow extends Table {
                         if(edit!=null)edit.setDisabled(delete||retryOnly);
                     }
                     controls();
+                    refreshWhenReady();
                 });
             }
             void cancel(){
@@ -710,6 +726,7 @@ final class ChecklistNoteRow extends Table {
                     setStatus("Reload notes to check the current state.");
                     controls();
                 }
+                refreshWhenReady();
             }
             void clearEditorFocus(){
                 if(getStage()!=null && (getStage().getKeyboardFocus()==edit
