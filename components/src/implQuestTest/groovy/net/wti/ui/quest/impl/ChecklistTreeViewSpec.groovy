@@ -641,8 +641,8 @@ class ChecklistTreeViewSpec extends Specification {
         }
 
         when:
-        if (destination) {
-            stage.setKeyboardFocus(view.findActor(destination))
+        if (destination != null) {
+            stage.setKeyboardFocus(destination ? view.findActor(destination) : null)
         }
         def created = new ChecklistTreeView.NoteItem(pending.id, 2L, 'My draft')
         def other = new ChecklistTreeView.NoteItem('other', 3L, 'Concurrent note')
@@ -658,7 +658,7 @@ class ChecklistTreeViewSpec extends Specification {
         stage.keyUp(Input.Keys.TAB)
 
         then:
-        destination != null || stage.keyboardFocus.name == (first ? 'task:two' : 'quest-saved-note:older')
+        destination || stage.keyboardFocus.name == (first ? 'task:two' : 'quest-saved-note:older')
 
         cleanup:
         scope?.dispose()
@@ -670,6 +670,7 @@ class ChecklistTreeViewSpec extends Specification {
         'quest-note-text' | true  | null
         'quest-note-text' | false | null
         'Save'            | false | null
+        'Save'            | false | '' // Focus cleared before the reply.
         'Save'            | false | 'open:task:one'
         'quest-note-text' | false | 'quest-saved-note:older'
     }

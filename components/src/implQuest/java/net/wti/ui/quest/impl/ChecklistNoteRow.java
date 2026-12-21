@@ -382,11 +382,20 @@ final class ChecklistNoteRow extends Table {
         }
 
         void install(ChecklistTreeView.NoteResult result) {
+            install(result, null);
+        }
+
+        private void install(ChecklistTreeView.NoteResult result, final String createdId) {
             revision=result.revision;count=result.notes.size();
             final Stage stage = chrome == null ? null : getStage();
             final Actor focused = stage == null ? null : stage.getKeyboardFocus();
-            final String previous = focused instanceof NoteSummaryButton && focused.isDescendantOf(saved)
-                    ? focused.getName() : null;
+            // A note selected while Save was pending takes precedence over the new note.
+            final String preferred;
+            if (focused instanceof NoteSummaryButton && focused.isDescendantOf(saved)) {
+                preferred = focused.getName();
+            } else {
+                preferred = createdId == null ? null : "quest-saved-note:" + createdId;
+            }
             saved.clearChildren();
             if (chrome==null) saved.add(label("Saved notes")).growX().minWidth(0).row();
             if (count == 0) {
@@ -440,7 +449,7 @@ final class ChecklistNoteRow extends Table {
             }
             saved.invalidateHierarchy();
             if (stage != null && stage.getKeyboardFocus() == null && count > 0) {
-                final Actor restored = previous == null ? null : saved.findActor(previous);
+                final Actor restored = preferred == null ? null : saved.findActor(preferred);
                 stage.setKeyboardFocus(restored != null ? restored
                         : saved.findActor("quest-saved-note:" + result.notes.get(0).id));
             }
@@ -465,18 +474,11 @@ final class ChecklistNoteRow extends Table {
                 if(!ownsRequest(request)||currentComposer!=this||!loading||!id.equals(attemptId))return;
                 loading=false;
                 if(result.error==null&&(id.equals(result.operation)||acknowledged(result,id,draft))){
-                    install(result);body.setText("");attemptId=null;attemptText=null;needsReload=false;
                     if (chrome != null) {
-                        final Stage stage = getStage();
-                        // A delayed save must respect focus moved outside the draft.
-                        if (stage != null && chrome.ownsDraftFocus(stage.getKeyboardFocus())) {
-                            final Actor created = saved.findActor("quest-saved-note:" + id);
-                            if (created != null) {
-                                stage.setKeyboardFocus(created);
-                            }
-                        }
                         chrome.showForm(false);
                     }
+                    install(result, id);
+                    body.setText("");attemptId=null;attemptText=null;needsReload=false;
                     setStatus(chrome==null ? "Note added" : "");
                 } else {
                     // Never clear the draft on a failure. Reload reconciles uncertain acknowledgment.
