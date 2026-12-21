@@ -459,7 +459,17 @@ final class ChecklistNoteRow extends Table {
                 loading=false;
                 if(result.error==null&&(id.equals(result.operation)||acknowledged(result,id,draft))){
                     install(result);body.setText("");attemptId=null;attemptText=null;needsReload=false;
-                    if (chrome!=null) chrome.showForm(false);
+                    if (chrome != null) {
+                        final Stage stage = getStage();
+                        // A delayed save must respect focus moved outside the draft.
+                        if (stage != null && chrome.ownsDraftFocus(stage.getKeyboardFocus())) {
+                            final Actor created = saved.findActor("quest-saved-note:" + id);
+                            if (created != null) {
+                                stage.setKeyboardFocus(created);
+                            }
+                        }
+                        chrome.showForm(false);
+                    }
                     setStatus(chrome==null ? "Note added" : "");
                 } else {
                     // Never clear the draft on a failure. Reload reconciles uncertain acknowledgment.

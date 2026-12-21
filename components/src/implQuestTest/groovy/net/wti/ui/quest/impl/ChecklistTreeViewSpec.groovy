@@ -605,6 +605,70 @@ class ChecklistTreeViewSpec extends Specification {
         Gdx.graphics = previousGraphics
     }
 
+    def 'a saved note keeps Tab local and respects focus moved during the request from #origin'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def scope = new net.wti.ui.controls.focus.KeyboardFocusScope(stage)
+        def notes = Mock(ChecklistTreeView.Notes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        def row = new ChecklistSnapshot.Entry('one', 'live-one', 'One', null, 1, null, false, false, 'one')
+        view.setGoal('g', new ChecklistSnapshot(snapshot('g').root, [row], true))
+        view.setSize(640, 480)
+        stage.addActor(view)
+        def click = { name -> view.findActor(name).fire(new ChangeListener.ChangeEvent()) }
+        def older = new ChecklistTreeView.NoteItem('older', 1L, 'Older')
+        def pending = [:]
+
+        when:
+        click('open:task:one')
+        click('note-pane-add')
+        def input = view.findActor('quest-note-text')
+        input.text = 'My draft'
+        input.fire(new ChangeListener.ChangeEvent())
+        stage.setKeyboardFocus(view.findActor(origin))
+        click('Save')
+
+        then:
+        1 * notes.load('g', 'one', _) >> { root, member, done ->
+            done.accept(new ChecklistTreeView.NoteResult(1L, [older], null))
+        }
+        1 * notes.append('g', 'one', 1L, _, 'My draft', _) >> { root, member, rev, id, text, done ->
+            pending.id = id
+            pending.done = done
+        }
+
+        when:
+        if (moved) {
+            stage.setKeyboardFocus(view.findActor('open:task:one'))
+        }
+        def created = new ChecklistTreeView.NoteItem(pending.id, 2L, 'My draft')
+        def other = new ChecklistTreeView.NoteItem('other', 3L, 'Concurrent note')
+        pending.done.accept(new ChecklistTreeView.NoteResult(3L, [other, created, older], null, pending.id))
+        view.validate()
+
+        then:
+        stage.keyboardFocus?.name == (moved ? 'open:task:one' : 'quest-saved-note:' + pending.id)
+
+        when:
+        stage.keyDown(Input.Keys.TAB)
+        stage.keyUp(Input.Keys.TAB)
+
+        then:
+        moved || stage.keyboardFocus.name == 'quest-saved-note:older'
+
+        cleanup:
+        scope?.dispose()
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+
+        where:
+        origin            | moved
+        'quest-note-text' | false
+        'Save'            | false
+        'Save'            | true
+    }
+
     def 'a blocked switch keeps the new note and its recovery action until reload'() {
         given:
         def previousGraphics = Gdx.graphics
