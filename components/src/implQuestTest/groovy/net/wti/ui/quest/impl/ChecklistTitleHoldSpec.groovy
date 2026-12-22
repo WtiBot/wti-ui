@@ -165,4 +165,46 @@ class ChecklistTitleHoldSpec extends Specification {
         held == ['h']
         header.text.toString() == before
     }
+    def 'scoped title hold carries configured goal and exact current placement without clicking'() {
+        given:
+        def targets = []
+        view.setScopedTitleHold({ String goal, ChecklistSnapshot.Entry entry ->
+            targets << [goal, entry.definitionKey, entry.memberId, entry.liveKey]
+            true
+        } as java.util.function.BiPredicate)
+
+        when:
+        press(view.findActor('open:task:r1'), true)
+
+        then:
+        targets == [['g', 'r1', 'member-r1', 'live-r1']]
+        loads == 0
+
+        when:
+        press(view.findActor('open:task:r1'), false)
+
+        then:
+        targets.size() == 1
+        loads == 1
+    }
+
+    def 'a scoped title hold refuses two same-definition placements even when authorization callback would accept'() {
+        given:
+        def sameDefinition = [
+            new ChecklistSnapshot.Entry('r1', 'live-r1', 'first', null, 1, QuestStatus.ACTIVE, true, true, 'member-r1'),
+            new ChecklistSnapshot.Entry('r1', 'other-live', 'second', null, 1, QuestStatus.ACTIVE, true, true, 'other-member')
+        ]
+        view.setGoal('g', new ChecklistSnapshot(new ChecklistSnapshot.Entry('g', 'g-live', 'Goal', null, 1, null, false, false),
+                sameDefinition, true))
+        view.setScopedTitleHold({ String goal, ChecklistSnapshot.Entry entry ->
+            held << entry.liveKey
+            true
+        } as java.util.function.BiPredicate)
+
+        when:
+        press(view.findActor('open:task:r1'), true)
+
+        then:
+        held.empty
+    }
 }

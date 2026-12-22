@@ -16,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /** Stable goal cards with direct completion checkboxes. Expansion is local view state only.
@@ -61,6 +62,7 @@ public final class ChecklistTreeView extends Table {
     private final Consumer<String> complete;
     private final Notes notes;
     private Predicate<String> titleHold;
+    private BiPredicate<String, ChecklistSnapshot.Entry> scopedTitleHold;
     private final boolean separateRowActions;
     private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
@@ -107,7 +109,7 @@ public final class ChecklistTreeView extends Table {
         final Map<String, ChecklistGoalView> arranged = new LinkedHashMap<>();
         for (final String identity : order) {
             ChecklistGoalView goal = goals.get(identity);
-            if (goal == null) { goal = newGoal(); goal.setLoading(loading); }
+            if (goal == null) { goal = newGoal(identity); goal.setLoading(loading); }
             arranged.put(identity, goal);
         }
         goals.clear();
@@ -171,10 +173,16 @@ public final class ChecklistTreeView extends Table {
         titleHold = action;
     }
 
-    private ChecklistGoalView newGoal() {
+    /** The host receives the configured goal identity and the exact current title placement. */
+    public void setScopedTitleHold(final BiPredicate<String, ChecklistSnapshot.Entry> action) {
+        scopedTitleHold = action;
+    }
+
+    private ChecklistGoalView newGoal(final String identity) {
         final ChecklistGoalView goal = new ChecklistGoalView(getSkin(), complete, notes,
                 separateRowActions ? this::claimMenu : null, separateRowActions ? this::claimNotes : null);
         goal.setTitleHold(() -> titleHold);
+        goal.setScopedTitleHold(() -> scopedTitleHold == null ? null : entry -> scopedTitleHold.test(identity, entry));
         return goal;
     }
 
@@ -264,7 +272,7 @@ public final class ChecklistTreeView extends Table {
         ChecklistGoalView goal = goals.get(identity);
         if (goal == null) {
             if (fixedOrder) throw new IllegalArgumentException("Goal is outside the configured order");
-            goal = newGoal(); goal.setLoading(loading); goals.put(identity, goal);
+            goal = newGoal(identity); goal.setLoading(loading); goals.put(identity, goal);
             add(goal).growX().padBottom(16).row();
         }
         goal.setSnapshot(snapshot);

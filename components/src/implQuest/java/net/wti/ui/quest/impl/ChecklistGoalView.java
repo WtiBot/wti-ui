@@ -47,6 +47,7 @@ final class ChecklistGoalView extends Table {
     private List<String> shape;
     private TextButton toggle, retry;
     private Supplier<Predicate<String>> titleHold = () -> null;
+    private Supplier<Predicate<ChecklistSnapshot.Entry>> scopedTitleHold = () -> null;
     private final Map<String, Actor> memberAdds = new LinkedHashMap<>(), memberDrafts = new LinkedHashMap<>();
     private Actor authoringAdd, authoringDraft;
     private Label count, placeholder;
@@ -293,8 +294,7 @@ final class ChecklistGoalView extends Table {
             ChecklistRowChrome.flattenTitle(toggle, getSkin());
             final TextButton held = toggle;
             TitleHold.attach(held, () -> held.getStage() != null, () -> {
-                final Predicate<String> current = titleHold.get();
-                if (current != null && current.test(snapshot.getRoot().getDefinitionKey())) {
+                if (holdTitle(snapshot.getRoot())) {
                     held.getClickListener().cancel();
                 }
             });
@@ -481,7 +481,7 @@ final class ChecklistGoalView extends Table {
             final ChecklistNoteRow actions = new ChecklistNoteRow(getSkin(), checkbox,
                     snapshot.getRoot().getDefinitionKey(), entry.getMemberId(), notes, null, claimMenu, claimNotes);
             actions.authoring(memberAdds.get(key), inlineDraft(key));
-            actions.titleHold(key, () -> titleHold.get());
+            actions.titleHold(key, () -> ignored -> holdTitle(entries.get(key)));
             actionRows.put(entry.getDefinitionKey(), actions);
             return actions;
         }
@@ -564,6 +564,31 @@ final class ChecklistGoalView extends Table {
     /** The action is read when a hold fires, because rows and headers outlive refreshes. */
     void setTitleHold(final Supplier<Predicate<String>> action) {
         titleHold = action == null ? () -> null : action;
+    }
+
+    void setScopedTitleHold(final Supplier<Predicate<ChecklistSnapshot.Entry>> action) {
+        scopedTitleHold = action;
+    }
+
+    private boolean holdTitle(final ChecklistSnapshot.Entry entry) {
+        if (entry == null || snapshot == null) return false;
+        final Predicate<ChecklistSnapshot.Entry> scoped = scopedTitleHold.get();
+        final String key = entry.getDefinitionKey();
+        if (scoped == null) {
+            final Predicate<String> legacy = titleHold.get();
+            return legacy != null && legacy.test(key);
+        }
+        // These widgets currently key local state by definition. Never authorize either
+        // occurrence where this view cannot separately identify duplicate definitions.
+        int matches = key.equals(snapshot.getRoot().getDefinitionKey()) ? 1 : 0;
+        int placements = 0;
+        final String member = entry.getMemberId();
+        if (entry != snapshot.getRoot() && member == null) return false;
+        for (final ChecklistSnapshot.Entry child : snapshot.getChildren()) {
+            if (key.equals(child.getDefinitionKey()) && ++matches > 1) return false;
+            if (member != null && member.equals(child.getMemberId()) && ++placements > 1) return false;
+        }
+        return matches == 1 && scoped.test(entry);
     }
 
     private TextButton button(final String title, final String name, final Runnable action) {
