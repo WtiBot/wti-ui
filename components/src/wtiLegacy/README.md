@@ -15,10 +15,12 @@ WtiBot/life-quest-history-fork #13) is reviewed. The new parser plugs into the s
 | `probe/` | Headless render probe: lays the page out at a width, counts words past the edge, writes a PNG |
 
 **Gradle:** the `wtiLegacy` module of `components` (project `:components-wtiLegacy`) builds
-the adapter and its specs. It takes today's parser as the jar `de.mocra.cy:wti-shared:0.1`
-alone (its POM pulls in the whole legacy XApi and GWT stack; the AST needs only core XApi
-types, so this module adds `xapi-fu`, `xapi-util`, `xapi-base`, `xapi-collect` and
-`xapi-log-api` itself). The jar must be in the xapi repo or Maven local on the build machine.
+the adapter, today's parser and the adapter's specs. The parser is built from source in
+`parser/` (copied from WtiBot/wti `e80dc43f`, see `parser/PROVENANCE.md`): `parser/wti-parser.gradle`
+runs JJTree and JavaCC 7.0.4 at build time, and the AST's XApi imports come from the real
+`xapi-fu`, `xapi-util`, `xapi-base`, `xapi-collect` and `xapi-log-api` libraries. No published
+wti-shared jar is needed. `componentsWtiLegacy.gradle` applies `wti-parser.gradle` by hand,
+after the generated block, so a regenerate must keep that one line.
 The desktop launcher in `playtest/` stays outside Gradle; `playtest/build-jar.sh` builds it.
 
 Outside Gradle, the specs and the probe also run against the parser compiled by
