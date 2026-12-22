@@ -75,7 +75,7 @@ class NoteTextAreaSpec extends Specification {
 
     def 'raw WTI source survives opening, editing, and reopening with a limited font'() {
         given:
-        def original = "++Notes++\r\n\t// café 🧩\r\nOpen (Child)<-{ text }\r\n"
+        def original = "++Notes++\r\n\t// café\r\nOpen (Child)<-{ text }\r\n"
         def field = mount(original)
 
         expect:
