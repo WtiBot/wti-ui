@@ -12,6 +12,7 @@ import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.*
+import com.badlogic.gdx.scenes.scene2d.utils.BaseDrawable
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable
 import com.badlogic.gdx.utils.Align
@@ -1456,6 +1457,48 @@ class ChecklistTreeViewSpec extends Specification {
         width << [640, 400]
     }
 
+
+    def 'compact help wraps inside one background and keeps its button focused'() {
+        given:
+        String option = 'lifequest.practice.noteEditorFirst'
+        String previous = System.setProperty(option, 'true')
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def shared = skin.get('lifequest-note-tooltip', TextTooltip.TextTooltipStyle)
+        shared.background = new BaseDrawable()
+        shared.label = new Label.LabelStyle(shared.label)
+        shared.label.background = new BaseDrawable()
+        def panel = new Table(skin)
+        stage.viewport.update(320, 480, true)
+        panel.setBounds(0, 0, 320, 320)
+        stage.addActor(panel)
+        def editor = new NoteTextArea('', skin)
+        def chrome = new NotePanelChrome(panel, editor, new Label('', skin), {}, {}, {}, {}, {})
+        chrome.apply(false, true, false, false, false)
+        panel.validate()
+        def help = panel.findActor('Help')
+        def tip = help.listeners.find { it instanceof NoteTooltip }
+
+        when:
+        stage.keyboardFocus = help
+        help.fire(new ChangeListener.ChangeEvent())
+
+        then:
+        stage.keyboardFocus.is(help)
+        help.width >= 48 && help.height >= 48
+        tip.container.background.is(shared.background)
+        tip.actor.style.background == null
+        shared.label.background != null
+        tip.actor.text.toString() == panel.findActor('quest-note-key-help').text.toString()
+        tip.actor.glyphLayout.height > tip.actor.style.font.capHeight
+        tip.container.width + 2 * tip.manager.edgeDistance <= stage.width
+
+        cleanup:
+        if (previous == null) System.clearProperty(option)
+        else System.setProperty(option, previous)
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
 
     def 'editor-first notes skip passive buttons and keep draft or recovery actions conditional'() {
         given:

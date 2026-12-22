@@ -73,7 +73,7 @@ final class NotePanelChrome {
                 detail.invalidateHierarchy();
             });
             help.setName("Help");
-            NoteTooltip.attach(help, skin, HELP, true, true);
+            NoteTooltip.attachHelp(help, skin, HELP);
             compactDraft = new Table(skin);
             draftWarning = addInlineActions(compactDraft, help, save, cancel);
             final Table compactStrip = (Table) draftWarning.getParent();
