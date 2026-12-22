@@ -1,8 +1,11 @@
 package net.wti.ui.quest.impl;
 
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
+import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.scenes.scene2d.ui.Cell;
 import com.badlogic.gdx.scenes.scene2d.ui.CheckBox;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
@@ -10,6 +13,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
+import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Disableable;
 import net.wti.quest.api.ChecklistSnapshot;
 import net.wti.quest.api.QuestStatus;
@@ -37,6 +41,8 @@ final class ChecklistGoalView extends Table {
     private final Map<String, ChecklistSnapshot.Entry> entries = new LinkedHashMap<>();
     private final Map<String, Boolean> branches = new LinkedHashMap<>();
     private final Set<String> nestedTitles = new HashSet<>();
+    /** Rows whose description is shown in full; keyed per displayed row so rebuilds keep the choice. */
+    private final Set<String> expandedDescriptions = new HashSet<>();
     private final Map<String, TextButton> branchHeaders = new LinkedHashMap<>();
     private final Label status;
     private final CheckBox.CheckBoxStyle normalStyle, waitingStyle;
@@ -197,6 +203,7 @@ final class ChecklistGoalView extends Table {
         shape.add(entry.getMemberId());
         shape.add(Integer.toString(entry.getNestingLevel()));
         shape.add(entry.getLiveKey());
+        shape.add(entry.getDescription());
     }
 
     private Map<String, ChecklistNoteRow> retainMatchingRows(final ChecklistSnapshot previous) {
@@ -292,6 +299,9 @@ final class ChecklistGoalView extends Table {
             trailing.add(count);
             addAuthoringSlot(trailing);
             add(trailing).padLeft(12).row();
+            if (expanded) {
+                addDescription(this, snapshot.getRoot(), 12, 2);
+            }
             if (expanded) add(members(retainedRows)).colspan(2).growX().minWidth(0).padLeft(12).row();
             retry = button("Finish goal", "finish:" + snapshot.getRoot().getDefinitionKey(), () -> {
                 pending = true; updateState(); complete.accept(snapshot.getRoot().getLiveKey());
@@ -323,6 +333,7 @@ final class ChecklistGoalView extends Table {
             if (end == i + 1) {
                 body.add(task(first,false,retainedRows)).growX().minWidth(0).minHeight(48)
                         .padLeft(16 * Math.min(first.getNestingLevel(), 6)).padTop(4).row();
+                addDescription(body, first, 16 * Math.min(first.getNestingLevel(), 6) + 4, 1);
                 if (appendsChild(memberDrafts.get(first.getDefinitionKey()))) {
                     openAdds.add(first);
                 }
@@ -360,6 +371,7 @@ final class ChecklistGoalView extends Table {
                         final ChecklistSnapshot.Entry entry = children.get(j);
                         nested.add(task(entry,true,retainedRows))
                                 .growX().minWidth(0).minHeight(48).padTop(4).row();
+                        addDescription(nested, entry, 4, 1);
                         addChildDraft(nested, entry);
                     }
                     body.add(nested).growX().minWidth(0).padLeft(20).row();
@@ -376,6 +388,62 @@ final class ChecklistGoalView extends Table {
             body.add(authoringDraft).growX().minWidth(0).padTop(4).row();
         }
         return body;
+    }
+
+    /** Stable per displayed row, so two rows sharing a definition expand separately. */
+    private static String descriptionKey(final ChecklistSnapshot.Entry entry) {
+        if (entry.getLiveKey() != null) {
+            return entry.getLiveKey();
+        }
+        if (entry.getMemberId() != null) {
+            return entry.getMemberId() + "|" + entry.getDefinitionKey();
+        }
+        return "root|" + entry.getDefinitionKey();
+    }
+
+    /** Returns null for a blank description, else a tappable label: one line, or the full wrapped text. */
+    Label description(final ChecklistSnapshot.Entry entry) {
+        final String text = entry.getDescription();
+        if (text == null || text.trim().isEmpty()) {
+            return null;
+        }
+        final Skin skin = getSkin();
+        final Label label = skin.has("small", Label.LabelStyle.class)
+                ? new Label(text, skin, "small") : new Label(text, skin);
+        label.setName("description:" + entry.getDefinitionKey());
+        label.setColor(Color.LIGHT_GRAY);
+        label.setAlignment(Align.left);
+        final String key = descriptionKey(entry);
+        final String firstLine = text.trim().split("\\R", 2)[0];
+        applyDescription(label, text.trim(), firstLine, expandedDescriptions.contains(key));
+        label.addListener(new ClickListener() {
+            @Override public void clicked(final InputEvent event, final float x, final float y) {
+                final boolean open = !expandedDescriptions.contains(key);
+                if (open) {
+                    expandedDescriptions.add(key);
+                } else {
+                    expandedDescriptions.remove(key);
+                }
+                applyDescription(label, text.trim(), firstLine, open);
+                label.invalidateHierarchy();
+            }
+        });
+        return label;
+    }
+
+    private static void applyDescription(final Label label, final String full, final String firstLine,
+                                         final boolean open) {
+        label.setText(open ? full : firstLine);
+        label.setWrap(open);
+        label.setEllipsis(open ? null : "...");
+    }
+
+    private void addDescription(final Table into, final ChecklistSnapshot.Entry entry, final int padLeft,
+                                final int colspan) {
+        final Label label = description(entry);
+        if (label != null) {
+            into.add(label).colspan(colspan).growX().minWidth(0).left().padLeft(padLeft).row();
+        }
     }
 
     private void addChildDraft(final Table body, final ChecklistSnapshot.Entry parent) {

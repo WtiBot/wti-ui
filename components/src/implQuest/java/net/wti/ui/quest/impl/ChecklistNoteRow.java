@@ -595,8 +595,8 @@ final class ChecklistNoteRow extends Table {
                 commit=button(delete?"Delete note":claimMenu==null?"Save":"Done",()->send());
                 cancel=button("Cancel",this::cancel);
                 if(chrome!=null && !delete) {
-                    commit=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.SAVE,"Save",()->send());
-                    cancel=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.CANCEL,"Cancel",this::cancel);
+                    commit=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.SAVE,"Save","Save (Ctrl+Enter)",()->send());
+                    cancel=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.CANCEL,"Cancel","Cancel (Esc)",this::cancel);
                     trash=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.TRASH,"Delete note",()->{
                         if(active==this && !loading && !retryOnly && !conflict) form(true);
                     });
