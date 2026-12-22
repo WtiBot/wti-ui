@@ -100,14 +100,14 @@ class ChecklistGoalDescriptionSpec extends Specification {
         def goal = new ChecklistGoalView(skin, { k -> }, null, null, null)
         def a = new ChecklistSnapshot.Entry('same', 'live-a', 'A', 'One\nTwo', 1, null, false, false, 'ma')
         def b = new ChecklistSnapshot.Entry('same', 'live-b', 'B', 'One\nTwo', 1, null, false, false, 'mb')
-        def first = goal.description(a)
-        def second = goal.description(b)
+        def first = goal.description(a).findActor('description:same')
+        def second = goal.description(b).findActor('description:same')
         when:
         tap(first)
         then:
         first.wrap
         !second.wrap
-        goal.description(a).wrap
-        !goal.description(b).wrap
+        goal.description(a).findActor('description:same').wrap
+        !goal.description(b).findActor('description:same').wrap
     }
 }

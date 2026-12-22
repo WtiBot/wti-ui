@@ -20,7 +20,7 @@ final class ChecklistNoteRow extends Table {
     private final String root, member;
     private final ChecklistTreeView.Notes notes;
     private final Table detail;
-    private Cell<Actor> childAdd, childDraft;
+    private Cell<Actor> childAdd, childDraft, about;
     private final Table overflowDetail;
     private final TextButton title;
     private final Consumer<ChecklistNoteRow> claimMenu;
@@ -97,6 +97,9 @@ final class ChecklistNoteRow extends Table {
             }
             childAdd = targets.add((Actor) null);
             add(targets).growX().minWidth(0).row();
+            // Starts under the title text, past the checkbox, and stays above open notes.
+            about = add((Actor) null).growX().minWidth(0);
+            row();
             childDraft = add((Actor) null).growX().minWidth(0);
             row();
             if(overflowDetail!=null)add(overflowDetail).growX().minWidth(0).row();
@@ -138,6 +141,16 @@ final class ChecklistNoteRow extends Table {
                 .height(reserved ? 48 : 0).padRight(reserved ? 4 : 0);
         childDraft.setActor(draft);
         invalidateHierarchy();
+    }
+
+    /** Shows a description directly under the title. False when this row has no title area. */
+    boolean describe(final Actor description) {
+        if (about == null) {
+            return false;
+        }
+        about.setActor(description).padLeft(description == null ? 0 : 52);
+        invalidateHierarchy();
+        return true;
     }
 
     void title(final String value) {
