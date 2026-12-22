@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** One acknowledged goal and its display branches. Save states update existing actors;
  * only changed membership, branch boundaries or explicit expansion changes rebuild the layout. */
@@ -45,6 +46,7 @@ final class ChecklistGoalView extends Table {
     private ChecklistSnapshot snapshot;
     private List<String> shape;
     private TextButton toggle, retry;
+    private Supplier<Predicate<String>> titleHold = () -> null;
     private final Map<String, Actor> memberAdds = new LinkedHashMap<>(), memberDrafts = new LinkedHashMap<>();
     private Actor authoringAdd, authoringDraft;
     private Label count, placeholder;
@@ -289,6 +291,13 @@ final class ChecklistGoalView extends Table {
                 expanded = !expanded; rebuild();
             });
             ChecklistRowChrome.flattenTitle(toggle, getSkin());
+            final TextButton held = toggle;
+            TitleHold.attach(held, () -> held.getStage() != null, () -> {
+                final Predicate<String> current = titleHold.get();
+                if (current != null && current.test(snapshot.getRoot().getDefinitionKey())) {
+                    held.getClickListener().cancel();
+                }
+            });
             add(toggle).growX().minWidth(0).minHeight(48);
             count = new Label("", getSkin());
             final Table trailing = new Table(getSkin());
@@ -472,6 +481,7 @@ final class ChecklistGoalView extends Table {
             final ChecklistNoteRow actions = new ChecklistNoteRow(getSkin(), checkbox,
                     snapshot.getRoot().getDefinitionKey(), entry.getMemberId(), notes, null, claimMenu, claimNotes);
             actions.authoring(memberAdds.get(key), inlineDraft(key));
+            actions.titleHold(key, () -> titleHold.get());
             actionRows.put(entry.getDefinitionKey(), actions);
             return actions;
         }
@@ -549,6 +559,11 @@ final class ChecklistGoalView extends Table {
             }
         }
         status.setText(error != null ? error : pending ? "Saving..." : loading && snapshot != null ? "Refreshing..." : "");
+    }
+
+    /** The action is read when a hold fires, because rows and headers outlive refreshes. */
+    void setTitleHold(final Supplier<Predicate<String>> action) {
+        titleHold = action == null ? () -> null : action;
     }
 
     private TextButton button(final String title, final String name, final Runnable action) {

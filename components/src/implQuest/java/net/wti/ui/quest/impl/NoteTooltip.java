@@ -4,12 +4,10 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
-import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
-import com.badlogic.gdx.scenes.scene2d.ui.Container;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.TextTooltip;
 import com.badlogic.gdx.scenes.scene2d.utils.FocusListener;
@@ -25,11 +23,7 @@ final class NoteTooltip extends TextTooltip {
         attach(actor, skin, text, instant, false);
     }
 
-    static void attachAbove(Actor actor, Skin skin, String text, boolean instant) {
-        attach(actor, skin, text, instant, true);
-    }
-
-    private static void attach(Actor actor, Skin skin, String text, boolean instant, boolean preferAbove) {
+    static void attach(Actor actor, Skin skin, String text, boolean instant, boolean preferAbove) {
         final NoteTooltip hint = new NoteTooltip(text, skin, instant, preferAbove);
         actor.addListener(hint);
         actor.addListener(new FocusListener() {
@@ -66,21 +60,12 @@ final class NoteTooltip extends TextTooltip {
 
     @Override public boolean mouseMoved(InputEvent event, float x, float y) {
         final boolean handled=super.mouseMoved(event,x,y);
-        if(handled)positionAtButton(event.getListenerActor());
+        positionAtButton(event.getListenerActor());
         return handled;
     }
 
     private void positionAtButton(Actor actor) {
-        if(!preferAbove || actor==null || actor.getStage()==null) return;
-        final Container<Label> box=getContainer();
-        final float inset=getManager().edgeDistance;
-        final float upper=actor.localToStageCoordinates(new Vector2(0,actor.getHeight())).y;
-        final float lower=actor.localToStageCoordinates(new Vector2()).y;
-        final float above=upper+inset;
-        final float below=lower-inset-box.getHeight();
-        if(above+box.getHeight()<=actor.getStage().getHeight()-inset) box.setY(above);
-        else if(below>=inset)box.setY(below);
-        // Preserve Scene2D's last-resort viewport clamp and horizontal placement.
+        ButtonTooltip.place(this,actor,preferAbove);
     }
 
     @Override public void exit(InputEvent event, float x, float y, int pointer, Actor to) {

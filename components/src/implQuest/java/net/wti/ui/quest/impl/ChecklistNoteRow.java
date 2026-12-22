@@ -13,6 +13,7 @@ import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Timer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** Independent actions around the acknowledged checkbox. Neither menu nor editor calls completion. */
 final class ChecklistNoteRow extends Table {
@@ -763,29 +764,19 @@ final class ChecklistNoteRow extends Table {
     }
 
     private void holdSavedNote(Actor actor,Runnable open) {
-        actor.addListener(new InputListener(){
-            private int pointer=-1;
-            private float left,top;
-            private Timer.Task hold;
-            @Override public boolean touchDown(InputEvent e,float x,float y,int p,int b){
-                if(b!=Input.Buttons.LEFT&&b!=-1)return false;
-                if(pointer!=-1){stop();return false;}
-                pointer=p;left=x;top=y;
-                hold=Timer.schedule(new Timer.Task(){
-                    @Override public void run(){
-                        if(pointer==p&&actor.getStage()!=null&&attached.getAsBoolean())open.run();
-                        stop();
-                    }
-                },.52f);
-                return true;
+        TitleHold.attach(actor, attached, open);
+    }
+
+    /** Holding the title calls the host; when it handles the hold, the release must not open notes. */
+    void titleHold(final String key, final Supplier<Predicate<String>> action) {
+        if (title == null) {
+            return;
+        }
+        TitleHold.attach(title, attached, () -> {
+            final Predicate<String> current = action.get();
+            if (current != null && current.test(key)) {
+                title.getClickListener().cancel();
             }
-            @Override public void touchDragged(InputEvent e,float x,float y,int p){
-                if(p==pointer&&(Math.abs(x-left)>12||Math.abs(y-top)>12))stop();
-            }
-            @Override public void touchUp(InputEvent e,float x,float y,int p,int b){
-                if(p==pointer||e.isTouchFocusCancel())stop();
-            }
-            private void stop(){pointer=-1;if(hold!=null){hold.cancel();hold=null;}}
         });
     }
     private boolean ownsRequest(int value) {
