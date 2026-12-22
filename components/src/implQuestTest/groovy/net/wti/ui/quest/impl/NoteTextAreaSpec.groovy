@@ -73,6 +73,23 @@ class NoteTextAreaSpec extends Specification {
         field
     }
 
+    def 'raw WTI source survives opening, editing, and reopening with a limited font'() {
+        given:
+        def original = "++Notes++\r\n\t// café\r\nOpen (Child)<-{ text }\r\n"
+        def field = mount(original)
+
+        expect:
+        field.text == original
+
+        when:
+        def changed = original.replace(" text ", " revised ")
+        field.text = changed
+        def reopened = new NoteTextArea(field.text, skin)
+
+        then:
+        reopened.text == changed
+    }
+
     def 'the note editor grows with wrapped lines, caps its viewport and shrinks without changing the draft'() {
         given:
         def field = mount('')

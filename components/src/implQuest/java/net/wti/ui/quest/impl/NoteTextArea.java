@@ -18,7 +18,10 @@ final class NoteTextArea extends TextArea {
     private int lastCaret = -1;
 
     NoteTextArea(String text, Skin skin) {
-        super(text, skin);
+        super("", skin);
+        // Source storage must not silently drop characters absent from the current font.
+        setOnlyFontChars(false);
+        setText(text);
         setPrefRows(MIN_ROWS);
         setHeight(getPrefHeight());
         viewport = new ScrollPane(this) {
