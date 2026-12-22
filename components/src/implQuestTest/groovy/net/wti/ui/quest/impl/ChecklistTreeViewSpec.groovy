@@ -1456,4 +1456,46 @@ class ChecklistTreeViewSpec extends Specification {
         width << [640, 400]
     }
 
+
+    def 'an optional saved-note preview gets only the acknowledged note and leaves raw editing intact'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def notes = Mock(ChecklistTreeView.Notes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        def child = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null,
+                1, null, false, false, 'child-member')
+        view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [child], true))
+        stage.addActor(view)
+        def item = new ChecklistTreeView.NoteItem('fixture', 3L, '(detail)<-{ raw }')
+        def ordinary = new ChecklistTreeView.NoteItem('other', 4L, 'Other raw note')
+        def preview = new Table(skin)
+        preview.name = 'fixture-preview'
+
+        when:
+        view.findActor('open:task:child').fire(new ChangeListener.ChangeEvent())
+
+        then:
+        1 * notes.load('packing', 'child-member', _) >> { root, member, done ->
+            done.accept(new ChecklistTreeView.NoteResult(4L, [item, ordinary], null))
+        }
+        1 * notes.savedNotePreview('packing', 'child-member', item, skin) >> preview
+        1 * notes.savedNotePreview('packing', 'child-member', ordinary, skin) >> null
+        0 * notes._
+        view.findActor('fixture-preview').is(preview)
+        view.findActor('quest-saved-note:fixture').text.toString() == item.text
+        view.findActor('quest-saved-note:other').text.toString() == ordinary.text
+        stage.keyboardFocus.is(view.findActor('quest-saved-note:fixture'))
+
+        when:
+        view.findActor('quest-saved-note:fixture').fire(new ChangeListener.ChangeEvent())
+
+        then:
+        0 * notes._
+        view.findActor('quest-note-edit').text == item.text
+
+        cleanup:
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
 }
