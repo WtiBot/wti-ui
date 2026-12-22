@@ -38,7 +38,12 @@
                         project : { ":wti-ui" : view },
                         project : { ":wti-ui" : implForm },
                         @transitive
-                        project: { ":wti-ui" : controls }
+                        project: { ":wti-ui" : controls },
+                        // WTI-UI-01: Spock specs for the wti-lang viewer's document contract and view state
+                        @transitive("test")
+                        external : [
+                            ( libs.spock ),
+                        ],
                     }
                 /ui>,
                 <browser
