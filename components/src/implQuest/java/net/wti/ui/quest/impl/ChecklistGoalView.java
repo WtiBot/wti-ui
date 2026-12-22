@@ -1,11 +1,8 @@
 package net.wti.ui.quest.impl;
 
-import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
-import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
-import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.scenes.scene2d.ui.Cell;
 import com.badlogic.gdx.scenes.scene2d.ui.CheckBox;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
@@ -13,7 +10,6 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
-import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Disableable;
 import net.wti.quest.api.ChecklistSnapshot;
 import net.wti.quest.api.QuestStatus;
@@ -331,9 +327,13 @@ final class ChecklistGoalView extends Table {
             final String prefix = prefix(first.getTitle());
             final int end=branchEnd(children,i);
             if (end == i + 1) {
-                body.add(task(first,false,retainedRows)).growX().minWidth(0).minHeight(48)
+                final Actor row = task(first,false,retainedRows);
+                final boolean described = describe(row, first);
+                body.add(row).growX().minWidth(0).minHeight(48)
                         .padLeft(16 * Math.min(first.getNestingLevel(), 6)).padTop(4).row();
-                addDescription(body, first, 16 * Math.min(first.getNestingLevel(), 6) + 4, 1);
+                if (!described) {
+                    addDescription(body, first, 16 * Math.min(first.getNestingLevel(), 6) + 4, 1);
+                }
                 if (appendsChild(memberDrafts.get(first.getDefinitionKey()))) {
                     openAdds.add(first);
                 }
@@ -369,9 +369,13 @@ final class ChecklistGoalView extends Table {
                     final Table nested = new Table(getSkin());
                     for (int j = i; j < end; j++) {
                         final ChecklistSnapshot.Entry entry = children.get(j);
-                        nested.add(task(entry,true,retainedRows))
+                        final Actor row = task(entry,true,retainedRows);
+                        final boolean described = describe(row, entry);
+                        nested.add(row)
                                 .growX().minWidth(0).minHeight(48).padTop(4).row();
-                        addDescription(nested, entry, 4, 1);
+                        if (!described) {
+                            addDescription(nested, entry, 4, 1);
+                        }
                         addChildDraft(nested, entry);
                     }
                     body.add(nested).growX().minWidth(0).padLeft(20).row();
@@ -401,48 +405,26 @@ final class ChecklistGoalView extends Table {
         return "root|" + entry.getDefinitionKey();
     }
 
-    /** Returns null for a blank description, else a tappable label: one line, or the full wrapped text. */
-    Label description(final ChecklistSnapshot.Entry entry) {
+    /** Returns null for a blank description, else a tappable line that says "More" when text is hidden. */
+    ChecklistDescription description(final ChecklistSnapshot.Entry entry) {
         final String text = entry.getDescription();
         if (text == null || text.trim().isEmpty()) {
             return null;
         }
-        final Skin skin = getSkin();
-        final Label label = skin.has("small", Label.LabelStyle.class)
-                ? new Label(text, skin, "small") : new Label(text, skin);
-        label.setName("description:" + entry.getDefinitionKey());
-        label.setColor(Color.LIGHT_GRAY);
-        label.setAlignment(Align.left);
-        final String key = descriptionKey(entry);
-        final String firstLine = text.trim().split("\\R", 2)[0];
-        applyDescription(label, text.trim(), firstLine, expandedDescriptions.contains(key));
-        label.addListener(new ClickListener() {
-            @Override public void clicked(final InputEvent event, final float x, final float y) {
-                final boolean open = !expandedDescriptions.contains(key);
-                if (open) {
-                    expandedDescriptions.add(key);
-                } else {
-                    expandedDescriptions.remove(key);
-                }
-                applyDescription(label, text.trim(), firstLine, open);
-                label.invalidateHierarchy();
-            }
-        });
-        return label;
+        return new ChecklistDescription(getSkin(), entry.getDefinitionKey(), text.trim(),
+                descriptionKey(entry), expandedDescriptions);
     }
 
-    private static void applyDescription(final Label label, final String full, final String firstLine,
-                                         final boolean open) {
-        label.setText(open ? full : firstLine);
-        label.setWrap(open);
-        label.setEllipsis(open ? null : "...");
+    /** Puts the description between a row's title and its notes. False when the row has no place for it. */
+    private boolean describe(final Actor row, final ChecklistSnapshot.Entry entry) {
+        return row instanceof ChecklistNoteRow && ((ChecklistNoteRow) row).describe(description(entry));
     }
 
     private void addDescription(final Table into, final ChecklistSnapshot.Entry entry, final int padLeft,
                                 final int colspan) {
-        final Label label = description(entry);
-        if (label != null) {
-            into.add(label).colspan(colspan).growX().minWidth(0).left().padLeft(padLeft).row();
+        final Actor line = description(entry);
+        if (line != null) {
+            into.add(line).colspan(colspan).growX().minWidth(0).left().padLeft(padLeft).row();
         }
     }
 

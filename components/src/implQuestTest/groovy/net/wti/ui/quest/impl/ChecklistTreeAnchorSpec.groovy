@@ -13,6 +13,7 @@ import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.*
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
+import com.badlogic.gdx.scenes.scene2d.utils.ClickListener
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable
 import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.utils.viewport.ScreenViewport
@@ -63,7 +64,7 @@ class ChecklistTreeAnchorSpec extends Specification {
         }
     }
 
-    private Map open(int rows, int notesPerRow) {
+    private Map open(int rows, int notesPerRow, Map<String, String> about = [:]) {
         def stage = noteStage()
         def notes = [
                 load: { r, m, done -> done.accept(new ChecklistTreeView.NoteResult(0L,
@@ -72,7 +73,7 @@ class ChecklistTreeAnchorSpec extends Specification {
         ] as ChecklistTreeView.Notes
         def ids = (1..rows).collect { 'r' + it }
         view = new ChecklistTreeView(skin, { key -> }, notes, true)
-        def entry = { id -> new ChecklistSnapshot.Entry(id, 'live-' + id, id, null, 1,
+        def entry = { id -> new ChecklistSnapshot.Entry(id, 'live-' + id, id, about[id], 1,
                 QuestStatus.ACTIVE, true, true, 'member-' + id) }
         view.setGoal('g', new ChecklistSnapshot(new ChecklistSnapshot.Entry('g', 'g-live', 'Goal', null, 1, null, false, false),
                 ids.collect { entry(it) }, true))
@@ -147,6 +148,38 @@ class ChecklistTreeAnchorSpec extends Specification {
         then:
         blocked == 1
         pane.getScrollY() == scroll
+        cleanup:
+        ctx.stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
+
+    def 'a description sits between its title and its open notes, and says More only when text is hidden'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def ctx = open(3, 2, [r1: 'Short', r2: 'Long ' * 30, r3: 'One\nTwo'])
+        def y = { String name ->
+            def v = new Vector2()
+            view.findActor(name).localToStageCoordinates(v)
+            v.y
+        }
+        // As in the app: rows are as wide as the window, not as wide as their text.
+        ctx.pane.setScrollingDisabled(true, false)
+        when:
+        click(ctx.pane, 'r1')
+        then:
+        y('open:task:r1') > y('description:r1')
+        y('description:r1') > y('note-pane-add')
+        !view.findActor('description-toggle:r1').visible
+        view.findActor('description-toggle:r2').visible
+        view.findActor('description-toggle:r3').visible
+        view.findActor('description-toggle:r3').text.toString() == 'More'
+        when:
+        view.findActor('description-toggle:r3').listeners.find { it instanceof ClickListener }.clicked(null, 0f, 0f)
+        ctx.pane.validate()
+        then:
+        view.findActor('description:r3').text.toString() == 'One\nTwo'
+        view.findActor('description-toggle:r3').text.toString() == 'Less'
+        view.findActor('description-toggle:r3').visible
         cleanup:
         ctx.stage?.dispose()
         Gdx.graphics = previousGraphics
