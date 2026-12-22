@@ -10,6 +10,15 @@ xapiFonts {
         addSizedWeight 132, 132, 'Regular', 18
         addSizedWeight 160, 160, 'Regular', 24
     }
+    googleFont 'NotoSans', {
+        extraUrl = '[wdth,wght]'
+        charFile = file("$rootDir/noto-sans-chars.txt")
+        // sizes picked so capital H matches the sgx font-export family (14, 12, 10, 26 px)
+        addSizedWeight 512, 512, 'Regular', 14
+        addSizedWeight 512, 512, 'Regular', 17
+        addSizedWeight 512, 512, 'Regular', 20
+        addSizedWeight 768, 768, 'Regular', 36
+    }
     googleFont 'NotoSansSymbols2', {
         charFile = file("$rootDir/noto-sans-symbol-2-chars.txt")
         // with only three symbols, these can take up very little space
