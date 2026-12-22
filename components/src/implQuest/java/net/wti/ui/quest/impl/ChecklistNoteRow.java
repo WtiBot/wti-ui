@@ -163,6 +163,13 @@ final class ChecklistNoteRow extends Table {
 
     boolean hasOpenNotePanel() { return editorShown; }
 
+    /**
+     * A new-note draft that outlives its panel. Esc, switching to another row's notes, completing a task or any other
+     * close keeps it here, with its unsent attempt, and the next panel for this row puts it back. Only Cancel, a
+     * confirmed add, or a reload that confirms the add clears it.
+     */
+    private String keptDraft = "", keptAttemptId, keptAttemptText;
+
     CheckBox completionCheckbox() { return checkbox; }
 
     boolean mayLeave() {
@@ -271,11 +278,13 @@ final class ChecklistNoteRow extends Table {
         private final Label status=label("");
         private NotePanelChrome chrome;
         private final TextButton addNote=button("Add note",this::submit);
-        private final TextButton exit=button("Close",ChecklistNoteRow.this::close);
+        // "Discard changes" means it: the legacy panel's exit drops the kept draft too.
+        private final TextButton exit=button("Close",()->{body.setText("");attemptId=null;attemptText=null;keep();ChecklistNoteRow.this.close();});
         private final TextButton reload=button("Reload notes",this::refresh);
         void mount(){
             close();editorShown=true;request=generation;currentComposer=this;
             body.setName("quest-note-text");body.setMaxLength(4096);body.setPrefRows(3);
+            if (!keptDraft.isEmpty()) {body.setText(keptDraft);attemptId=keptAttemptId;attemptText=keptAttemptText;}
             status.setName("quest-note-status");
             if (claimNotes != null) {
                 chrome=new NotePanelChrome(detail,body,status,this::submit,()->{if(!loading&&active==null)refresh();},ChecklistNoteRow.this::closeFromTitle,
@@ -283,7 +292,7 @@ final class ChecklistNoteRow extends Table {
                 detail.add(saved).growX().minWidth(0).row();
                 body.addCaptureListener(new InputListener() {
                     @Override public boolean keyDown(InputEvent event,int key) {
-                        if(key==Input.Keys.ESCAPE) cancelDraft();
+                        if(key==Input.Keys.ESCAPE) hideDraft();
                         else if((key==Input.Keys.ENTER || key==Input.Keys.NUMPAD_ENTER)
                                 && controlKeyDown()) submit();
                         else return false;
@@ -303,14 +312,35 @@ final class ChecklistNoteRow extends Table {
             body.addListener(new ChangeListener(){
                 @Override public void changed(ChangeEvent event,Actor actor){controls();}
             });
+            if (chrome!=null && !body.getText().isEmpty()) chrome.showForm(true);
             invalidateHierarchy();
         }
 
+        /** Remembers the current new-note draft (or its absence) on the row, for the next panel. */
+        private void keep() {
+            keptDraft=body.getText();
+            keptAttemptId=keptDraft.isEmpty() ? null : attemptId;
+            keptAttemptText=keptDraft.isEmpty() ? null : attemptText;
+        }
+
+        /** Esc: put the form away but keep what was typed. An empty form simply closes. */
+        private void hideDraft() {
+            if (loading) return;
+            if (body.getText().isEmpty()) {cancelDraft();return;}
+            final Stage stage=getStage();
+            final boolean restoreFocus=stage!=null && stage.getKeyboardFocus()==body;
+            keep();
+            chrome.showForm(false);setStatus("Draft kept.");controls();
+            if (restoreFocus) {stage.setKeyboardFocus(null);chrome.focusAdd();}
+        }
+
         private boolean mayLeave() {
-            if ((!loading || readingNotes) && body.getText().isEmpty()
-                    && (active==null || !active.hasUncommittedEdit())) return true;
-            setStatus(loading && !readingNotes ? "Waiting for save…" : "Save or discard this draft first.");
-            return false;
+            // An add in flight, or an edit of a saved note, still has to settle first. A new-note draft doesn't: it
+            // stays on the row and comes back with the next panel.
+            if (loading && !readingNotes) {setStatus("Waiting for save…");return false;}
+            if (active!=null && active.hasUncommittedEdit()) {setStatus("Save or discard this draft first.");return false;}
+            keep();
+            return true;
         }
 
         private void refocusDraft() {
@@ -324,7 +354,7 @@ final class ChecklistNoteRow extends Table {
             if (loading) return;
             final Stage stage=getStage();
             final boolean restoreFocus=stage!=null && stage.getKeyboardFocus()==body;
-            body.setText("");attemptId=null;attemptText=null;
+            body.setText("");attemptId=null;attemptText=null;keep();
             chrome.showForm(false);setStatus("");controls();
             if (restoreFocus && stage.getKeyboardFocus()==null) chrome.focusAdd();
         }
@@ -399,7 +429,7 @@ final class ChecklistNoteRow extends Table {
                 if(!ownsRequest(request)||currentComposer!=this||!loading||!id.equals(attemptId))return;
                 loading=false;
                 if(result.error==null&&(id.equals(result.operation)||acknowledged(result,id,draft))){
-                    install(result);body.setText("");attemptId=null;attemptText=null;needsReload=false;
+                    install(result);body.setText("");attemptId=null;attemptText=null;keep();needsReload=false;
                     if (chrome!=null) chrome.showForm(false);
                     setStatus(chrome==null ? "Note added" : "");
                 } else {
@@ -429,7 +459,7 @@ final class ChecklistNoteRow extends Table {
                 if(attemptId!=null&&acknowledged(result,attemptId,attemptText)){
                     // The receipt settles only the submitted attempt, not any newer draft.
                     if(attemptText.equals(body.getText()))body.setText("");
-                    attemptId=null;attemptText=null;
+                    attemptId=null;attemptText=null;keep();
                     setStatus(body.getText().isEmpty()?"Note added":"Earlier note added. Draft kept.");
                 } else setStatus(body.getText().isEmpty()?"":"Draft kept.");
                 controls();
