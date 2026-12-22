@@ -102,7 +102,7 @@ public final class ChecklistIntentService {
                         if (status != null && status != QuestStatus.ACTIVE && status != QuestStatus.FINISHED) {
                             throw new IllegalStateException("This quest is not active or finished");
                         }
-                        if (selected == plan.items.get(0) && !plan.childrenFinished()) {
+                        if (!plan.childrenFinished(selected)) {
                             throw new IllegalStateException("Complete checklist members first");
                         }
                         final SuccessHandler<ChecklistSnapshot> started = QuestProgressKeys.then(done, ignored -> {

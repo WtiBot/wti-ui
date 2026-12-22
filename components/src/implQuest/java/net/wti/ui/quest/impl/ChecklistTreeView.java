@@ -18,6 +18,8 @@ import java.util.function.Consumer;
 public final class ChecklistTreeView extends Table {
     private final Map<String, ChecklistGoalView> goals = new LinkedHashMap<>();
     public interface Notes {
+        /** A switch was refused to protect unsaved input. Never passes note contents or IDs. */
+        default void switchBlocked() {}
         void load(String rootKey, String memberId, Consumer<NoteResult> done);
         void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
         void change(String rootKey,String memberId,long revision,String id,String target,String text,boolean delete,Consumer<NoteResult> done);
@@ -41,6 +43,8 @@ public final class ChecklistTreeView extends Table {
     private final boolean separateRowActions;
     private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
+    private final Map<String, Actor> headers = new LinkedHashMap<>();
+    private final LinkedHashSet<String> folded = new LinkedHashSet<>();
 
     public ChecklistTreeView(final Skin skin, final Consumer<String> complete) {
         this(skin, complete, null);
@@ -82,9 +86,60 @@ public final class ChecklistTreeView extends Table {
             if (goal == null) { goal = newGoal(); goal.setLoading(loading); }
             arranged.put(identity, goal);
         }
-        goals.clear(); goals.putAll(arranged); clearChildren();
-        for (final ChecklistGoalView goal : goals.values()) add(goal).growX().padBottom(16).row();
-        if (focused != null && focused.getStage() == stage) stage.setKeyboardFocus(focused);
+        goals.clear();
+        goals.putAll(arranged);
+        headers.keySet().retainAll(goals.keySet());
+        folded.retainAll(goals.keySet());
+        arrange(stage, focused);
+    }
+
+    /// A host may group a goal under a small disclosure without destroying the live row.
+    public boolean setGoalHeader(String identity, Actor header, boolean collapse) {
+        final ChecklistGoalView goal = goals.get(identity);
+        if (goal == null || (collapse && (header == null || !goal.mayFold()))) {
+            return false;
+        }
+        if (headers.get(identity) == header && folded.contains(identity) == collapse) {
+            return true;
+        }
+        if (header == null) {
+            headers.remove(identity);
+        } else {
+            headers.put(identity, header);
+        }
+        if (collapse) {
+            folded.add(identity);
+        } else {
+            folded.remove(identity);
+        }
+        final Stage stage = getStage();
+        arrange(stage, stage == null ? null : stage.getKeyboardFocus());
+        return true;
+    }
+
+    private void arrange(Stage stage, Actor focused) {
+        clearChildren();
+        for (final Map.Entry<String, ChecklistGoalView> entry : goals.entrySet()) {
+            if (!headers.containsKey(entry.getKey())) {
+                add(entry.getValue()).growX().padBottom(16).row();
+            }
+        }
+        for (final String identity : headers.keySet()) {
+            add(headers.get(identity)).left().minWidth(0).minHeight(44).row();
+            if (!folded.contains(identity)) {
+                add(goals.get(identity)).growX().padBottom(16).row();
+            }
+        }
+        if (stage != null && focused != null && focused.getStage() == stage) {
+            stage.setKeyboardFocus(focused);
+        }
+    }
+
+    /// Refresh only the visible editor for an externally acknowledged change.
+    public void reloadOpenNotes(String root, String member) {
+        if (noteOwner != null && noteOwner.getStage() != null && noteOwner.matches(root, member)) {
+            noteOwner.reloadIfOpen();
+        }
     }
 
     private ChecklistGoalView newGoal() {
@@ -118,9 +173,14 @@ public final class ChecklistTreeView extends Table {
 
     /** Attaches host-owned authoring actors to a goal, without defining any write behavior. */
     public void setGoalAuthoring(final String identity, final Actor add, final Actor draft) {
+        setGoalAuthoring(identity, null, add, draft);
+    }
+
+    public void setGoalAuthoring(final String identity, final String member, final Actor add, final Actor draft) {
         final ChecklistGoalView goal = goals.get(identity);
         if (goal != null) {
-            goal.setAuthoring(add, draft);
+            if (member == null) goal.setAuthoring(add, draft);
+            else goal.setMemberAuthoring(member, add, draft);
         }
     }
 
