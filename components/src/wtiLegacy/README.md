@@ -19,8 +19,8 @@ the adapter, today's parser and the adapter's specs. The parser is built from so
 `parser/` (copied from WtiBot/wti `e80dc43f`, see `parser/PROVENANCE.md`): `parser/wti-parser.gradle`
 runs JJTree and JavaCC 7.0.4 at build time, and the AST's XApi imports come from the real
 `xapi-fu`, `xapi-util`, `xapi-base`, `xapi-collect` and `xapi-log-api` libraries. No published
-wti-shared jar is needed. `componentsWtiLegacy.gradle` applies `wti-parser.gradle` by hand,
-after the generated block, so a regenerate must keep that one line.
+wti-shared jar is needed. The generator-owned `gradle/body.end` applies the parser build
+and adds the JRE collection provider required at runtime. The module schema declares Spock.
 The desktop launcher in `playtest/` stays outside Gradle; `playtest/build-jar.sh` builds it.
 
 Outside Gradle, the specs and the probe also run against the parser compiled by
