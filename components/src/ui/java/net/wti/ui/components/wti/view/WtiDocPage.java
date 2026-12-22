@@ -306,7 +306,7 @@ public class WtiDocPage extends Table {
 
     private WtiFlowPiece piece(String text, Label.LabelStyle labelStyle, String address, float scale, boolean underline) {
         return new WtiFlowPiece(text.replace('\n', ' ').replace('\r', ' '), labelStyle, address, scale,
-            underline ? style.rule : null, style.lineThickness);
+            underline ? style.rule : null, style.lineThickness, style.wordSpacing);
     }
 
     private Label.LabelStyle styleFor(int format) {

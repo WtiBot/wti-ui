@@ -33,6 +33,8 @@ public class WtiDocStyle {
     public float ruleHeight = 20f, ruleHitSlop = 12f;
     /// Font scale for bigger and smaller text.
     public float biggerScale = 1.25f, smallerScale = 0.85f;
+    /// Extra pixels added to each gap between words, for fonts whose space is narrow.
+    public float wordSpacing = 0f;
     /// Line thickness for rules and underlines.
     public float lineThickness = 1f;
 
@@ -73,6 +75,7 @@ public class WtiDocStyle {
         biggerScale = other.biggerScale;
         smallerScale = other.smallerScale;
         lineThickness = other.lineThickness;
+        wordSpacing = other.wordSpacing;
     }
 
     private static LabelStyle tinted(LabelStyle base, Color color) {
