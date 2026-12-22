@@ -23,11 +23,24 @@ import java.util.function.Predicate;
 public final class ChecklistTreeView extends Table {
     private final Map<String, ChecklistGoalView> goals = new LinkedHashMap<>();
     public interface Notes {
+        default boolean supportsDurableDrafts() { return false; }
+        default void loadDraft(String root, String member, Consumer<NoteDraft> done) { done.accept(NoteDraft.unavailable()); }
+        default void storeDraft(String root, String member, NoteDraft draft, Consumer<NoteDraft> done) { done.accept(NoteDraft.unavailable()); }
+        default void clearDraft(String root, String member, String exactVersion, Consumer<NoteDraft> done) { done.accept(NoteDraft.unavailable()); }
         /** A switch was refused to protect unsaved input. Never passes note contents or IDs. */
         default void switchBlocked() {}
         void load(String rootKey, String memberId, Consumer<NoteResult> done);
         void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
         void change(String rootKey,String memberId,long revision,String id,String target,String text,boolean delete,Consumer<NoteResult> done);
+    }
+    /** Local, unpublished composer text; UUID version names one exact edit, not a server revision. */
+    public static final class NoteDraft {
+        public final String version, text, attemptId, attemptText, error;
+        public NoteDraft(String version, String text, String attemptId, String attemptText, String error) {
+            this.version = version; this.text = text; this.attemptId = attemptId; this.attemptText = attemptText; this.error = error;
+        }
+        public static NoteDraft empty() { return new NoteDraft(null, "", null, null, null); }
+        public static NoteDraft unavailable() { return new NoteDraft(null, "", null, null, "Draft not saved on this device."); }
     }
     public static final class NoteItem {
         public final String id,text;
