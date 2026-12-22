@@ -16,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Stable goal cards with direct completion checkboxes. Expansion is local view state only.
  * Callers supply acknowledged snapshots; a click never optimistically checks a task. */
@@ -44,6 +45,7 @@ public final class ChecklistTreeView extends Table {
     }
     private final Consumer<String> complete;
     private final Notes notes;
+    private Predicate<String> titleHold;
     private final boolean separateRowActions;
     private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
@@ -149,9 +151,16 @@ public final class ChecklistTreeView extends Table {
         }
     }
 
+    /** Holding a quest's title calls this with its definition key; true means the hold was handled. */
+    public void setTitleHold(final Predicate<String> action) {
+        titleHold = action;
+    }
+
     private ChecklistGoalView newGoal() {
-        return new ChecklistGoalView(getSkin(), complete, notes, separateRowActions ? this::claimMenu : null,
-                separateRowActions ? this::claimNotes : null);
+        final ChecklistGoalView goal = new ChecklistGoalView(getSkin(), complete, notes,
+                separateRowActions ? this::claimMenu : null, separateRowActions ? this::claimNotes : null);
+        goal.setTitleHold(() -> titleHold);
+        return goal;
     }
 
     private void claimMenu(final ChecklistNoteRow owner) {

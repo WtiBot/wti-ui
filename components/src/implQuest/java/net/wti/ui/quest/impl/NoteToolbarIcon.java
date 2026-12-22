@@ -25,6 +25,12 @@ public final class NoteToolbarIcon {
 
     /// As above, but the tooltip may differ from the actor name, which tests and focus code look up.
     public static ImageButton create(Skin skin, Kind kind, String description, String tooltip, Runnable activate) {
+        return create(skin, kind, description, tooltip, kind != Kind.SAVE && kind != Kind.CANCEL && kind != Kind.TRASH, activate);
+    }
+
+    /// As above, choosing whether the tooltip opens above the button (true) or below it.
+    public static ImageButton create(Skin skin, Kind kind, String description, String tooltip, boolean preferAbove,
+                                     Runnable activate) {
         final String key = "lifequest-note-toolbar-" + kind.name();
         final String disabledKey = key + "-disabled";
         TextureRegionDrawable icon = skin.optional(key, TextureRegionDrawable.class);
@@ -98,7 +104,7 @@ public final class NoteToolbarIcon {
         // Swapping the hover or focus background must not move the icon.
         button.pad(0);
         button.setName(description);
-        NoteTooltip.attachAbove(button,skin,tooltip,true);
+        NoteTooltip.attach(button,skin,tooltip,true,preferAbove);
         button.getImageCell().size(24);
         button.addListener(new ChangeListener() {
             @Override public void changed(ChangeEvent event, Actor actor) {
