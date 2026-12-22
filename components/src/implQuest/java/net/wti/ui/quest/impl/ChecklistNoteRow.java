@@ -5,9 +5,11 @@ import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.*;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
+import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Timer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -18,6 +20,7 @@ final class ChecklistNoteRow extends Table {
     private final String root, member;
     private final ChecklistTreeView.Notes notes;
     private final Table detail;
+    private Cell<Actor> childAdd, childDraft;
     private final Table overflowDetail;
     private final TextButton title;
     private final Consumer<ChecklistNoteRow> claimMenu;
@@ -57,6 +60,7 @@ final class ChecklistNoteRow extends Table {
             checkbox.setText("");
             targets.add(checkbox).minSize(48).fill();
             title = button("", this::openEligibleItem);
+            ChecklistRowChrome.flattenTitle(title, skin);
             title.setName("open:" + checkbox.getName());
             title.setDisabled(!canOpen());
             title.getLabel().setAlignment(com.badlogic.gdx.utils.Align.left);
@@ -91,7 +95,10 @@ final class ChecklistNoteRow extends Table {
                     }
                 });
             }
+            childAdd = targets.add((Actor) null);
             add(targets).growX().minWidth(0).row();
+            childDraft = add((Actor) null).growX().minWidth(0);
+            row();
             if(overflowDetail!=null)add(overflowDetail).growX().minWidth(0).row();
             add(detail).growX().minWidth(0).row();
             return;
@@ -123,6 +130,16 @@ final class ChecklistNoteRow extends Table {
             }
         });
     }
+    void authoring(final Actor add, final Actor draft) {
+        if (childAdd == null) return;
+        if (childAdd.getActor() == add && childDraft.getActor() == draft) return;
+        final boolean reserved = add != null || draft != null;
+        childAdd.setActor(add).width(reserved ? ChecklistRowChrome.ACTION_WIDTH : Value.zero)
+                .height(reserved ? 48 : 0).padRight(reserved ? 4 : 0);
+        childDraft.setActor(draft);
+        invalidateHierarchy();
+    }
+
     void title(final String value) {
         if (title==null) checkbox.setText(value);
         else title.setText(value);
@@ -163,16 +180,39 @@ final class ChecklistNoteRow extends Table {
 
     boolean hasOpenNotePanel() { return editorShown; }
 
+    @Override public void act(float delta) {
+        super.act(delta);
+        final Composer composer=currentComposer;
+        if (composer==null || composer.chrome==null) return;
+        if (composer.chrome.isAdding()) {
+            composer.chrome.checkDraftResize();
+        } else if (composer.active!=null && !composer.active.delete && composer.active.edit!=null) {
+            composer.chrome.checkResize(composer.active.noteSlot.getTable());
+        }
+    }
+
     CheckBox completionCheckbox() { return checkbox; }
 
     boolean mayLeave() {
         return currentComposer == null || currentComposer.mayLeave();
     }
 
+    boolean matches(String root, String member) {
+        return this.root.equals(root) && member != null && member.equals(this.member);
+    }
+
     boolean reloadIfOpen() {
         if (!editorShown) return false;
-        if (currentComposer!=null) currentComposer.refresh();
+        if (currentComposer != null) {
+            currentComposer.refreshPending = true;
+            currentComposer.refreshWhenReady();
+        }
         return true;
+    }
+
+    // An asynchronous receipt is not a request to navigate away or move keyboard focus.
+    void foldAfterCompletion() {
+        if (editorShown && (currentComposer == null || currentComposer.canClose())) close();
     }
 
     boolean dismissForSwitch() {
@@ -184,8 +224,6 @@ final class ChecklistNoteRow extends Table {
     private void closeFromTitle() {
         if (dismissForSwitch()) {
             if(title!=null && getStage()!=null)getStage().setKeyboardFocus(title);
-        } else if(currentComposer!=null && overflowDetail==null) {
-            currentComposer.refocusDraft();
         }
     }
 
@@ -263,11 +301,11 @@ final class ChecklistNoteRow extends Table {
         private long revision;
         private String attemptId,attemptText;
         private Object readTicket;
-        private boolean loading, readingNotes, needsReload;
+        private boolean loading, readingNotes, needsReload, refreshPending;
         private int count, request;
         private EntryActions active;
         private final Table saved=new Table(getSkin());
-        private final TextArea body=new NoteTextArea("",getSkin());
+        private final NoteTextArea body=new NoteTextArea("",getSkin());
         private final Label status=label("");
         private NotePanelChrome chrome;
         private final TextButton addNote=button("Add note",this::submit);
@@ -275,7 +313,7 @@ final class ChecklistNoteRow extends Table {
         private final TextButton reload=button("Reload notes",this::refresh);
         void mount(){
             close();editorShown=true;request=generation;currentComposer=this;
-            body.setName("quest-note-text");body.setMaxLength(4096);body.setPrefRows(3);
+            body.setName("quest-note-text");body.setMaxLength(4096);
             status.setName("quest-note-status");
             if (claimNotes != null) {
                 chrome=new NotePanelChrome(detail,body,status,this::submit,()->{if(!loading&&active==null)refresh();},ChecklistNoteRow.this::closeFromTitle,
@@ -294,7 +332,7 @@ final class ChecklistNoteRow extends Table {
             } else {
                 detail.add(saved).growX().minWidth(0).row();
                 detail.add(label("New note")).growX().minWidth(0).row();
-                detail.add(body).growX().minWidth(0).minHeight(80).row();
+                detail.add(body.viewport()).growX().minWidth(0).minHeight(80).row();
                 detail.add(status).growX().minWidth(0).row();
                 detail.add(addNote).growX().minWidth(0).minHeight(48).row();
                 detail.add(reload).growX().minWidth(0).minHeight(48).row();
@@ -306,24 +344,33 @@ final class ChecklistNoteRow extends Table {
             invalidateHierarchy();
         }
 
-        private boolean mayLeave() {
-            if ((!loading || readingNotes) && body.getText().isEmpty()
-                    && (active==null || !active.hasUncommittedEdit())) return true;
-            setStatus(loading && !readingNotes ? "Waiting for save…" : "Save or discard this draft first.");
-            return false;
+        private boolean canClose() {
+            return (!loading || readingNotes) && body.getText().isEmpty()
+                    && (active==null || !active.hasUncommittedEdit());
         }
 
-        private void refocusDraft() {
-            if (loading || getStage()==null) return;
-            final TextArea input=active==null ? body : active.edit;
-            if(input!=null && !input.isDisabled() && input.getStage()==getStage())
-                getStage().setKeyboardFocus(input);
+        private boolean mayLeave() {
+            if (canClose()) return true;
+            final boolean restore = chrome != null && !loading;
+            if (restore) notes.switchBlocked();
+            if (needsReload) {
+                if (restore) chrome.focusReload();
+            } else if (restore && active != null) {
+                active.revealBlockedEdit();
+            } else if (restore && chrome.isAdding()) {
+                chrome.showBlockedDraft();
+            } else {
+                setStatus(loading && !readingNotes ? "Waiting for save…" : "Save or discard this draft first.");
+                if (restore) chrome.focusDraft();
+            }
+            return false;
         }
 
         private void cancelDraft() {
             if (loading) return;
             final Stage stage=getStage();
-            final boolean restoreFocus=stage!=null && stage.getKeyboardFocus()==body;
+            final Actor focus=stage==null ? null : stage.getKeyboardFocus();
+            final boolean restoreFocus=chrome.ownsDraftFocus(focus);
             body.setText("");attemptId=null;attemptText=null;
             chrome.showForm(false);setStatus("");controls();
             if (restoreFocus && stage.getKeyboardFocus()==null) chrome.focusAdd();
@@ -338,18 +385,30 @@ final class ChecklistNoteRow extends Table {
             revision=result.revision;count=result.notes.size();
             saved.clearChildren();
             if (chrome==null) saved.add(label("Saved notes")).growX().minWidth(0).row();
-            if(count==0) saved.add(label("No notes yet.")).growX().minWidth(0).row();
+            if (count == 0) {
+                final Label empty = label("No notes yet.");
+                empty.setAlignment(Align.center);
+                empty.setTouchable(Touchable.disabled);
+                empty.getColor().a = .8f;
+                saved.add(empty).growX().minWidth(0).padBottom(4).row();
+            }
             for(final ChecklistTreeView.NoteItem item:result.notes) {
                 final Actor value=chrome==null ? label(item.text) : new NoteSummaryButton(item.text,getSkin());
                 value.setName("quest-saved-note:"+item.id);
                 final Table line=new Table(getSkin());
-                final Cell<Actor> noteSlot=line.add(value).growX().minWidth(0).padBottom(8);
+                final Cell<Actor> noteSlot=line.add(value).growX().minWidth(0).padBottom(chrome == null ? 8 : 2);
                 final EntryActions actions=new EntryActions(item, noteSlot, value);
                 final TextButton overflow=button("...",actions::openMenu);
                 overflow.setName("note-actions:"+item.id);
-                if (chrome==null) line.add(overflow).minSize(48);
-                saved.add(line).growX().minWidth(0).row();
-                saved.add(actions.panel).growX().minWidth(0).row();
+                if (chrome==null) {
+                    line.add(overflow).minSize(48);
+                    saved.add(line).growX().minWidth(0).row();
+                    saved.add(actions.panel).growX().minWidth(0).row();
+                } else {
+                    line.row();
+                    line.add(actions.panel).growX().minWidth(0).row();
+                    saved.add(line).growX().minWidth(0).row();
+                }
                 if (chrome==null) holdSavedNote(value,actions::openMenu);
                 else {
                     value.addListener(new ChangeListener() {
@@ -408,8 +467,16 @@ final class ChecklistNoteRow extends Table {
                     setStatus(result.error==null?"Could not confirm note. Reload to check.":result.error);
                 }
                 controls();
+                refreshWhenReady();
             });
         }
+        private void refreshWhenReady() {
+            if (refreshPending && !loading && active == null) {
+                refreshPending = false;
+                loadNotes(false);
+            }
+        }
+
         // A refresh is a read, not permission to navigate away or discard an unsent add.
         void refresh() { if (active==null && !loading) loadNotes(false); }
 
@@ -424,6 +491,10 @@ final class ChecklistNoteRow extends Table {
                 if(!ownsRequest(request)||currentComposer!=this||readTicket!=ticket)return;
                 readTicket=null;
                 loading=false;readingNotes=false;
+                if (refreshPending) {
+                    refreshWhenReady();
+                    return;
+                }
                 if(result.error!=null){setStatus(result.error);controls();return;}
                 install(result);needsReload=false;
                 if(attemptId!=null&&acknowledged(result,attemptId,attemptText)){
@@ -441,8 +512,9 @@ final class ChecklistNoteRow extends Table {
             final Actor savedText;
             final Table panel=new Table(getSkin());
             final Label feedback=label("");
+            Label editWarning;
             String id, pendingText;
-            TextArea edit;
+            NoteTextArea edit;
             Button commit,cancel;
             ImageButton trash;
             boolean delete, retryOnly, conflict;
@@ -456,18 +528,40 @@ final class ChecklistNoteRow extends Table {
             }
             boolean recoveryBlocksNewMutation() {
                 if (!needsReload) return false;
-                setStatus("Reload notes before making changes.");
+                if (status.getText().length() == 0) setStatus("Reload notes before making changes.");
+                if (chrome != null && !loading) {
+                    notes.switchBlocked();
+                    chrome.focusReload();
+                }
                 return true;
             }
             void beginEdit() {
                 if (recoveryBlocksNewMutation()) return;
                 // A long press already claimed the entry menu; its release must not start editing.
-                if(loading||active!=null)return;
-                if(chrome!=null && chrome.isAdding()) {
-                    if(!body.getText().isEmpty()) {setStatus("Save or discard this draft first.");return;}
+                if (loading || active == this || (active != null && chrome == null)) return;
+                if (chrome != null && !mayLeave()) return;
+                if (active != null) active.cancel();
+                if (chrome != null && chrome.isAdding()) {
                     chrome.showForm(false);
+                    setStatus("");
                 }
                 active=this;controls();form(false);
+            }
+            private void revealBlockedEdit() {
+                // Preserve any existing recovery instructions and the current caret/selection.
+                if (feedback.getText().length() == 0) {
+                    if (!delete && editWarning != null) {
+                        editWarning.setText("Save or cancel this edit first.");
+                    } else {
+                        feedback.setText("Confirm or cancel deletion first.");
+                    }
+                }
+                final Stage stage = getStage();
+                if (stage != null) {
+                    if (edit != null && !edit.isDisabled()) stage.setKeyboardFocus(edit);
+                    else stage.setKeyboardFocus(commit.isDisabled() ? cancel : commit);
+                    chrome.revealEditor(noteSlot.getTable());
+                }
             }
             void openMenu(){
                 if(loading||active!=null||recoveryBlocksNewMutation())return;
@@ -486,15 +580,18 @@ final class ChecklistNoteRow extends Table {
                     panel.add(label("Delete this note? This cannot be undone.")).growX().minWidth(0).row();
                 }else if(edit==null){
                     edit=new NoteTextArea(item.text,getSkin());
-                    edit.setName("quest-note-edit");edit.setMaxLength(4096);edit.setPrefRows(3);
+                    edit.setName("quest-note-edit");edit.setMaxLength(4096);
                     if (claimMenu == null) {
-                        panel.add(edit).growX().minWidth(0).minHeight(80).row();
+                        panel.add(edit.viewport()).growX().minWidth(0).minHeight(80).row();
                     } else {
-                        noteSlot.setActor(edit).minHeight(80);
+                        noteSlot.setActor(edit.viewport()).minHeight(80);
+                        // Cell replacement appends the field after its actions in Tab order.
+                        if (chrome!=null) edit.viewport().setZIndex(0);
                         installEditorKeys();
                     }
                 }
-                feedback.setText("");panel.add(feedback).growX().minWidth(0).row();
+                feedback.setText("");
+                if (chrome==null || delete) panel.add(feedback).growX().minWidth(0).row();
                 commit=button(delete?"Delete note":claimMenu==null?"Save":"Done",()->send());
                 cancel=button("Cancel",this::cancel);
                 if(chrome!=null && !delete) {
@@ -503,11 +600,11 @@ final class ChecklistNoteRow extends Table {
                     trash=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.TRASH,"Delete note",()->{
                         if(active==this && !loading && !retryOnly && !conflict) form(true);
                     });
-                    chrome.editButtons(commit,cancel,trash);
+                    editWarning = NotePanelChrome.addInlineActions(panel, commit, cancel, trash);
+                    panel.add(feedback).growX().minWidth(0).row();
                 } else {
                     if(chrome!=null) {
                         cancel=button("Cancel",this::cancelDelete);
-                        chrome.editButtons(null,null,null);
                         commit.addListener(new InputListener() {
                             @Override public boolean keyDown(InputEvent event,int key) {
                                 if (key==Input.Keys.ESCAPE) cancelDelete();
@@ -524,12 +621,13 @@ final class ChecklistNoteRow extends Table {
                 }
                 if(!delete&&claimMenu!=null){
                     if (chrome==null) panel.add(label("Ctrl+Enter: Done  |  Esc: Cancel")).growX().minWidth(0).row();
+                    noteSlot.getTable().invalidateHierarchy();
                     if(getStage()!=null) {
                         edit.setDisabled(false);
                         getStage().setKeyboardFocus(edit);
                         edit.setCursorPosition(edit.getText().length());
+                        if (chrome!=null) chrome.revealEditor(noteSlot.getTable());
                     }
-                    noteSlot.getTable().invalidateHierarchy();
                 }
                 panel.invalidateHierarchy();
             }
@@ -541,6 +639,13 @@ final class ChecklistNoteRow extends Table {
                 form(false);
             }
             void installEditorKeys() {
+                edit.addListener(new ChangeListener() {
+                    @Override public void changed(ChangeEvent event, Actor actor) {
+                        if (editWarning != null && !hasUncommittedEdit()) {
+                            editWarning.setText("");
+                        }
+                    }
+                });
                 edit.addCaptureListener(new InputListener() {
                     @Override public boolean keyDown(InputEvent event, int key) {
                         if (key == Input.Keys.ESCAPE) {
@@ -567,6 +672,9 @@ final class ChecklistNoteRow extends Table {
             void send(){
                 if(active!=this||loading||conflict||(!retryOnly&&recoveryBlocksNewMutation()))return;
                 final String value=delete?"":edit.getText();
+                if (editWarning != null) {
+                    editWarning.setText("");
+                }
                 if(!delete&&claimMenu!=null&&id==null&&value.equals(item.text)){cancel();return;}
                 if(!delete&&value.trim().isEmpty()){feedback.setText("Enter note text before saving.");return;}
                 if(id==null||(!retryOnly&&!value.equals(pendingText))){
@@ -586,7 +694,6 @@ final class ChecklistNoteRow extends Table {
                     if ("Waiting for save…".contentEquals(status.getText())) setStatus("");
                     if(result.error==null&&operation.equals(result.operation)){
                         clearEditorFocus();
-                        if(chrome!=null) chrome.editButtons(null,null,null);
                         active=null;install(result);
                         setStatus(chrome!=null?"":delete?"Note deleted":"Note updated");
                     }else{
@@ -599,6 +706,7 @@ final class ChecklistNoteRow extends Table {
                         if(edit!=null)edit.setDisabled(delete||retryOnly);
                     }
                     controls();
+                    refreshWhenReady();
                 });
             }
             void cancel(){
@@ -608,7 +716,6 @@ final class ChecklistNoteRow extends Table {
                     noteSlot.setActor(savedText).minHeight(Value.minHeight);
                     noteSlot.getTable().invalidateHierarchy();
                 }
-                if(chrome!=null)chrome.editButtons(null,null,null);
                 final boolean requiresReload=conflict||retryOnly;
                 edit=null;commit=cancel=null;trash=null;id=pendingText=null;
                 delete=retryOnly=conflict=false;
@@ -619,6 +726,7 @@ final class ChecklistNoteRow extends Table {
                     setStatus("Reload notes to check the current state.");
                     controls();
                 }
+                refreshWhenReady();
             }
             void clearEditorFocus(){
                 if(getStage()!=null && (getStage().getKeyboardFocus()==edit

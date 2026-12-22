@@ -14,15 +14,17 @@ final class ChecklistPlanItem {
     final String memberId;
     final int quantity;
     final String[] tags;
+    final int depth;
     LiveQuest live;
 
     ChecklistPlanItem(final QuestDefinition definition, final ModelKey key,
                       final int quantity, final String[] tags) {
-        this(definition, key, quantity, tags, null);
+        this(definition, key, quantity, tags, null, 0);
     }
 
     ChecklistPlanItem(final QuestDefinition definition, final ModelKey key,
-                      final int quantity, final String[] tags, final String memberId) {
+                      final int quantity, final String[] tags, final String memberId, final int depth) {
+        this.depth = depth;
         this.definition = definition;
         this.key = key;
         this.memberId = memberId;
