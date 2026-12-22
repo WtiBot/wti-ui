@@ -22,10 +22,10 @@ main.java.srcDir("$rootDir/components/src/ui/java")
 test.groovy.srcDir("$rootDir/components/src/uiTest/groovy")
 
 dependencies {
-    testImplementation libs.spock
     api project(path: ":wti-ui-view")
     implementation project(path: ":wti-ui-implForm")
     api project(path: ":wti-ui-controls")
+    testImplementation libs.spock
 }
 
 repositories {
