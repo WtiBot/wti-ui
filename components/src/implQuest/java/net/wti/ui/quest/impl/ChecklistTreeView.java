@@ -33,6 +33,8 @@ public final class ChecklistTreeView extends Table {
         void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
         void change(String rootKey,String memberId,long revision,String id,String target,String text,boolean delete,Consumer<NoteResult> done);
     }
+    /** Host explicitly enrolled in machine-local draft I/O. Legacy Notes never touches the draft port. */
+    public interface DurableNotes extends Notes {}
     /** Local, unpublished composer text; UUID version names one exact edit, not a server revision. */
     public static final class NoteDraft {
         public final String version, text, attemptId, attemptText, error;
