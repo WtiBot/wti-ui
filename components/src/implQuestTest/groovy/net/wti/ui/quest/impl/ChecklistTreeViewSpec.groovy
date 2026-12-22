@@ -1523,7 +1523,7 @@ class ChecklistTreeViewSpec extends Specification {
         def editor = view.findActor('quest-note-text')
         stage.keyboardFocus.is(editor)
         editor.messageText == 'Add note'
-        view.findActor('quest-note-key-help')
+        view.findActor('Help') && !view.findActor('quest-note-key-help')
         ['note-pane-add', 'Close subquest', 'Reload notes', 'Save note', 'Cancel'].every { !view.findActor(it) }
 
         when:
