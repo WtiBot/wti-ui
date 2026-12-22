@@ -298,7 +298,7 @@ final class ChecklistNoteRow extends Table {
         }
         close(); editorShown=true;
         final int request=generation;
-        final Label loading=label("Loading notes…");
+        final Label loading=label("Loading notes...");
         detail.add(loading).growX().minWidth(0).row();
         detail.add(button("Close",this::close)).growX().minWidth(0).minHeight(48).row();
         notes.load(root,member,result->{
@@ -374,7 +374,7 @@ final class ChecklistNoteRow extends Table {
             } else if (restore && chrome.isAdding()) {
                 chrome.showBlockedDraft();
             } else {
-                setStatus(loading && !readingNotes ? "Waiting for save…" : "Save or discard this draft first.");
+                setStatus(loading && !readingNotes ? "Waiting for save..." : "Save or discard this draft first.");
                 if (restore) chrome.focusDraft();
             }
             return false;
@@ -467,7 +467,7 @@ final class ChecklistNoteRow extends Table {
                 attemptId=java.util.UUID.randomUUID().toString();attemptText=draft;
             }
             final String id=attemptId;
-            loading=true;controls();setStatus("Adding note…");
+            loading=true;controls();setStatus("Adding note...");
             notes.append(root,member,revision,id,draft,result->{
                 if(!ownsRequest(request)||currentComposer!=this||!loading||!id.equals(attemptId))return;
                 loading=false;
@@ -498,7 +498,7 @@ final class ChecklistNoteRow extends Table {
             if(loading)return;
             readingNotes=true;
             if(first)needsReload=true;
-            loading=true;controls();setStatus(first?"Loading notes…":"Reloading notes…");
+            loading=true;controls();setStatus(first?"Loading notes...":"Reloading notes...");
             final Object ticket=new Object();
             readTicket=ticket;
             notes.load(root,member,result->{
@@ -700,12 +700,12 @@ final class ChecklistNoteRow extends Table {
                 commit.setDisabled(true);cancel.setDisabled(true);
                 if(trash!=null)trash.setDisabled(true);
                 if(edit!=null)edit.setDisabled(true);
-                feedback.setText(delete?"Deleting note…":"Saving edit…");
+                feedback.setText(delete?"Deleting note...":"Saving edit...");
                 notes.change(root,member,item.revision,operation,item.id,body,delete,result->{
                     if(!ownsRequest(request)||currentComposer!=Composer.this||active!=this
                             ||!loading||!operation.equals(id))return;
                     loading=false;
-                    if ("Waiting for save…".contentEquals(status.getText())) setStatus("");
+                    if ("Waiting for save...".contentEquals(status.getText())) setStatus("");
                     if(result.error==null&&operation.equals(result.operation)){
                         clearEditorFocus();
                         active=null;install(result);

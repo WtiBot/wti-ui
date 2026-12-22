@@ -106,7 +106,7 @@ public class LiveQuestRowView extends Table implements IsExpandable, IsSkinnable
 
         if (quest.skipped()) {
             if (b.length() > 0) {
-                b.append(" · ");
+                b.append(" | ");
             }
             b.append("skipped");
         }
@@ -114,7 +114,7 @@ public class LiveQuestRowView extends Table implements IsExpandable, IsSkinnable
         final String[] tags = quest.getTags();
         if (tags != null && tags.length > 0) {
             if (b.length() > 0) {
-                b.append(" · ");
+                b.append(" | ");
             }
             b.append("#");
             b.append(String.join(" #", Arrays.asList(tags)));
