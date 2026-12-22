@@ -12,6 +12,8 @@ import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
+import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
+import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
 
 /** Compact presentation only. The composer owns the draft, transport, and acknowledgement. */
 final class NotePanelChrome {
@@ -21,6 +23,10 @@ final class NotePanelChrome {
     private final Label draftWarning;
     private final Button unfold, reload;
     private final Button save, cancel, closePanel;
+    private final boolean editorFirst = Boolean.getBoolean("lifequest.practice.noteEditorFirst");
+    private final Cell<Table> draftActions, recoveryAction;
+    private final Table compactDraft, compactRecovery;
+    private boolean firstEditorFocus = true;
     private boolean editing;
     private final Cell<Table> formSlot;
     private final Cell<Label> statusSlot;
@@ -40,19 +46,50 @@ final class NotePanelChrome {
         });
         unfold.setName("note-pane-add");
         reload=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.RELOAD,"Reload notes",refresh);
-        save=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,"Save","Save (Ctrl+Enter)",submit);
-        cancel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel","Cancel (Esc)",cancelDraft);
+        save=editorFirst ? textButton(skin, "Save note", submit) : NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,"Save","Save (Ctrl+Enter)",submit);
+        cancel=editorFirst ? textButton(skin, "Cancel", cancelDraft) : NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel","Cancel (Esc)",cancelDraft);
         closePanel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Close subquest","Close subquest",true,close);
-        strip.add(closePanel).minSize(48);
-        strip.add(unfold).minSize(48);
-        strip.add(reload).minSize(48);
-        detail.add(strip).growX().minWidth(0).row();
+        if (!editorFirst) {
+            strip.add(closePanel).minSize(48);
+            strip.add(unfold).minSize(48);
+            strip.add(reload).minSize(48);
+            detail.add(strip).growX().minWidth(0).row();
+        }
         formSlot=detail.add((Table)null).growX().minWidth(0);detail.row();
         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
 
         form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2).row();
-        draftWarning = addInlineActions(form, save, cancel);
+        if (editorFirst) {
+            body.setMessageText("Add note");
+            final Label hint = new Label("Ctrl+Enter saves. Esc clears the draft. Select the title to close.",
+                    skin.get(Label.LabelStyle.class));
+            hint.setName("quest-note-key-help");
+            hint.setWrap(true);
+            form.add(hint).growX().minWidth(0).row();
+            compactDraft = new Table(skin);
+            draftWarning = addInlineActions(compactDraft, save, cancel);
+            draftActions = form.add((Table) null).growX().minWidth(0); form.row();
+            compactRecovery = new Table(skin);
+            compactRecovery.left().add(reload).minSize(48);
+            recoveryAction = form.add((Table) null).growX().minWidth(0); form.row();
+            formSlot.setActor(form);
+        } else {
+            draftWarning = addInlineActions(form, save, cancel);
+            draftActions = recoveryAction = null;
+            compactDraft = compactRecovery = null;
+        }
         refreshToolbar();
+    }
+
+    private static Button textButton(Skin skin, String label, Runnable action) {
+        final TextButton button = new TextButton(label, skin);
+        button.setName(label);
+        button.addListener(new ChangeListener() {
+            @Override public void changed(ChangeEvent event, Actor actor) {
+                if (!button.isDisabled()) action.run();
+            }
+        });
+        return button;
     }
 
     boolean isAdding() { return formSlot.getActor()!=null; }
@@ -66,6 +103,10 @@ final class NotePanelChrome {
     }
 
     void showForm(final boolean value) {
+        if (editorFirst) {
+            if (value) focusDraft();
+            return;
+        }
         final Stage stage=detail.getStage();
         if (!value && stage!=null && stage.getKeyboardFocus()==body) stage.setKeyboardFocus(null);
         formSlot.setActor(value ? form : null);
@@ -97,6 +138,7 @@ final class NotePanelChrome {
     }
 
     void focusAdd() {
+        if (editorFirst) { focusDraft(); return; }
         final Stage stage=unfold.getStage();
         if (stage!=null && !unfold.isDisabled()) stage.setKeyboardFocus(unfold);
     }
@@ -109,6 +151,19 @@ final class NotePanelChrome {
         reload.setDisabled(blocked);
         save.setDisabled(!canSubmit);
         cancel.setDisabled(pending);
+        if (editorFirst) {
+            final Table draft = !editing && !body.getText().isEmpty() ? compactDraft : null;
+            final Table recovery = !editing && !canAdd && !pending ? compactRecovery : null;
+            if (draftActions.getActor() != draft || recoveryAction.getActor() != recovery) {
+                draftActions.setActor(draft);
+                recoveryAction.setActor(recovery);
+                detail.invalidateHierarchy();
+            }
+            if (firstEditorFocus && canAdd && !blocked && body.getStage() != null) {
+                firstEditorFocus = false;
+                focusDraft();
+            }
+        }
         if (this.editing!=editing) {
             this.editing=editing;
             refreshToolbar();
