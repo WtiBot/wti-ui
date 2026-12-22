@@ -4,6 +4,8 @@
         <browser includes = [ ui ] />,
         <quest includes = [ ui ] />,
         <inventory includes = [ ui ] />,
+        // WTI-UI-01 step 3a: the viewer's WtiDocSource over today's Wti.jjt parser
+        <wtiLegacy includes = [ ui ] />,
         <main includes = [ ui, browser, inventory, ] />
     ]
 
@@ -65,7 +67,23 @@
                         @transitive
                         project : { ":wti-ui" : [ time, quest, view ] },
                     }
-                /quest>
+                /quest>,
+                <wtiLegacy
+                    requires = {
+                        // Today's parser, from WtiBot/wti (de.mocra.cy:wti-shared). Its POM pulls in the
+                        // whole legacy XApi and GWT stack; the AST needs only core XApi types, so take the
+                        // jar alone and add the XApi libraries this build already uses.
+                        @closure("transitive = false")
+                        external : "de.mocra.cy:wti-shared:0.1",
+                        external : [
+                            ( libs.xapi.fu ),
+                            ( libs.xapi.util ),
+                            ( libs.xapi.common ),
+                            ( libs.xapi.collect.main ),
+                            ( libs.xapi.log.api ),
+                        ],
+                    }
+                /wtiLegacy>
             ]
         /main>,
         <impl replace=main
