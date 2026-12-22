@@ -344,6 +344,11 @@ com.badlogic.gdx.scenes.scene2d.ui.Label$LabelStyle: {
 		font: font
 		fontColor: font
 	}
+	tooltip: {
+		font: font
+		fontColor: font
+		background: file-menu-list
+	}
 	white: {
 		font: font
 		fontColor: font-over
@@ -636,7 +641,8 @@ com.badlogic.gdx.scenes.scene2d.ui.TextField$TextFieldStyle: {
 }
 com.badlogic.gdx.scenes.scene2d.ui.TextTooltip$TextTooltipStyle: {
 	default: {
-		label: default
+		label: tooltip
+		background: file-menu-list
 	}
 }
 com.badlogic.gdx.scenes.scene2d.ui.Window$WindowStyle: {
