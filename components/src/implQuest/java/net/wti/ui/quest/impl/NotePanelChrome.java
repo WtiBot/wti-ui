@@ -26,6 +26,9 @@ final class NotePanelChrome {
     private final boolean editorFirst = Boolean.getBoolean("lifequest.practice.noteEditorFirst");
     private final Cell<Table> draftActions, recoveryAction;
     private final Table compactDraft, compactRecovery;
+    private Cell<Button> compactSave, compactCancel;
+    private Label savedState;
+    private static final String HELP = "Saved means on this device, not posted. Disk or Ctrl+Enter posts. Enter inserts a new line. Cross discards the draft.";
     private boolean firstEditorFocus = true;
     private boolean editing;
     private final Cell<Table> formSlot;
@@ -46,8 +49,8 @@ final class NotePanelChrome {
         });
         unfold.setName("note-pane-add");
         reload=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.RELOAD,"Reload notes",refresh);
-        save=editorFirst ? textButton(skin, "Save note", submit) : NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,"Save","Save (Ctrl+Enter)",submit);
-        cancel=editorFirst ? textButton(skin, "Cancel", cancelDraft) : NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel","Cancel (Esc)",cancelDraft);
+        save=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,editorFirst ? "Save note" : "Save","Save note (Ctrl+Enter)",submit);
+        cancel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel","Discard unsaved draft",cancelDraft);
         closePanel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Close subquest","Close subquest",true,close);
         if (!editorFirst) {
             strip.add(closePanel).minSize(48);
@@ -61,13 +64,26 @@ final class NotePanelChrome {
         form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2).row();
         if (editorFirst) {
             body.setMessageText("Add note");
-            final Label hint = new Label("Ctrl+Enter saves. Esc clears the draft. Select the title to close.",
-                    skin.get(Label.LabelStyle.class));
+            final Label hint = new Label(HELP, skin.get(Label.LabelStyle.class));
             hint.setName("quest-note-key-help");
             hint.setWrap(true);
-            form.add(hint).growX().minWidth(0).row();
+            final Cell<Label> helpSlot = form.add((Label)null).growX().minWidth(0); form.row();
+            final Button help = textButton(skin, "?", () -> {
+                helpSlot.setActor(helpSlot.getActor() == null ? hint : null);
+                detail.invalidateHierarchy();
+            });
+            help.setName("Help");
+            NoteTooltip.attach(help, skin, HELP, true, true);
             compactDraft = new Table(skin);
-            draftWarning = addInlineActions(compactDraft, save, cancel);
+            draftWarning = addInlineActions(compactDraft, help, save, cancel);
+            final Table compactStrip = (Table) draftWarning.getParent();
+            compactSave = compactStrip.getCell(save);
+            compactCancel = compactStrip.getCell(cancel);
+            final Label.LabelStyle badgeStyle = new Label.LabelStyle(skin.get(Label.LabelStyle.class));
+            savedState = new Label("", badgeStyle);
+            savedState.setName("quest-note-saved");
+            savedState.setFontScale(.8f);
+            compactStrip.add(savedState).padLeft(4);
             draftActions = form.add((Table) null).growX().minWidth(0); form.row();
             compactRecovery = new Table(skin);
             compactRecovery.left().add(reload).minSize(48);
@@ -152,7 +168,13 @@ final class NotePanelChrome {
         save.setDisabled(!canSubmit);
         cancel.setDisabled(pending);
         if (editorFirst) {
-            final Table draft = !editing && !body.getText().isEmpty() ? compactDraft : null;
+            final boolean hasText = !body.getText().isEmpty();
+            if ((compactSave.getActor() != null) != hasText) {
+                compactSave.setActor(hasText ? save : null).minSize(hasText ? 48 : 0);
+                compactCancel.setActor(hasText ? cancel : null).minSize(hasText ? 48 : 0);
+                detail.invalidateHierarchy();
+            }
+            final Table draft = !editing ? compactDraft : null;
             final Table recovery = !editing && !canAdd && !pending ? compactRecovery : null;
             if (draftActions.getActor() != draft || recoveryAction.getActor() != recovery) {
                 draftActions.setActor(draft);
@@ -238,7 +260,14 @@ final class NotePanelChrome {
 
     void status(final String text) {
         draftWarning.setText("");
-        statusSlot.setActor(text.isEmpty() ? null : status);
+        if (savedState != null) {
+            final boolean saved = "Draft saved on this device.".equals(text);
+            final boolean waiting = "Loading notes...".equals(text) || "Reloading notes...".equals(text)
+                    || "Adding note...".equals(text);
+            savedState.setText(saved ? "Saved" : waiting ? "Wait" : "");
+            savedState.setColor(saved ? new Color(.50f, .85f, .60f, 1f) : Color.LIGHT_GRAY);
+            statusSlot.setActor(text.isEmpty() || saved || waiting ? null : status);
+        } else statusSlot.setActor(text.isEmpty() ? null : status);
         detail.invalidateHierarchy();
     }
 
