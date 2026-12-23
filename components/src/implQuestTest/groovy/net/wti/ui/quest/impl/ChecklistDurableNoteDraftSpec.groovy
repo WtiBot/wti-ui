@@ -206,14 +206,15 @@ class ChecklistDurableNoteDraftSpec extends Specification {
 
         then:
         stage.keyboardFocus == null && !find('Save note') && !find('Help')
-        small[0] <= 260 && small[1] < 60
+        // One slim line as wide as its row (James, Dec 23), not a short box off to the left.
+        small[0] > 260 && small[1] < 60
 
         when:
         stage.setKeyboardFocus(body()); settle()
 
         then:
-        body().parent.width > small[0] && body().parent.height > small[1]
-        find('Help')
+        body().parent.width == small[0] && body().parent.height > small[1]
+        find('Help').isDescendantOf(find('quest-note-frame'))
 
         when:
         type('first'); view.act(.4f)

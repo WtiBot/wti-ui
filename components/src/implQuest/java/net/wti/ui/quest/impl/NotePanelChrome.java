@@ -4,16 +4,23 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.Cell;
 import com.badlogic.gdx.scenes.scene2d.ui.Button;
+import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
+import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
+import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
+import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
+import com.badlogic.gdx.scenes.scene2d.utils.FocusListener;
+import com.badlogic.gdx.utils.Align;
 
 /** Compact presentation only. The composer owns the draft, transport, and acknowledgement. */
 final class NotePanelChrome {
@@ -29,7 +36,10 @@ final class NotePanelChrome {
     private Cell<Button> compactSave, compactCancel;
     private Label savedState;
     private static final String HELP = "Saved means on this device, not posted. Disk or Ctrl+Enter posts. Enter inserts a new line. Cross discards the draft.";
-    private static final float COLLAPSED_WIDTH = 260, COLLAPSED_HEIGHT = 44;
+    private static final float COLLAPSED_HEIGHT = 44;
+    /** Editor-first only: one box that draws around the text and its buttons (WTI-UI-02 note editor). */
+    private Table frame;
+    private Drawable frameBackground, frameFocused;
     private final Cell<ScrollPane> bodyCell;
     private boolean collapsed;
     private boolean editing;
@@ -63,10 +73,38 @@ final class NotePanelChrome {
         formSlot=detail.add((Table)null).growX().minWidth(0);detail.row();
         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
 
-        bodyCell = form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2);
+        if (editorFirst) {
+            frame = new Table(skin);
+            frame.setName("quest-note-frame");
+            // The field's own background moves to the frame, so its buttons sit inside the box.
+            final TextField.TextFieldStyle own = new TextField.TextFieldStyle(body.getStyle());
+            frameBackground = own.background;
+            frameFocused = own.focusedBackground != null ? own.focusedBackground : own.background;
+            own.background = own.focusedBackground = null;
+            body.setStyle(own);
+            frame.setBackground(frameBackground);
+            body.addListener(new FocusListener() {
+                @Override public void keyboardFocusChanged(FocusEvent event, Actor actor, boolean focused) {
+                    frame.setBackground(focused ? frameFocused : frameBackground);
+                }
+            });
+            // The legend: a comment icon on the box, its word only in the tooltip.
+            final Image legend = new Image(NoteToolbarIcon.drawable(skin, NoteToolbarIcon.Kind.COMMENT));
+            legend.setName("quest-note-legend");
+            NoteTooltip.attach(legend, skin, "Comments", true);
+            legend.addListener(new ClickListener() {
+                @Override public void clicked(InputEvent event, float x, float y) { focusDraft(); }
+            });
+            frame.add(legend).size(18).top().left().padLeft(6).padTop(12).padRight(2);
+            bodyCell = frame.add(body.viewport()).growX().minWidth(0).minHeight(80);
+            frame.row();
+            form.add(frame).growX().minWidth(0).padBottom(2);
+        } else {
+            bodyCell = form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2);
+        }
         form.row();
         if (editorFirst) {
-            body.setMessageText("Add note");
+            body.setMessageText("Add comment");
             final Label hint = new Label(HELP, skin.get(Label.LabelStyle.class));
             hint.setName("quest-note-key-help");
             hint.setWrap(true);
@@ -87,7 +125,8 @@ final class NotePanelChrome {
             savedState.setName("quest-note-saved");
             savedState.setFontScale(.8f);
             compactStrip.add(savedState).padLeft(4);
-            draftActions = form.add((Table) null).growX().minWidth(0); form.row();
+            // Inside the box, below the typing area: the box's fat bottom pad.
+            draftActions = frame.add((Table) null).colspan(2).growX().minWidth(0); frame.row();
             compactRecovery = new Table(skin);
             compactRecovery.left().add(reload).minSize(48);
             recoveryAction = form.add((Table) null).growX().minWidth(0); form.row();
@@ -129,7 +168,9 @@ final class NotePanelChrome {
     private void collapse(final boolean value) {
         collapsed = value;
         body.setCollapsed(value);
-        bodyCell.left().minHeight(value ? COLLAPSED_HEIGHT : 80).maxWidth(value ? COLLAPSED_WIDTH : 0);
+        // Full width either way, so the box lines up with its row; the empty line centers its prompt.
+        bodyCell.minHeight(value ? COLLAPSED_HEIGHT : 80);
+        body.setAlignment(value ? Align.center : Align.left);
         placeDraftActions();
         detail.invalidateHierarchy();
     }

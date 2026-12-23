@@ -5,11 +5,9 @@ import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
-import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.*;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Timer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -494,13 +492,7 @@ final class ChecklistNoteRow extends Table {
             revision=result.revision;count=result.notes.size();
             saved.clearChildren();
             if (chrome==null) saved.add(label("Saved notes")).growX().minWidth(0).row();
-            if (count == 0) {
-                final Label empty = label("No notes yet.");
-                empty.setAlignment(Align.center);
-                empty.setTouchable(Touchable.disabled);
-                empty.getColor().a = .8f;
-                saved.add(empty).growX().minWidth(0).padBottom(4).row();
-            }
+            // No empty-state line: the comment box itself shows there is nothing yet (James, Dec 23).
             boolean first = true;
             for(final ChecklistTreeView.NoteItem item:result.notes) {
                 if (chrome != null && !first) saved.add(new NoteDivider(getSkin())).growX().height(1).padTop(4).padBottom(4).row();

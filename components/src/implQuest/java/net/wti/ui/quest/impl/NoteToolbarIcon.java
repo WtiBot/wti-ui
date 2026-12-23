@@ -15,7 +15,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 
 /// Skin-owned note icons render independently of the selected font's glyph coverage.
 public final class NoteToolbarIcon {
-    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME }
+    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME, COMMENT }
     private NoteToolbarIcon() {}
 
     /// Create a focusable editor action using the shared skin on the render thread.
@@ -31,6 +31,33 @@ public final class NoteToolbarIcon {
     /// As above, choosing whether the tooltip opens above the button (true) or below it.
     public static ImageButton create(Skin skin, Kind kind, String description, String tooltip, boolean preferAbove,
                                      Runnable activate) {
+        final TextureRegionDrawable icon = drawable(skin, kind);
+        final String disabledKey = "lifequest-note-toolbar-" + kind.name() + "-disabled";
+        final TextButton.TextButtonStyle source = skin.get(TextButton.TextButtonStyle.class);
+        final ImageButton.ImageButtonStyle style = new ImageButton.ImageButtonStyle(
+                null, source.down, null, icon, icon, null);
+        style.over = source.over != null ? source.over : source.up;
+        style.focused = source.focused != null ? source.focused : style.over;
+        style.disabled = new BaseDrawable();
+        style.imageDisabled = skin.optional(disabledKey, Drawable.class);
+        final ImageButton button = new ImageButton(style);
+        // Swapping the hover or focus background must not move the icon.
+        button.pad(0);
+        button.setName(description);
+        NoteTooltip.attach(button,skin,tooltip,true,preferAbove);
+        button.getImageCell().size(24);
+        button.addListener(new ChangeListener() {
+            @Override public void changed(ChangeEvent event, Actor actor) {
+                if (!button.isDisabled()) {
+                    activate.run();
+                }
+            }
+        });
+        return button;
+    }
+
+    /// The icon alone, rasterized once per skin, for actors that are not buttons.
+    public static TextureRegionDrawable drawable(Skin skin, Kind kind) {
         final String key = "lifequest-note-toolbar-" + kind.name();
         final String disabledKey = key + "-disabled";
         TextureRegionDrawable icon = skin.optional(key, TextureRegionDrawable.class);
@@ -76,6 +103,12 @@ public final class NoteToolbarIcon {
                         shape.fillRectangle(5, 2, 8, 2);
                         shape.fillRectangle(5, 14, 8, 2);
                         break;
+                    case COMMENT:
+                        // A speech bubble: the comment box's legend, drawn like the other icons.
+                        shape.drawRectangle(1, 2, 16, 11);
+                        shape.drawRectangle(2, 3, 14, 9);
+                        shape.fillTriangle(4, 12, 4, 17, 9, 12);
+                        break;
                     case TRASH:
                         shape.fillRectangle(3, 4, 12, 2);
                         shape.fillRectangle(7, 2, 4, 2);
@@ -93,26 +126,6 @@ public final class NoteToolbarIcon {
                 shape.dispose();
             }
         }
-        final TextButton.TextButtonStyle source = skin.get(TextButton.TextButtonStyle.class);
-        final ImageButton.ImageButtonStyle style = new ImageButton.ImageButtonStyle(
-                null, source.down, null, icon, icon, null);
-        style.over = source.over != null ? source.over : source.up;
-        style.focused = source.focused != null ? source.focused : style.over;
-        style.disabled = new BaseDrawable();
-        style.imageDisabled = skin.optional(disabledKey, Drawable.class);
-        final ImageButton button = new ImageButton(style);
-        // Swapping the hover or focus background must not move the icon.
-        button.pad(0);
-        button.setName(description);
-        NoteTooltip.attach(button,skin,tooltip,true,preferAbove);
-        button.getImageCell().size(24);
-        button.addListener(new ChangeListener() {
-            @Override public void changed(ChangeEvent event, Actor actor) {
-                if (!button.isDisabled()) {
-                    activate.run();
-                }
-            }
-        });
-        return button;
+        return icon;
     }
 }

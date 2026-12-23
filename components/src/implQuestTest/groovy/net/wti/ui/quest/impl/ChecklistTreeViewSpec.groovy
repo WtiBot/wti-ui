@@ -503,11 +503,9 @@ class ChecklistTreeViewSpec extends Specification {
         1 * notes.load('packing', 'child-member', _) >> { root, member, done ->
             done.accept(new ChecklistTreeView.NoteResult(0L, [], null))
         }
-        def empty = actors(view).find { it instanceof Label && it.text.toString() == 'No notes yet.' }
-        empty.labelAlign == Align.center && empty.lineAlign == Align.center
-        empty.getTouchable() == Touchable.disabled
-        empty.localToStageCoordinates(new Vector2(0, empty.height)).y <=
-                view.findActor('note-pane-add').localToStageCoordinates(new Vector2()).y
+        // James, Dec 23: no empty-state line; the box's structure says it.
+        !actors(view).find { it instanceof Label && it.text.toString() == 'No notes yet.' }
+        view.findActor('note-pane-add')
 
         when:
         view.findActor('Reload notes').fire(new ChangeListener.ChangeEvent())
@@ -522,7 +520,7 @@ class ChecklistTreeViewSpec extends Specification {
         }
         stage.keyboardFocus.text == 'Second'
         view.findActor('quest-saved-note:a') != null
-        empty.stage == null
+        !actors(view).find { it instanceof Label && it.text.toString() == 'No notes yet.' }
 
         when:
         f2('a')
@@ -1556,13 +1554,18 @@ class ChecklistTreeViewSpec extends Specification {
         }
         def editor = view.findActor('quest-note-text')
         !stage.keyboardFocus.is(editor)
-        editor.messageText == 'Add note'
+        editor.messageText == 'Add comment'
         !view.findActor('Help')
+        // The legend and the field share one box, as wide as the row.
+        def frame = view.findActor('quest-note-frame')
+        editor.isDescendantOf(frame) && view.findActor('quest-note-legend').isDescendantOf(frame)
         ['note-pane-add', 'Close subquest', 'Reload notes', 'Save note', 'Cancel'].every { !view.findActor(it) }
 
         when:
         editor.text = 'Keep this unsaved text'
         editor.fire(new ChangeListener.ChangeEvent())
+        // With text, the help, save and discard buttons sit inside the box, below the typing area.
+        ['Help', 'Save note', 'Cancel'].every { view.findActor(it).isDescendantOf(frame) }
         click('Save note')
 
         then:
