@@ -65,10 +65,10 @@ James, Dec 23: playtests were "~useless every time; I have to go re-read prompts
   - **Why:** what we learn from it;
   - **Before:** what James saw on his previous build;
   - **Now:** what he should see.
-  Also link the PR and the request it answers. Nothing that didn't change gets a check.
+  Also link the PR and the request it answers, and tag it `regression:yes`, `:no` or `:maybe` with a one-line reason (`yes` for a core flow or something that broke before). Nothing that didn't change gets a check.
 - **Every playtest opens with what changed.** The Buildmaster lists the changes since the last build he ran, losses included, and assembles the pending checks.
 - **After a result:**
-  - **Pass:** a PR deletes the check, and the result is committed to the feature's quest or posted on the feature PR.
+  - **Pass:** a PR deletes the check, and the result is committed to the feature's quest or posted on the feature PR. A `regression:yes` check is copied into `.lq/playtest/regressions/`.
   - **More to do:** a follow-up quest.
   - **Fail:** the check leaves the playtest set and a new `[unfail] <check title>` quest links the check, the build and the PR.
   - **Skip:** the check stays.
