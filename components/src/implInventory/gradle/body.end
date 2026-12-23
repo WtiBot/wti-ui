@@ -1,4 +1,0 @@
-tasks.named('test', Test).configure {
-    Test t ->
-        t.useJUnitPlatform()
-}
