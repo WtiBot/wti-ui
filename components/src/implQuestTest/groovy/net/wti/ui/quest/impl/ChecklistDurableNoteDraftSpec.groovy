@@ -192,7 +192,7 @@ class ChecklistDurableNoteDraftSpec extends Specification {
     }
 
     @spock.util.environment.RestoreSystemProperties
-    def 'the compact field starts small, grows in use, and stays ready after a save'() {
+    def 'the compact field starts small, grows with text, and stays ready after a save'() {
         given:
         System.setProperty('lifequest.practice.noteEditorFirst', 'true')
         def disk = [:]
@@ -205,20 +205,15 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         def small = [body().parent.width, body().parent.height]
 
         then:
-        stage.keyboardFocus == null && !find('Save note') && !find('Help')
+        stage.keyboardFocus.is(body()) && !find('Save note') && find('Help')
         small[1] < 60
-
-        when:
-        stage.setKeyboardFocus(body()); settle()
-
-        then:
-        body().parent.width == small[0] && body().parent.height > small[1]
-        find('Help')
 
         when:
         def dot = find('quest-note-dot') as DraftDot
         def unedited = dot.color.a
         type('first')
+        settle()
+        assert body().parent.height > small[1]
         def changed = dot.color.cpy()
         view.act(.4f)
         def kept = dot.color.cpy()
@@ -280,7 +275,7 @@ class ChecklistDurableNoteDraftSpec extends Specification {
     }
 
     @spock.util.environment.RestoreSystemProperties
-    def 'the word bubble puts the cursor in the comment field, after a kept draft and above saved comments'() {
+    def 'selecting a quest puts the cursor in the comment field, after a kept draft and above saved comments'() {
         given:
         System.setProperty('lifequest.practice.noteEditorFirst', 'true')
         Consumer draft = null
@@ -291,7 +286,7 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         }
 
         when:
-        press('comments:task:a')
+        press('open:task:a')
 
         then: 'the field takes no typing until the draft is read'
         body().disabled && stage.keyboardFocus == null

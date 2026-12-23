@@ -243,19 +243,24 @@ final class ChecklistGoalView extends Table {
         }
         final String goal = snapshot.getRoot().getDefinitionKey();
         final boolean single = snapshot.getChildren().isEmpty();
-        rows.add(new ChecklistDrag.Row(goal, null, 0, single ? actionRows.get(goal)
-                : toggle != null && toggle.getStage() != null ? toggle : authoringDraft));
+        final ChecklistDrag.Row top = new ChecklistDrag.Row(goal, null, 0, single ? actionRows.get(goal)
+                : toggle != null && toggle.getStage() != null ? toggle : authoringDraft);
+        top.first = single ? null : snapshot.getChildren().get(0).getDefinitionKey();
+        rows.add(top);
         if (!expanded) {
             return;
         }
-        final List<String> path = new ArrayList<>();
-        path.add(goal);
+        final List<ChecklistDrag.Row> path = new ArrayList<>();
+        path.add(top);
         for (final ChecklistSnapshot.Entry entry : snapshot.getChildren()) {
             final int depth = entry.getNestingLevel() + 1;
             while (path.size() > depth) path.remove(path.size() - 1);
-            rows.add(new ChecklistDrag.Row(entry.getDefinitionKey(), path.get(path.size() - 1), depth,
-                    actionRows.get(entry.getDefinitionKey())));
-            path.add(entry.getDefinitionKey());
+            final ChecklistDrag.Row parent = path.get(path.size() - 1);
+            final ChecklistDrag.Row row = new ChecklistDrag.Row(entry.getDefinitionKey(), parent.quest, depth,
+                    actionRows.get(entry.getDefinitionKey()));
+            if (parent.first == null) parent.first = row.quest;
+            rows.add(row);
+            path.add(row);
         }
     }
 
@@ -381,15 +386,10 @@ final class ChecklistGoalView extends Table {
                 addDescription(this, snapshot.getRoot(), 12, 2);
             }
             if (authoringDraft != null && !renamesOnlyRow()) {
-                add(authoringDraft).colspan(2).growX().minWidth(0).padLeft(12 + titleField()).row();
+                add(authoringDraft).colspan(2).growX().minWidth(0).padLeft(12).row();
             }
         } else {
-            toggle = button("", "goal:" + snapshot.getRoot().getDefinitionKey(), () -> {
-                if (expanded && !mayFold()) {
-                    return;
-                }
-                expanded = !expanded; rebuild();
-            });
+            toggle = button("", "goal:" + snapshot.getRoot().getDefinitionKey(), this::toggleGoal);
             ChecklistRowChrome.flattenTitle(toggle, getSkin());
             final TextButton held = toggle;
             TitleHold.attach(held, () -> held.getStage() != null, () -> {
@@ -416,6 +416,8 @@ final class ChecklistGoalView extends Table {
             }
             if (comments != null) {
                 comments.describe(expanded ? description(snapshot.getRoot()) : null);
+                comments.unfolded(expanded);
+                comments.inside(expanded ? Collections.emptyList() : membersOf(snapshot.getChildren()), this::toggleGoal);
                 add(comments).colspan(2).growX().minWidth(0).padLeft(12).row();
             }
             if (expanded) add(members(retainedRows)).colspan(2).growX().minWidth(0).padLeft(12).row();
@@ -426,6 +428,22 @@ final class ChecklistGoalView extends Table {
             retryCell = add(retry).colspan(2).height(0).minWidth(48).left(); row();
         }
         add(status).colspan(2).growX().minWidth(0).minHeight(24).padLeft(12).row();
+    }
+
+    private void toggleGoal() {
+        if (expanded && !mayFold()) {
+            return;
+        }
+        final String own = snapshot.getRoot().getDefinitionKey();
+        if (expanded && actionRows.containsKey(own)) actionRows.get(own).headingOpened(false);
+        expanded = !expanded; rebuild();
+        if (expanded && actionRows.containsKey(own)) actionRows.get(own).headingOpened(true);
+    }
+
+    private static List<String> membersOf(final List<ChecklistSnapshot.Entry> entries) {
+        final List<String> members = new ArrayList<>();
+        for (final ChecklistSnapshot.Entry entry : entries) if (entry.getMemberId() != null) members.add(entry.getMemberId());
+        return members;
     }
 
     /** Comments of a goal that has children. Its heading is not a row, so this one goes under it. */
@@ -474,6 +492,8 @@ final class ChecklistGoalView extends Table {
                 if (row instanceof ChecklistNoteRow) {
                     ((ChecklistNoteRow) row).children(nestedParents, parent ? !folded : null,
                             parent ? progress(children, i, after) : null, () -> foldParent(first.getDefinitionKey()));
+                    ((ChecklistNoteRow) row).inside(folded ? membersOf(children.subList(i + 1, after))
+                            : Collections.emptyList(), () -> openInside(first.getDefinitionKey()));
                 }
                 final boolean described = describe(row, first);
                 body.add(row).growX().minWidth(0).minHeight(48)
@@ -539,7 +559,7 @@ final class ChecklistGoalView extends Table {
             i = end;
         }
         if (authoringDraft != null && !rename) {
-            body.add(authoringDraft).growX().minWidth(0).padTop(4).padLeft(mark + titleField()).row();
+            body.add(authoringDraft).growX().minWidth(0).padTop(ROW_GAP).padLeft(mark).row();
         }
         return body;
     }
@@ -563,6 +583,12 @@ final class ChecklistGoalView extends Table {
             }
         }
         return done + "/" + total;
+    }
+
+    private void openInside(final String key) {
+        foldParent(key);
+        final ChecklistNoteRow row = actionRows.get(key);
+        if (row != null) row.headingOpened(true);
     }
 
     private void foldParent(final String key) {
@@ -616,18 +642,13 @@ final class ChecklistGoalView extends Table {
         return ChecklistNoteRow.FOLD_WIDTH * Math.min(level, 6);
     }
 
-    /** Left edge of a title field, so its words start where the title of a row starts. */
-    private float titleField() {
-        return claimMenu == null ? 0 : ChecklistNoteRow.TITLE_FIELD;
-    }
-
-    /** The words being typed stand where the new quest's title will be. That quest makes its parent foldable. */
+    /** The draft stands where the new quest's row will be, and brings its own checkbox. That quest makes its parent foldable. */
     private void addChildDraft(final Table body, final ChecklistSnapshot.Entry parent) {
         final Actor draft = memberDrafts.get(parent.getDefinitionKey());
         if (appendsChild(draft)) {
-            body.add(draft).growX().minWidth(0).padTop(4)
+            body.add(draft).growX().minWidth(0).padTop(ROW_GAP)
                     .padLeft((claimMenu == null ? 0 : ChecklistNoteRow.FOLD_WIDTH)
-                            + indent(parent.getNestingLevel() + 1) + titleField()).row();
+                            + indent(parent.getNestingLevel() + 1)).row();
         }
     }
 

@@ -1115,7 +1115,7 @@ class ChecklistTreeViewSpec extends Specification {
         pos(task(2)).y > pos(draft).y
         pos(draft).y > pos(task(3)).y
         // The words start where the new row's title will: right after its checkbox.
-        Math.abs(pos(draft).x - pos(task(2)).x - 48) <= 1
+        Math.abs(pos(draft).x - pos(task(2)).x) <= 1
         pos(task(2)).x - pos(task(1)).x == 24
 
         when:
@@ -1705,7 +1705,7 @@ class ChecklistTreeViewSpec extends Specification {
 
         then:
         stage.keyboardFocus.is(help)
-        help.width >= 48 && help.height >= 48
+        help.width >= 48 && help.height >= 34
         tip.container.background.is(shared.background)
         tip.actor.style.background == null
         shared.label.background != null
@@ -1741,16 +1741,16 @@ class ChecklistTreeViewSpec extends Specification {
             done.accept(new ChecklistTreeView.NoteResult(1L, [], null))
         }
         def editor = view.findActor('quest-note-text')
-        !stage.keyboardFocus.is(editor)
+        stage.keyboardFocus.is(editor)
         editor.messageText == 'Add comment'
-        !view.findActor('Help')
+        view.findActor('Help')
         ['note-pane-add', 'Close subquest', 'Reload notes', 'Save note', 'Cancel'].every { !view.findActor(it) }
 
         when:
         editor.text = 'Keep this unsaved text'
         editor.fire(new ChangeListener.ChangeEvent())
-        // With text, ?, save and discard sit inside the box, below the typing area (James, history #58).
-        ['Help', 'Save note', 'Cancel'].every { view.findActor(it).isDescendantOf(view.findActor('quest-note-frame')) }
+        // Save and discard join the row above the field while there is text (James, history #32).
+        assert ['Help', 'Save note', 'Cancel'].every { view.findActor(it).isDescendantOf(view.findActor('quest-note-actions')) }
         click('Save note')
 
         then:

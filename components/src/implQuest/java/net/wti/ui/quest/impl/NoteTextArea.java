@@ -1,6 +1,9 @@
 package net.wti.ui.quest.impl;
 
 import com.badlogic.gdx.Input;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.Batch;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
@@ -146,6 +149,22 @@ final class NoteTextArea extends TextArea {
         }
         // Recalculate the cursor line against the final bounds, even for same-height edits.
         super.sizeChanged();
+    }
+
+    /** The one-line field keeps its prompt, in the same place, while it waits, focused, for the next comment. */
+    @Override public void draw(final Batch batch, final float parentAlpha) {
+        super.draw(batch, parentAlpha);
+        final String prompt = getMessageText();
+        if (minRows != 1 || prompt == null || !hasKeyboardFocus() || isDisabled() || !getText().isEmpty()) return;
+        final TextFieldStyle style = getStyle();
+        final BitmapFont font = style.messageFont == null ? style.font : style.messageFont;
+        final Color color = style.messageFontColor;
+        if (color == null) font.setColor(.7f, .7f, .7f, getColor().a * parentAlpha);
+        else font.setColor(color.r, color.g, color.b, color.a * getColor().a * parentAlpha);
+        final Drawable background = style.background;
+        final float left = background == null ? 0 : background.getLeftWidth();
+        final float right = background == null ? 0 : background.getRightWidth();
+        drawMessageText(batch, font, getX() + left, getY() + getTextY(font, background), getWidth() - left - right);
     }
 
     @Override public void act(float delta) {

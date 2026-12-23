@@ -47,6 +47,11 @@ public final class ChecklistTreeView extends Table {
         /** Members by root key. Answers with the ones that have comments; a missing answer changes nothing. */
         void counts(Map<String, List<String>> members, Consumer<Map<String, Map<String, Integer>>> done);
     }
+    /** A host that knows an address others can open for a quest. */
+    public interface QuestLinks {
+        /** Null when this quest has no address yet; the button then stays disabled. */
+        String link(String root, String member);
+    }
     /** A host that can turn a saved comment into a quest inside the quest it was written on. */
     public interface CommentPromotion {
         boolean canPromote(String root, String member);
@@ -60,6 +65,8 @@ public final class ChecklistTreeView extends Table {
         boolean allows(String quest, String parent, String newParent);
         /** {@code before} is the new sibling after it, or null for last. The view changes with the next snapshots. */
         void move(String quest, String parent, String newParent, String before);
+        /** The quest was dropped where {@link #allows} said no, so the host can say why. */
+        default void refused(String quest, String parent, String newParent) {}
     }
     /** Host explicitly enrolled in machine-local draft I/O. Legacy Notes never touches the draft port. */
     public interface DurableNotes extends Notes {}
@@ -168,6 +175,12 @@ public final class ChecklistTreeView extends Table {
 
     boolean allows(final String quest, final String parent, final String newParent) {
         return arranger != null && arranger.allows(quest, parent, newParent);
+    }
+
+    void refused(final String quest, final String parent, final String newParent) {
+        if (arranger != null) {
+            arranger.refused(quest, parent, newParent);
+        }
     }
 
     void dropped(final String quest, final String parent, final String newParent, final String before) {
