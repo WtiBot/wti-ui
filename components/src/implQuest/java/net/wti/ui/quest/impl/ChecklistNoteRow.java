@@ -1,0 +1,684 @@
+package net.wti.ui.quest.impl;
+
+import com.badlogic.gdx.Input;
+import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.Stage;
+import com.badlogic.gdx.scenes.scene2d.InputEvent;
+import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.ui.*;
+import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
+import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
+import com.badlogic.gdx.utils.Timer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+
+/** Independent actions around the acknowledged checkbox. Neither menu nor editor calls completion. */
+final class ChecklistNoteRow extends Table {
+    private final CheckBox checkbox;
+    private final String root, member;
+    private final ChecklistTreeView.Notes notes;
+    private final Table detail;
+    private final Table overflowDetail;
+    private final TextButton title;
+    private final Consumer<ChecklistNoteRow> claimMenu;
+    private final Predicate<ChecklistNoteRow> claimNotes;
+    private Composer currentComposer;
+    private Timer.Task hold;
+    private int pointer = -1;
+    private float startX, startY;
+    private int generation;
+    private boolean menuShown, editorShown;
+    private final java.util.function.BooleanSupplier attached;
+    private final java.util.function.BooleanSupplier retained;
+
+    ChecklistNoteRow(final Skin skin, final CheckBox checkbox, final String root, final String member,
+                     final ChecklistTreeView.Notes notes) {
+        this(skin,checkbox,root,member,notes,null);
+    }
+
+    ChecklistNoteRow(final Skin skin, final CheckBox checkbox, final String root, final String member,
+                     final ChecklistTreeView.Notes notes, final java.util.function.BooleanSupplier mounted) {
+        this(skin, checkbox, root, member, notes, mounted, null, null);
+    }
+
+    ChecklistNoteRow(final Skin skin, final CheckBox checkbox, final String root, final String member,
+                     final ChecklistTreeView.Notes notes, final java.util.function.BooleanSupplier mounted,
+                     final Consumer<ChecklistNoteRow> claimMenu, final Predicate<ChecklistNoteRow> claimNotes) {
+        super(skin);
+        this.claimMenu = claimMenu;
+        this.claimNotes = claimNotes;
+        retained = mounted == null ? () -> true : mounted;
+        attached = () -> getStage()!=null && retained.getAsBoolean();
+        this.checkbox = checkbox; this.root = root; this.member = member; this.notes = notes;
+        detail = new Table(skin);
+        overflowDetail = claimMenu == null || claimNotes != null ? null : new Table(skin);
+        if (claimMenu != null) {
+            final Table targets = new Table(skin);
+            checkbox.setText("");
+            targets.add(checkbox).minSize(48).fill();
+            title = button("", this::openEligibleItem);
+            title.setName("open:" + checkbox.getName());
+            title.setDisabled(!canOpen());
+            title.getLabel().setAlignment(com.badlogic.gdx.utils.Align.left);
+            targets.add(title).growX().minWidth(0).minHeight(48);
+            if (overflowDetail != null) {
+                final TextButton overflow = button("...", this::menu);
+                overflow.setName("actions:" + checkbox.getName());
+                overflow.setDisabled(!canOpen());
+                targets.add(overflow).minSize(48);
+                targets.addCaptureListener(new InputListener() {
+                    private int contextPointer = -1;
+                    @Override public boolean touchDown(InputEvent event, float x, float y, int pointer, int button) {
+                        if (button != Input.Buttons.RIGHT || !canOpen()) return false;
+                        contextPointer = pointer;
+                        event.stop();
+                        return true;
+                    }
+                    @Override public void touchUp(InputEvent event, float x, float y, int pointer, int button) {
+                        if (pointer != contextPointer || button != Input.Buttons.RIGHT) return;
+                        contextPointer = -1;
+                        if (!event.isTouchFocusCancel() && targets.hit(x, y, true) != null) menu();
+                        event.stop();
+                    }
+                    @Override public boolean keyDown(InputEvent event, int key) {
+                        if (!canOpen() || (key != Input.Keys.MENU && !(key == Input.Keys.F10
+                                && com.badlogic.gdx.Gdx.input != null
+                                && (com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
+                                || com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT))))) return false;
+                        menu();
+                        event.stop();
+                        return true;
+                    }
+                });
+            }
+            add(targets).growX().minWidth(0).row();
+            if(overflowDetail!=null)add(overflowDetail).growX().minWidth(0).row();
+            add(detail).growX().minWidth(0).row();
+            return;
+        }
+        title = null;
+        add(checkbox).growX().minWidth(0).minHeight(48);
+        final TextButton overflow = button("...", () -> { if (member==null) menu(); else if (!editorShown) openNote(); });
+        overflow.setName("actions:" + checkbox.getName());
+        add(overflow).minSize(48).row();
+        add(detail).colspan(2).growX().minWidth(0).row();
+        checkbox.addListener(new InputListener() {
+            @Override public boolean touchDown(InputEvent e,float x,float y,int p,int b) {
+                if (b != Input.Buttons.LEFT && b != -1) return false;
+                if (pointer != -1) {cancelHold(); return false;}
+                pointer=p; startX=x; startY=y;
+                hold = Timer.schedule(new Timer.Task() {
+                    @Override public void run() {
+                        if (pointer != p || !attached.getAsBoolean()) return;
+                        openHeldMenu();
+                    }
+                }, .52f);
+                return true;
+            }
+            @Override public void touchDragged(InputEvent e,float x,float y,int p) {
+                if (p==pointer && (Math.abs(x-startX)>12 || Math.abs(y-startY)>12)) cancelHold();
+            }
+            @Override public void touchUp(InputEvent e,float x,float y,int p,int b) {
+                if (p==pointer || e.isTouchFocusCancel()) cancelHold();
+            }
+        });
+    }
+    void title(final String value) {
+        if (title==null) checkbox.setText(value);
+        else title.setText(value);
+    }
+
+    private boolean canOpen() { return notes != null && member != null; }
+
+    private void openEligibleItem() {
+        if (!canOpen()) return;
+        if (editorShown) {closeFromTitle();return;}
+        if (claimNotes!=null && !claimNotes.test(this)) return;
+        if (overflowDetail!=null) claimMenu.accept(this);
+        openNote();
+    }
+
+    void dismissMenu() {
+        if (!menuShown) return;
+        if (overflowDetail == null) {
+            close();
+        } else {
+            menuShown = false;
+            overflowDetail.clearChildren();
+            invalidateHierarchy();
+        }
+    }
+
+    void openHeldMenu() {
+        // Suppress the control's real ClickListener before opening the menu.
+        checkbox.getClickListener().cancel();
+        cancelHold();
+        menu();
+    }
+
+    private void cancelHold() {
+        pointer=-1;
+        if (hold != null) {hold.cancel(); hold=null;}
+    }
+
+    boolean hasOpenNotePanel() { return editorShown; }
+
+    CheckBox completionCheckbox() { return checkbox; }
+
+    boolean mayLeave() {
+        return currentComposer == null || currentComposer.mayLeave();
+    }
+
+    boolean reloadIfOpen() {
+        if (!editorShown) return false;
+        if (currentComposer!=null) currentComposer.refresh();
+        return true;
+    }
+
+    boolean dismissForSwitch() {
+        if (!mayLeave()) return false;
+        if (editorShown) close();
+        return true;
+    }
+
+    private void closeFromTitle() {
+        if (dismissForSwitch()) {
+            if(title!=null && getStage()!=null)getStage().setKeyboardFocus(title);
+        } else if(currentComposer!=null && overflowDetail==null) {
+            currentComposer.refocusDraft();
+        }
+    }
+
+    private void close() {
+
+        currentComposer = null;
+        generation++;
+        if (overflowDetail != null && menuShown) dismissMenu();
+        menuShown=false; editorShown=false;
+        if(getStage()!=null) {
+            final Actor focused=getStage().getKeyboardFocus();
+            if(focused instanceof TextArea && focused.isDescendantOf(detail)) {
+                getStage().setKeyboardFocus(null);
+                if(com.badlogic.gdx.Gdx.input!=null)com.badlogic.gdx.Gdx.input.setOnscreenKeyboardVisible(false);
+            }
+        }
+        detail.clearChildren(); invalidateHierarchy();
+    }
+
+    private void menu() {
+        if (claimMenu != null) {
+            if (overflowDetail==null || !canOpen()) return;
+            if (menuShown) { dismissMenu(); return; }
+            claimMenu.accept(this);
+            menuShown = true;
+            final TextButton note = button("Notes", () -> {
+                dismissMenu();
+                if (!editorShown) {
+                    openEligibleItem();
+                } else {
+                    final TextArea body = detail.findActor("quest-note-text");
+                    if (body != null && getStage() != null) getStage().setKeyboardFocus(body);
+                }
+            });
+            note.setName("menu-notes:" + checkbox.getName());
+            overflowDetail.add(note).minHeight(48).growX().row();
+            invalidateHierarchy();
+            return;
+        }
+        if (editorShown) return; // Legacy rows keep the composer instead of replacing it.
+        if (menuShown) { close(); return; }
+        close(); menuShown=true;
+        final TextButton subtask = button("Subtask", () -> {}); subtask.setDisabled(true);
+        final TextButton note = button("Notes", this::openNote); note.setDisabled(member == null);
+        final TextButton settings = button("Settings", () -> {}); settings.setDisabled(true);
+        detail.add(subtask).minHeight(48).growX().row();
+        detail.add(note).minHeight(48).growX().row();
+        detail.add(settings).minHeight(48).growX().row();
+        invalidateHierarchy();
+    }
+
+    private void openNote() {
+        if (claimNotes!=null) {
+            final Composer composer=new Composer();
+            composer.mount();
+            composer.loadNotes(true);
+            return;
+        }
+        close(); editorShown=true;
+        final int request=generation;
+        final Label loading=label("Loading notes…");
+        detail.add(loading).growX().minWidth(0).row();
+        detail.add(button("Close",this::close)).growX().minWidth(0).minHeight(48).row();
+        notes.load(root,member,result->{
+            if(!ownsRequest(request)){return;}
+            if(result.error!=null){loading.setText(result.error);return;}
+            final Composer composer=new Composer();
+            composer.mount();
+            composer.install(result);
+            composer.controls();
+        });
+    }
+
+    private final class Composer {
+        private long revision;
+        private String attemptId,attemptText;
+        private Object readTicket;
+        private boolean loading, readingNotes, needsReload;
+        private int count, request;
+        private EntryActions active;
+        private final Table saved=new Table(getSkin());
+        private final TextArea body=new NoteTextArea("",getSkin());
+        private final Label status=label("");
+        private NotePanelChrome chrome;
+        private final TextButton addNote=button("Add note",this::submit);
+        private final TextButton exit=button("Close",ChecklistNoteRow.this::close);
+        private final TextButton reload=button("Reload notes",this::refresh);
+        void mount(){
+            close();editorShown=true;request=generation;currentComposer=this;
+            body.setName("quest-note-text");body.setMaxLength(4096);body.setPrefRows(3);
+            status.setName("quest-note-status");
+            if (claimNotes != null) {
+                chrome=new NotePanelChrome(detail,body,status,this::submit,()->{if(!loading&&active==null)refresh();},ChecklistNoteRow.this::closeFromTitle,
+                        this::cancelDraft,this::controls);
+                detail.add(saved).growX().minWidth(0).row();
+                body.addCaptureListener(new InputListener() {
+                    @Override public boolean keyDown(InputEvent event,int key) {
+                        if(key==Input.Keys.ESCAPE) cancelDraft();
+                        else if((key==Input.Keys.ENTER || key==Input.Keys.NUMPAD_ENTER)
+                                && controlKeyDown()) submit();
+                        else return false;
+                        event.stop();
+                        return true;
+                    }
+                });
+            } else {
+                detail.add(saved).growX().minWidth(0).row();
+                detail.add(label("New note")).growX().minWidth(0).row();
+                detail.add(body).growX().minWidth(0).minHeight(80).row();
+                detail.add(status).growX().minWidth(0).row();
+                detail.add(addNote).growX().minWidth(0).minHeight(48).row();
+                detail.add(reload).growX().minWidth(0).minHeight(48).row();
+                detail.add(exit).growX().minWidth(0).minHeight(48).row();
+            }
+            body.addListener(new ChangeListener(){
+                @Override public void changed(ChangeEvent event,Actor actor){controls();}
+            });
+            invalidateHierarchy();
+        }
+
+        private boolean mayLeave() {
+            if ((!loading || readingNotes) && body.getText().isEmpty()
+                    && (active==null || !active.hasUncommittedEdit())) return true;
+            setStatus(loading && !readingNotes ? "Waiting for save…" : "Save or discard this draft first.");
+            return false;
+        }
+
+        private void refocusDraft() {
+            if (loading || getStage()==null) return;
+            final TextArea input=active==null ? body : active.edit;
+            if(input!=null && !input.isDisabled() && input.getStage()==getStage())
+                getStage().setKeyboardFocus(input);
+        }
+
+        private void cancelDraft() {
+            if (loading) return;
+            final Stage stage=getStage();
+            final boolean restoreFocus=stage!=null && stage.getKeyboardFocus()==body;
+            body.setText("");attemptId=null;attemptText=null;
+            chrome.showForm(false);setStatus("");controls();
+            if (restoreFocus && stage.getKeyboardFocus()==null) chrome.focusAdd();
+        }
+
+        private void setStatus(final String text) {
+            status.setText(text);
+            if (chrome!=null) chrome.status(text);
+        }
+
+        void install(ChecklistTreeView.NoteResult result) {
+            revision=result.revision;count=result.notes.size();
+            saved.clearChildren();
+            if (chrome==null) saved.add(label("Saved notes")).growX().minWidth(0).row();
+            if(count==0) saved.add(label("No notes yet.")).growX().minWidth(0).row();
+            for(final ChecklistTreeView.NoteItem item:result.notes) {
+                final Actor value=chrome==null ? label(item.text) : new NoteSummaryButton(item.text,getSkin());
+                value.setName("quest-saved-note:"+item.id);
+                final Table line=new Table(getSkin());
+                final Cell<Actor> noteSlot=line.add(value).growX().minWidth(0).padBottom(8);
+                final EntryActions actions=new EntryActions(item, noteSlot, value);
+                final TextButton overflow=button("...",actions::openMenu);
+                overflow.setName("note-actions:"+item.id);
+                if (chrome==null) line.add(overflow).minSize(48);
+                saved.add(line).growX().minWidth(0).row();
+                saved.add(actions.panel).growX().minWidth(0).row();
+                if (chrome==null) holdSavedNote(value,actions::openMenu);
+                else {
+                    value.addListener(new ChangeListener() {
+                        @Override public void changed(ChangeEvent event, Actor actor) {
+                            if (current(request)) actions.beginEdit();
+                        }
+                    });
+                    value.addListener(new InputListener() {
+                        @Override public boolean keyDown(InputEvent event,int key) {
+                            if (key!=Input.Keys.F2) return false;
+                            if (current(request)) actions.beginEdit();
+                            event.stop();
+                            return true;
+                        }
+                    });
+                    NoteTooltip.attach(value,getSkin(),"Edit note",false);
+                }
+                if (claimMenu != null && chrome==null) {
+                    value.addListener(new ClickListener(Input.Buttons.LEFT) {
+                        @Override public void clicked(InputEvent event,float x,float y) {
+                            if(current(request))actions.beginEdit();
+                        }
+                    });
+                }
+            }
+            saved.invalidateHierarchy();
+            if(chrome!=null && getStage()!=null && getStage().getKeyboardFocus()==null && count>0)
+                getStage().setKeyboardFocus(saved.findActor("quest-saved-note:"+result.notes.get(0).id));
+        }
+        void controls() {
+            exit.setText(body.getText().isEmpty()?"Close":"Discard changes");
+            exit.setDisabled(loading&&!readingNotes||active!=null);
+            body.setDisabled(loading||needsReload||active!=null);
+            addNote.setDisabled(loading||needsReload||active!=null||body.getText().trim().isEmpty()||count>=32);
+            reload.setDisabled(loading||active!=null);
+            if (chrome!=null) chrome.apply(loading||active!=null,!needsReload&&count<32,!addNote.isDisabled(),loading,active!=null);
+        }
+        void submit() {
+            if(addNote.isDisabled())return;
+            final String draft=body.getText();
+            if(attemptId==null||!draft.equals(attemptText)) {
+                attemptId=java.util.UUID.randomUUID().toString();attemptText=draft;
+            }
+            final String id=attemptId;
+            loading=true;controls();setStatus("Adding note…");
+            notes.append(root,member,revision,id,draft,result->{
+                if(!ownsRequest(request)||currentComposer!=this||!loading||!id.equals(attemptId))return;
+                loading=false;
+                if(result.error==null&&(id.equals(result.operation)||acknowledged(result,id,draft))){
+                    install(result);body.setText("");attemptId=null;attemptText=null;needsReload=false;
+                    if (chrome!=null) chrome.showForm(false);
+                    setStatus(chrome==null ? "Note added" : "");
+                } else {
+                    // Never clear the draft on a failure. Reload reconciles uncertain acknowledgment.
+                    needsReload=result.revision==-409||result.revision==-2||result.error==null;
+                    setStatus(result.error==null?"Could not confirm note. Reload to check.":result.error);
+                }
+                controls();
+            });
+        }
+        // A refresh is a read, not permission to navigate away or discard an unsent add.
+        void refresh() { if (active==null && !loading) loadNotes(false); }
+
+        private void loadNotes(final boolean first) {
+            if(loading)return;
+            readingNotes=true;
+            if(first)needsReload=true;
+            loading=true;controls();setStatus(first?"Loading notes…":"Reloading notes…");
+            final Object ticket=new Object();
+            readTicket=ticket;
+            notes.load(root,member,result->{
+                if(!ownsRequest(request)||currentComposer!=this||readTicket!=ticket)return;
+                readTicket=null;
+                loading=false;readingNotes=false;
+                if(result.error!=null){setStatus(result.error);controls();return;}
+                install(result);needsReload=false;
+                if(attemptId!=null&&acknowledged(result,attemptId,attemptText)){
+                    // The receipt settles only the submitted attempt, not any newer draft.
+                    if(attemptText.equals(body.getText()))body.setText("");
+                    attemptId=null;attemptText=null;
+                    setStatus(body.getText().isEmpty()?"Note added":"Earlier note added. Draft kept.");
+                } else setStatus(body.getText().isEmpty()?"":"Draft kept.");
+                controls();
+            });
+        }
+        private final class EntryActions {
+            final ChecklistTreeView.NoteItem item;
+            final Cell<Actor> noteSlot;
+            final Actor savedText;
+            final Table panel=new Table(getSkin());
+            final Label feedback=label("");
+            String id, pendingText;
+            TextArea edit;
+            Button commit,cancel;
+            ImageButton trash;
+            boolean delete, retryOnly, conflict;
+            boolean hasUncommittedEdit() {
+                return delete || retryOnly || conflict || edit!=null && !item.text.equals(edit.getText());
+            }
+            EntryActions(ChecklistTreeView.NoteItem item, Cell<Actor> noteSlot, Actor savedText) {
+                this.item=item;
+                this.noteSlot=noteSlot;
+                this.savedText=savedText;
+            }
+            boolean recoveryBlocksNewMutation() {
+                if (!needsReload) return false;
+                setStatus("Reload notes before making changes.");
+                return true;
+            }
+            void beginEdit() {
+                if (recoveryBlocksNewMutation()) return;
+                // A long press already claimed the entry menu; its release must not start editing.
+                if(loading||active!=null)return;
+                if(chrome!=null && chrome.isAdding()) {
+                    if(!body.getText().isEmpty()) {setStatus("Save or discard this draft first.");return;}
+                    chrome.showForm(false);
+                }
+                active=this;controls();form(false);
+            }
+            void openMenu(){
+                if(loading||active!=null||recoveryBlocksNewMutation())return;
+                active=this;controls();
+                panel.clearChildren();
+                panel.add(button("Edit",()->form(false))).growX().minWidth(0).minHeight(48).row();
+                panel.add(button("Delete",()->form(true))).growX().minWidth(0).minHeight(48).row();
+                panel.add(button("Cancel",this::cancel)).growX().minWidth(0).minHeight(48).row();
+                panel.invalidateHierarchy();
+            }
+            void form(boolean deleting){
+                if(active!=this||loading||recoveryBlocksNewMutation())return;
+                delete=deleting;panel.clearChildren();
+                if(delete){
+                    if(edit!=null) edit.setDisabled(true);
+                    panel.add(label("Delete this note? This cannot be undone.")).growX().minWidth(0).row();
+                }else if(edit==null){
+                    edit=new NoteTextArea(item.text,getSkin());
+                    edit.setName("quest-note-edit");edit.setMaxLength(4096);edit.setPrefRows(3);
+                    if (claimMenu == null) {
+                        panel.add(edit).growX().minWidth(0).minHeight(80).row();
+                    } else {
+                        noteSlot.setActor(edit).minHeight(80);
+                        installEditorKeys();
+                    }
+                }
+                feedback.setText("");panel.add(feedback).growX().minWidth(0).row();
+                commit=button(delete?"Delete note":claimMenu==null?"Save":"Done",()->send());
+                cancel=button("Cancel",this::cancel);
+                if(chrome!=null && !delete) {
+                    commit=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.SAVE,"Save",()->send());
+                    cancel=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.CANCEL,"Cancel",this::cancel);
+                    trash=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.TRASH,"Delete note",()->{
+                        if(active==this && !loading && !retryOnly && !conflict) form(true);
+                    });
+                    chrome.editButtons(commit,cancel,trash);
+                } else {
+                    if(chrome!=null) {
+                        cancel=button("Cancel",this::cancelDelete);
+                        chrome.editButtons(null,null,null);
+                        commit.addListener(new InputListener() {
+                            @Override public boolean keyDown(InputEvent event,int key) {
+                                if (key==Input.Keys.ESCAPE) cancelDelete();
+                                else if (key==Input.Keys.ENTER || key==Input.Keys.NUMPAD_ENTER) send();
+                                else return false;
+                                event.stop();
+                                return true;
+                            }
+                        });
+                    }
+                    panel.add(commit).growX().minWidth(0).minHeight(48).row();
+                    panel.add(cancel).growX().minWidth(0).minHeight(48).row();
+                    if(chrome!=null && getStage()!=null) getStage().setKeyboardFocus(commit);
+                }
+                if(!delete&&claimMenu!=null){
+                    if (chrome==null) panel.add(label("Ctrl+Enter: Done  |  Esc: Cancel")).growX().minWidth(0).row();
+                    if(getStage()!=null) {
+                        edit.setDisabled(false);
+                        getStage().setKeyboardFocus(edit);
+                        edit.setCursorPosition(edit.getText().length());
+                    }
+                    noteSlot.getTable().invalidateHierarchy();
+                }
+                panel.invalidateHierarchy();
+            }
+            void cancelDelete() {
+                if(loading||active!=this)return;
+                if(retryOnly||conflict){cancel();return;}
+                // An earlier rejected delete has no relationship to an eventual edit action.
+                id=null;pendingText=null;
+                form(false);
+            }
+            void installEditorKeys() {
+                edit.addCaptureListener(new InputListener() {
+                    @Override public boolean keyDown(InputEvent event, int key) {
+                        if (key == Input.Keys.ESCAPE) {
+                            if(delete && chrome!=null)cancelDelete();else cancel();
+                        } else if (key==Input.Keys.F8 && chrome!=null && !loading && !retryOnly && !conflict) {
+                            if(!delete)form(true);
+                        } else if ((key == Input.Keys.ENTER || key == Input.Keys.NUMPAD_ENTER)
+                                && controlDown()) {
+                            send();
+                        } else return false;
+                        event.stop();
+                        return true;
+                    }
+                    @Override public boolean keyTyped(InputEvent event, char key) {
+                        if ((key != '\r' && key != '\n') || !controlDown()) return false;
+                        event.stop();
+                        return true;
+                    }
+                });
+            }
+            boolean controlDown() {
+                return controlKeyDown();
+            }
+            void send(){
+                if(active!=this||loading||conflict||(!retryOnly&&recoveryBlocksNewMutation()))return;
+                final String value=delete?"":edit.getText();
+                if(!delete&&claimMenu!=null&&id==null&&value.equals(item.text)){cancel();return;}
+                if(!delete&&value.trim().isEmpty()){feedback.setText("Enter note text before saving.");return;}
+                if(id==null||(!retryOnly&&!value.equals(pendingText))){
+                    id=java.util.UUID.randomUUID().toString();pendingText=value;
+                }
+                final String operation=id;
+                final String body=retryOnly?pendingText:value;
+                loading=true;controls();
+                commit.setDisabled(true);cancel.setDisabled(true);
+                if(trash!=null)trash.setDisabled(true);
+                if(edit!=null)edit.setDisabled(true);
+                feedback.setText(delete?"Deleting note…":"Saving edit…");
+                notes.change(root,member,item.revision,operation,item.id,body,delete,result->{
+                    if(!ownsRequest(request)||currentComposer!=Composer.this||active!=this
+                            ||!loading||!operation.equals(id))return;
+                    loading=false;
+                    if ("Waiting for save…".contentEquals(status.getText())) setStatus("");
+                    if(result.error==null&&operation.equals(result.operation)){
+                        clearEditorFocus();
+                        if(chrome!=null) chrome.editButtons(null,null,null);
+                        active=null;install(result);
+                        setStatus(chrome!=null?"":delete?"Note deleted":"Note updated");
+                    }else{
+                        conflict=result.revision==-409;
+                        retryOnly=result.revision==-2||result.error==null;
+                        feedback.setText(conflict?"This note changed. Cancel and reload before trying again."
+                                :retryOnly?"Couldn't confirm the change. Retry to verify.":result.error);
+                        cancel.setDisabled(false);commit.setDisabled(conflict);
+                        if(trash!=null)trash.setDisabled(conflict||retryOnly);
+                        if(edit!=null)edit.setDisabled(delete||retryOnly);
+                    }
+                    controls();
+                });
+            }
+            void cancel(){
+                if(loading||active!=this)return;
+                clearEditorFocus();
+                if(edit!=null&&claimMenu!=null) {
+                    noteSlot.setActor(savedText).minHeight(Value.minHeight);
+                    noteSlot.getTable().invalidateHierarchy();
+                }
+                if(chrome!=null)chrome.editButtons(null,null,null);
+                final boolean requiresReload=conflict||retryOnly;
+                edit=null;commit=cancel=null;trash=null;id=pendingText=null;
+                delete=retryOnly=conflict=false;
+                active=null;panel.clearChildren();panel.invalidateHierarchy();controls();
+                if(chrome!=null && getStage()!=null) getStage().setKeyboardFocus(savedText);
+                if(requiresReload){
+                    needsReload=true;
+                    setStatus("Reload notes to check the current state.");
+                    controls();
+                }
+            }
+            void clearEditorFocus(){
+                if(getStage()!=null && (getStage().getKeyboardFocus()==edit
+                        || getStage().getKeyboardFocus()==commit || getStage().getKeyboardFocus()==cancel)){
+                    getStage().setKeyboardFocus(null);
+                    if(com.badlogic.gdx.Gdx.input!=null)com.badlogic.gdx.Gdx.input.setOnscreenKeyboardVisible(false);
+                }
+            }
+        }
+        boolean acknowledged(ChecklistTreeView.NoteResult result,String id,String text) {
+            for(final ChecklistTreeView.NoteItem value:result.notes)
+                if(value.id.equals(id)&&value.text.equals(text))return true;
+            return false;
+        }
+    }
+
+    private static boolean controlKeyDown() {
+        return com.badlogic.gdx.Gdx.input!=null &&
+                (com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT)
+                 || com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT));
+    }
+
+    private void holdSavedNote(Actor actor,Runnable open) {
+        actor.addListener(new InputListener(){
+            private int pointer=-1;
+            private float left,top;
+            private Timer.Task hold;
+            @Override public boolean touchDown(InputEvent e,float x,float y,int p,int b){
+                if(b!=Input.Buttons.LEFT&&b!=-1)return false;
+                if(pointer!=-1){stop();return false;}
+                pointer=p;left=x;top=y;
+                hold=Timer.schedule(new Timer.Task(){
+                    @Override public void run(){
+                        if(pointer==p&&actor.getStage()!=null&&attached.getAsBoolean())open.run();
+                        stop();
+                    }
+                },.52f);
+                return true;
+            }
+            @Override public void touchDragged(InputEvent e,float x,float y,int p){
+                if(p==pointer&&(Math.abs(x-left)>12||Math.abs(y-top)>12))stop();
+            }
+            @Override public void touchUp(InputEvent e,float x,float y,int p,int b){
+                if(p==pointer||e.isTouchFocusCancel())stop();
+            }
+            private void stop(){pointer=-1;if(hold!=null){hold.cancel();hold=null;}}
+        });
+    }
+    private boolean ownsRequest(int value) {
+        return generation==value && retained.getAsBoolean();
+    }
+
+    private boolean current(int value) {return ownsRequest(value) && attached.getAsBoolean();}
+    private Label label(String s) {final Label out=new Label(s,getSkin());out.setWrap(true);return out;}
+    private TextButton button(String text,Runnable run) {
+        final TextButton out=new TextButton(text,getSkin());
+        out.getLabel().setWrap(true);
+        out.addListener(new ChangeListener() {
+            @Override public void changed(ChangeEvent e,Actor a) {if (!out.isDisabled()) run.run();}
+        });
+        return out;
+    }
+}

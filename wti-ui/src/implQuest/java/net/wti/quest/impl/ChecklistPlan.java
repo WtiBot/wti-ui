@@ -83,6 +83,6 @@ final class ChecklistPlan {
                 item.key == null ? null : QuestProgressKeys.encoded(models, item.key),
                 live == null ? item.definition.getTitle() : live.getTitle(),
                 live == null ? item.definition.getDescription() : live.getDescription(), item.quantity,
-                status, live != null, live != null && active && eligible);
+                status, live != null, live != null && active && eligible, item.memberId);
     }
 }

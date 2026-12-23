@@ -23,7 +23,7 @@ public final class ChecklistSnapshot {
 
     /// One immutable row. A null live key means no owner/day was supplied.
     public static final class Entry {
-        private final String definitionKey, liveKey, title, description;
+        private final String definitionKey, liveKey, title, description, memberId;
         private final int quantity;
         private final QuestStatus status;
         private final boolean started, canComplete;
@@ -31,6 +31,14 @@ public final class ChecklistSnapshot {
         public Entry(final String definitionKey, final String liveKey, final String title,
                      final String description, final int quantity, final QuestStatus status,
                      final boolean started, final boolean canComplete) {
+            this(definitionKey, liveKey, title, description, quantity, status, started, canComplete, null);
+        }
+
+        /// memberId is the authored ChildRef ID, scoped by the containing root.
+        /// Roots and projections without a verified membership intentionally supply null.
+        public Entry(final String definitionKey, final String liveKey, final String title,
+                     final String description, final int quantity, final QuestStatus status,
+                     final boolean started, final boolean canComplete, final String memberId) {
             this.definitionKey = definitionKey;
             this.liveKey = liveKey;
             this.title = title;
@@ -39,8 +47,10 @@ public final class ChecklistSnapshot {
             this.status = status;
             this.started = started;
             this.canComplete = canComplete;
+            this.memberId = memberId;
         }
 
+        public String getMemberId() { return memberId; }
         public String getDefinitionKey() { return definitionKey; }
         public String getLiveKey() { return liveKey; }
         public String getTitle() { return title; }

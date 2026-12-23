@@ -103,6 +103,8 @@ public final class ChecklistProjectionService {
                 final List<ChildRef> children = new ArrayList<>();
                 final Set<String> identities = new HashSet<>();
                 final Set<String> ids = new HashSet<>();
+                final Set<String> seenMemberIds = new HashSet<>();
+                final Set<String> ambiguousMemberIds = new HashSet<>();
                 if (root.getChildren() != null) {
                     for (final ChildRef child : root.getChildren()) {
                         if (child == null) {
@@ -120,17 +122,20 @@ public final class ChecklistProjectionService {
                             throw new UnsupportedOperationException(
                                     "Only positive-quantity parallel members starting with the parent are supported");
                         }
+                        final String memberId = noteMemberId(child);
+                        if (memberId != null && !seenMemberIds.add(memberId)) ambiguousMemberIds.add(memberId);
                         children.add(child);
                     }
                 }
-                loadChildren(plan, children, 0, done);
+                loadChildren(plan, children, ambiguousMemberIds, 0, done);
             }));
         } catch (final Throwable failure) {
             QuestProgressKeys.fail(done, failure);
         }
     }
 
-    private void loadChildren(final ChecklistPlan plan, final List<ChildRef> children, final int index,
+    private void loadChildren(final ChecklistPlan plan, final List<ChildRef> children,
+                              final Set<String> ambiguousMemberIds, final int index,
                               final SuccessHandler<ChecklistPlan> done) {
         if (index == children.size()) {
             loadProgress(plan, 0, done);
@@ -154,10 +159,23 @@ public final class ChecklistProjectionService {
             }
             addTags(tags, child.getTags());
             addTags(tags, reference.getAdditionalTags());
+            final String memberId = noteMemberId(reference);
             plan.items.add(new ChecklistPlanItem(child, live, reference.getQuantity() == null ? 1 : reference.getQuantity(),
-                    tags.toArray(new String[0])));
-            loadChildren(plan, children, index + 1, done);
+                    tags.toArray(new String[0]), ambiguousMemberIds.contains(memberId) ? null : memberId));
+            loadChildren(plan, children, ambiguousMemberIds, index + 1, done);
         }));
+    }
+
+    /// Match authored direct-member note addresses; never derive this identity from progress or position.
+    private static String noteMemberId(final ChildRef child) {
+        final ModelKey key = child.getKey();
+        if (key == null || !"qchild".equals(key.getKind()) || key.getParent() != null || !"".equals(key.getNamespace())) {
+            return null;
+        }
+        final String id = key.getId();
+        // ModelList.ensureKey can mint an unscoped qchild local-<counter> when no ID was authored.
+        // The durable key has no provenance bit; do not offer Notes for that ambiguous form.
+        return id != null && id.matches("[A-Za-z0-9_-]{1,128}") && !id.matches("local--?[0-9]+") ? id : null;
     }
 
     private void loadProgress(final ChecklistPlan plan, final int index, final SuccessHandler<ChecklistPlan> done) {

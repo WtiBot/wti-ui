@@ -71,6 +71,53 @@ class ChecklistProjectionServiceSpec extends Specification {
         first.children[0].liveKey != second.children[0].liveKey
     }
 
+    def 'same definition in separate checklists retains distinct authored member identity'() {
+        given:
+        def other = definition(models, 'outing', ['water'])
+        root.children().iterator().next().key = models.newKey('', 'qchild', 'packing-water-slot')
+        other.children().iterator().next().key = models.newKey('', 'qchild', 'outing-water-slot')
+        models.put(root)
+        models.put(other)
+
+        when:
+        def browse = result { service.loadDefinition(root.key, it) }.value
+        def first = result { service.start(day, root.key, it) }.value
+        def second = result { service.start(day, other.key, it) }.value
+        def reread = result { service.load(day, root.key, it) }.value
+
+        then:
+        browse.root.memberId == null && first.root.memberId == null
+        browse.children*.memberId == ['packing-water-slot', null]
+        first.children.first().definitionKey == second.children.first().definitionKey
+        first.children.first().memberId == 'packing-water-slot'
+        second.children.first().memberId == 'outing-water-slot'
+        reread.children*.memberId == first.children*.memberId
+    }
+
+    def 'noncanonical and duplicate authored IDs are absent without changing checklist order'() {
+        given:
+        def edges = root.children().iterator().collect { it }
+        edges[0].key = models.newKey('not-empty', 'qchild', 'water-slot')
+        edges[1].key = models.newKey('', 'qchild', 'snack-slot')
+        models.put(root)
+
+        when:
+        def malformed = result { service.loadDefinition(root.key, it) }.value
+
+        then:
+        malformed.children*.memberId == [null, 'snack-slot']
+
+        when:
+        edges[0].key = models.newKey('', 'qchild', 'snack-slot')
+        models.put(root)
+        def ambiguous = result { service.loadDefinition(root.key, it) }.value
+
+        then:
+        ambiguous.children*.title == ['water', 'snack']
+        ambiguous.children*.memberId == [null, null]
+        models.writes.empty
+    }
+
     def 'existing terminal progress is preserved by start'() {
         given:
         def started = result { service.start(day, root.key, it) }.value

@@ -17,12 +17,46 @@ import java.util.function.Consumer;
  * Callers supply acknowledged snapshots; a click never optimistically checks a task. */
 public final class ChecklistTreeView extends Table {
     private final Map<String, ChecklistGoalView> goals = new LinkedHashMap<>();
+    public interface Notes {
+        void load(String rootKey, String memberId, Consumer<NoteResult> done);
+        void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
+        void change(String rootKey,String memberId,long revision,String id,String target,String text,boolean delete,Consumer<NoteResult> done);
+    }
+    public static final class NoteItem {
+        public final String id,text;
+        public final long revision;
+        public NoteItem(String id,long revision,String text){this.id=id;this.revision=revision;this.text=text;}
+    }
+    public static final class NoteResult {
+        public final long revision;
+        public final List<NoteItem> notes;
+        public final String error,operation;
+        public NoteResult(long revision,List<NoteItem> notes,String error){this(revision,notes,error,null);}
+        public NoteResult(long revision,List<NoteItem> notes,String error,String operation){
+            this.revision=revision;this.notes=notes;this.error=error;this.operation=operation;
+        }
+    }
     private final Consumer<String> complete;
+    private final Notes notes;
+    private final boolean separateRowActions;
+    private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
 
     public ChecklistTreeView(final Skin skin, final Consumer<String> complete) {
+        this(skin, complete, null);
+    }
+
+    public ChecklistTreeView(final Skin skin, final Consumer<String> complete, final Notes notes) {
+        this(skin, complete, notes, false);
+    }
+
+    /** Opt in on a host surface with distinct completion and row actions. */
+    public ChecklistTreeView(final Skin skin, final Consumer<String> complete, final Notes notes,
+                             final boolean separateRowActions) {
         super(skin);
+        this.separateRowActions = separateRowActions;
         this.complete = complete;
+        this.notes = notes;
         top().left();
     }
 
@@ -45,12 +79,29 @@ public final class ChecklistTreeView extends Table {
         final Map<String, ChecklistGoalView> arranged = new LinkedHashMap<>();
         for (final String identity : order) {
             ChecklistGoalView goal = goals.get(identity);
-            if (goal == null) { goal = new ChecklistGoalView(getSkin(), complete); goal.setLoading(loading); }
+            if (goal == null) { goal = newGoal(); goal.setLoading(loading); }
             arranged.put(identity, goal);
         }
         goals.clear(); goals.putAll(arranged); clearChildren();
         for (final ChecklistGoalView goal : goals.values()) add(goal).growX().padBottom(16).row();
         if (focused != null && focused.getStage() == stage) stage.setKeyboardFocus(focused);
+    }
+
+    private ChecklistGoalView newGoal() {
+        return new ChecklistGoalView(getSkin(), complete, notes, separateRowActions ? this::claimMenu : null,
+                separateRowActions ? this::claimNotes : null);
+    }
+
+    private void claimMenu(final ChecklistNoteRow owner) {
+        if (menuOwner != null && menuOwner != owner) menuOwner.dismissMenu();
+        menuOwner = owner;
+    }
+
+    private boolean claimNotes(final ChecklistNoteRow owner) {
+        if (noteOwner != null && noteOwner != owner && noteOwner.getStage() != null
+                && !noteOwner.dismissForSwitch()) return false;
+        noteOwner = owner;
+        return true;
     }
 
     public List<String> getGoalOrder() { return Collections.unmodifiableList(new ArrayList<>(goals.keySet())); }
@@ -59,10 +110,18 @@ public final class ChecklistTreeView extends Table {
         ChecklistGoalView goal = goals.get(identity);
         if (goal == null) {
             if (fixedOrder) throw new IllegalArgumentException("Goal is outside the configured order");
-            goal = new ChecklistGoalView(getSkin(), complete); goal.setLoading(loading); goals.put(identity, goal);
+            goal = newGoal(); goal.setLoading(loading); goals.put(identity, goal);
             add(goal).growX().padBottom(16).row();
         }
         goal.setSnapshot(snapshot);
+    }
+
+    /** Attaches host-owned authoring actors to a goal, without defining any write behavior. */
+    public void setGoalAuthoring(final String identity, final Actor add, final Actor draft) {
+        final ChecklistGoalView goal = goals.get(identity);
+        if (goal != null) {
+            goal.setAuthoring(add, draft);
+        }
     }
 
     public void setPending(final String identity, final boolean pending) {
