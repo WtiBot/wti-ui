@@ -32,11 +32,11 @@ dependencies {
 repositories {
     maven {
         name = 'xapiLocal'
-        url = "/opt/xapi/repo"
+        url = "/opt/src/blaze/candidate-r3.AuWwk8kJ/xapi/repo"
     }
 }
 // Setup publishing to coordinates: net.wti:gdx-themes
-project.extensions.add('xapi.mvn.repo', "/opt/xapi/repo")
+project.extensions.add('xapi.mvn.repo', "/opt/src/blaze/candidate-r3.AuWwk8kJ/xapi/repo")
 Task xapiPublish = tasks.create('xapiPublish')
 xapiPublish.group = 'Publishing'
 xapiPublish.description = 'Publish jars to xapiLocal repository'
@@ -46,7 +46,7 @@ PublishingExtension ext = extensions.findByName(PublishingExtension.NAME) as Pub
 ext.repositories.maven {
     MavenArtifactRepository repo ->
         repo.name = 'xapiLocal'
-        repo.url = "file:///opt/xapi/repo"
+        repo.url = "file:///opt/src/blaze/candidate-r3.AuWwk8kJ/xapi/repo"
 }
 // not really what we want, but it's good enough for right now
 java.withSourcesJar()
@@ -77,6 +77,15 @@ xapiFonts {
         addSizedWeight 96, 96, 'Regular', 12
         addSizedWeight 132, 132, 'Regular', 18
         addSizedWeight 160, 160, 'Regular', 24
+    }
+    googleFont 'NotoSans', {
+        extraUrl = '[wdth,wght]'
+        charFile = file("$rootDir/noto-sans-chars.txt")
+        // sizes picked so capital H matches the sgx font-export family (14, 12, 10, 26 px)
+        addSizedWeight 512, 512, 'Regular', 14
+        addSizedWeight 512, 512, 'Regular', 17
+        addSizedWeight 512, 512, 'Regular', 20
+        addSizedWeight 768, 768, 'Regular', 36
     }
     googleFont 'NotoSansSymbols2', {
         charFile = file("$rootDir/noto-sans-symbol-2-chars.txt")

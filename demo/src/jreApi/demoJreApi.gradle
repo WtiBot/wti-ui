@@ -25,11 +25,11 @@ dependencies {
 repositories {
     maven {
         name = 'xapiLocal'
-        url = "/opt/xapi/repo"
+        url = "/opt/src/blaze/candidate-r3.AuWwk8kJ/xapi/repo"
     }
 }
 // Setup publishing to coordinates: net.wti:demo-api-jre
-project.extensions.add('xapi.mvn.repo', "/opt/xapi/repo")
+project.extensions.add('xapi.mvn.repo', "/opt/src/blaze/candidate-r3.AuWwk8kJ/xapi/repo")
 Task xapiPublish = tasks.create('xapiPublish')
 xapiPublish.group = 'Publishing'
 xapiPublish.description = 'Publish jars to xapiLocal repository'
@@ -39,7 +39,7 @@ PublishingExtension ext = extensions.findByName(PublishingExtension.NAME) as Pub
 ext.repositories.maven {
     MavenArtifactRepository repo ->
         repo.name = 'xapiLocal'
-        repo.url = "file:///opt/xapi/repo"
+        repo.url = "file:///opt/src/blaze/candidate-r3.AuWwk8kJ/xapi/repo"
 }
 // not really what we want, but it's good enough for right now
 java.withSourcesJar()

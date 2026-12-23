@@ -30,7 +30,7 @@ dependencies {
 repositories {
     maven {
         name = 'xapiLocal'
-        url = "/opt/xapi/repo"
+        url = "/opt/src/blaze/candidate-r3.AuWwk8kJ/xapi/repo"
     }
 }
 // GenEnd net.wti.gradle.settings.plugin.XapiSettingsPlugin
