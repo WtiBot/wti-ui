@@ -77,3 +77,13 @@ James, Dec 23: playtests were "~useless every time; I have to go re-read prompts
 ## UI words
 
 James: "no words, please. an app should be language agnostic - as few words as possible." And: "the best UI leaves room for the _relevant_ words to shine - by hiding all their words behind pictures." The app's own controls are icons. Words are kept for the user's own content.
+
+## One quest, one worktree
+
+James, Dec 23: "we definitely need a process where an agent takes one quest, opens one worktree, does the work, commits the history, deletes the worktree."
+
+- One agent takes one quest at a time, and opens one fresh worktree (or clone) for it, on its own branch.
+- Commit as WtiBot and push the branch. Commit the quest's history too: the quest update, PR and receipt.
+- When the work is pushed, delete the worktree. Nothing stays local-only: never leave a worktree with uncommitted changes or unpushed commits.
+- Stopping mid-quest: commit and push the work in progress first, then delete the worktree. The handoff names the branch and exact head.
+- Cleanup scripts are a safety net, not the plan. Full landing rules: history `.lq/engineering/landing-rules.md` ([history #53](https://github.com/WtiBot/life-quest-history-fork/pull/53)).
