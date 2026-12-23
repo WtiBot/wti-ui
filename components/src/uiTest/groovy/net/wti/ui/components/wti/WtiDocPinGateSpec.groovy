@@ -90,5 +90,9 @@ class WtiDocPinGateSpec extends Specification {
         " "     | "x"
         "James" | "\t"
         "James" | null
+        "\u00A0" | "x"
+        "\u2003" | "x"
+        "James" | "\u00A0"
+        "James" | "\u2003 \t"
     }
 }

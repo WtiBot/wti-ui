@@ -25,11 +25,27 @@ public final class WtiDocPinGate {
         private final String reason;
 
         public Override(String who, String reason) {
-            if (who == null || who.trim().isEmpty() || reason == null || reason.trim().isEmpty()) {
+            if (blank(who) || blank(reason)) {
                 throw new IllegalArgumentException("An override names who decided and why");
             }
             this.who = who;
             this.reason = reason;
+        }
+
+        /// @return true for null or text made only of whitespace or space characters
+        /// (including U+00A0 and U+2003, which String.trim() keeps)
+        private static boolean blank(String text) {
+            if (text == null) {
+                return true;
+            }
+            for (int i = 0; i < text.length(); ) {
+                final int c = text.codePointAt(i);
+                if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) {
+                    return false;
+                }
+                i += Character.charCount(c);
+            }
+            return true;
         }
 
         public String getWho() {
