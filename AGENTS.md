@@ -72,3 +72,4 @@ James, Dec 23: playtests were "~useless every time; I have to go re-read prompts
   - **More to do:** a follow-up quest.
   - **Fail:** the check leaves the playtest set and a new `[unfail] <check title>` quest links the check, the build and the PR.
   - **Skip:** the check stays.
+- **Folders:** `.lq/playtest/` holds pending checks; `.lq/playtest/release/rc-NNN/` holds a frozen release (only fixes go in); `.lq/playtest/regressions/` holds permanent checks for anything that unfixed itself, which run in every release playtest.
