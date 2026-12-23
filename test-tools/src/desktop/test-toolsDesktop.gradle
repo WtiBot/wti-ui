@@ -30,7 +30,7 @@ dependencies {
 repositories {
     maven {
         name = 'xapiLocal'
-        url = "/opt/xapi/repo"
+        url = "/tmp/lq-view-converge.Qz4KQW/m2"
     }
 }
 // GenEnd net.wti.gradle.settings.plugin.XapiSettingsPlugin

@@ -1,0 +1,46 @@
+++Embed stories fixture++
+
+Small inline: (four)<-{
+  Opens directly below this row.
+
+  It has a nested (inner four)<-{
+    Closing the outer body closes this one too.
+  } inside it.
+} then text continues.
+
+Large inline: (three)->{
+  Opens at the end of this section, with an opened-below marker.
+} and the section goes on
+for a few more rows
+so the body lands out of view on a phone.
+
+Separate large: [one]->{
+  Opens as a page on the rail.
+
+  It opens a child page too: [one child]->{
+    Closing [one] from its label closes this page as well.
+  }
+}
+
+Separate small: [two]<-{
+  Opens as a peek card, or a sheet on a narrow screen. Pin makes it a page.
+}
+
+Undocumented arrows, small today: (plus right)+>{
+  Question J9.
+} and (plus left)<+{
+  Question J9.
+}
+
+Space before the arrow: (spaced) ->{
+  Large by its arrow, small by today's parser. Question J10.
+}
+
+Empty body: (nothing here)<-{
+}
+
+Two equal embeds stay separate: (same)<-{
+  Same body.
+} and (same)<-{
+  Same body.
+}

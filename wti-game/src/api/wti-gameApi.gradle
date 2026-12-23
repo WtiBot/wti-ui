@@ -27,11 +27,11 @@ dependencies {
 repositories {
     maven {
         name = 'xapiLocal'
-        url = "/opt/xapi/repo"
+        url = "/tmp/lq-view-converge.Qz4KQW/m2"
     }
 }
 // Setup publishing to coordinates: net.wti:wti-game-api
-project.extensions.add('xapi.mvn.repo', "/opt/xapi/repo")
+project.extensions.add('xapi.mvn.repo', "/tmp/lq-view-converge.Qz4KQW/m2")
 Task xapiPublish = tasks.create('xapiPublish')
 xapiPublish.group = 'Publishing'
 xapiPublish.description = 'Publish jars to xapiLocal repository'
@@ -41,7 +41,7 @@ PublishingExtension ext = extensions.findByName(PublishingExtension.NAME) as Pub
 ext.repositories.maven {
     MavenArtifactRepository repo ->
         repo.name = 'xapiLocal'
-        repo.url = "file:///opt/xapi/repo"
+        repo.url = "file:///tmp/lq-view-converge.Qz4KQW/m2"
 }
 // not really what we want, but it's good enough for right now
 java.withSourcesJar()

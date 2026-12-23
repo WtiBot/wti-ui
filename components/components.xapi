@@ -4,6 +4,8 @@
         <browser includes = [ ui ] />,
         <quest includes = [ ui ] />,
         <inventory includes = [ ui ] />,
+        // WTI-UI-01 step 3a: the viewer's WtiDocSource over today's Wti.jjt parser
+        <wtiLegacy includes = [ ui ] />,
         <main includes = [ ui, browser, inventory, ] />
     ]
 
@@ -65,7 +67,23 @@
                         @transitive
                         project : { ":wti-ui" : [ time, quest, view ] },
                     }
-                /quest>
+                /quest>,
+                <wtiLegacy
+                    requires = {
+                        // Today's parser is built from source in components/src/wtiLegacy/parser
+                        // (pinned to WtiBot/wti e80dc43f; see wti-parser.gradle, applied by hand in
+                        // componentsWtiLegacy.gradle). Its AST needs only these core XApi libraries.
+                        external : [
+                            ( libs.xapi.fu ),
+                            ( libs.xapi.util ),
+                            ( libs.xapi.common ),
+                            ( libs.xapi.collect.main ),
+                            ( libs.xapi.log.api ),
+                        ],
+                        @transitive("test")
+                        external : ( libs.spock ),
+                    }
+                /wtiLegacy>
             ]
         /main>,
         <impl replace=main

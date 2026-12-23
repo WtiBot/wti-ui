@@ -10,17 +10,20 @@ WtiBot/life-quest-history-fork #13) is reviewed. The new parser plugs into the s
 | Path | What |
 |---|---|
 | `java/.../legacy/WtiLegacyDocSource.java` | The adapter: a clean visitor over the old AST, no rendering classes |
-| `../wtiLegacyTest/groovy/...` | Spock spec for the adapter, on the WTI-UI-01 fixtures |
+| `../wtiLegacyTest/groovy/...` | Spock spec for the adapter, on the WTI-UI-01 fixtures (in `../wtiLegacyTest/resources/wti-fixtures`) |
 | `../uiTest/groovy/...` | Spock spec for the contract and the view state (no parser, no libGDX) |
 | `probe/` | Headless render probe: lays the page out at a width, counts words past the edge, writes a PNG |
 
-**Not wired into Gradle yet.** This folder and the two test folders aren't in
-`components.xapi`, because the adapter needs the WtiBot/wti `shared` artifact on the
-classpath; how wti-ui depends on it is Sys's call (default: a `components` module
-`wtiLegacy` that requires it, kept out of the viewer's own `ui` module). The viewer itself
-(`ui`) builds as it is: it only uses Scene2D.
+**Gradle:** the `wtiLegacy` module of `components` (project `:components-wtiLegacy`) builds
+the adapter, today's parser and the adapter's specs. The parser is built from source in
+`parser/` (copied from WtiBot/wti `e80dc43f`, see `parser/PROVENANCE.md`): `parser/wti-parser.gradle`
+runs JJTree and JavaCC 7.0.4 at build time, and the AST's XApi imports come from the real
+`xapi-fu`, `xapi-util`, `xapi-base`, `xapi-collect` and `xapi-log-api` libraries. No published
+wti-shared jar is needed. `componentsWtiLegacy.gradle` applies `wti-parser.gradle` by hand,
+after the generated block, so a regenerate must keep that one line.
+The desktop launcher in `playtest/` stays outside Gradle; `playtest/build-jar.sh` builds it.
 
-Until then, the specs and the probe run outside Gradle against the parser compiled by
+Outside Gradle, the specs and the probe also run against the parser compiled by
 WtiBot/wti `spike/parser-isolation/build.sh` (branch `claude/project-thread-gnna5o`) and
 libGDX 1.13.1:
 
