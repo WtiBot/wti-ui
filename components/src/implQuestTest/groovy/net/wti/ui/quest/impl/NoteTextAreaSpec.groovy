@@ -174,4 +174,20 @@ class NoteTextAreaSpec extends Specification {
         field.text == saved
         stage.keyboardFocus.is(field)
     }
+
+    def 'the hint of a focused empty field leaves the color of the shared font alone'() {
+        given:
+        def field = mount('')
+        field.messageText = 'Add comment'
+        field.collapsed = true
+        stage.keyboardFocus = field
+        def font = field.style.font
+        font.setColor(0.2f, 0.4f, 0.6f, 1f)
+
+        when:
+        field.draw(Stub(Batch) { getColor() >> new Color(Color.WHITE) }, 0.5f)
+
+        then:
+        font.color == new Color(0.2f, 0.4f, 0.6f, 1f)
+    }
 }
