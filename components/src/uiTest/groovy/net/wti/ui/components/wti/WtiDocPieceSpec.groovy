@@ -21,6 +21,7 @@ class WtiDocPieceSpec extends Specification {
         expect:
         doc.pieces() == [first, comma, last]
         doc.pieces()*.text.join() == "  Friday, bring tea\t"
+        doc.sections.first().pieces() == [first, comma]
         row.pieces() == [first, comma]
         row.pieces().first().is(row.items.first())
         row.items == [first, comma, link, note, code]

@@ -1,5 +1,6 @@
 package net.wti.ui.components.wti.doc;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -19,6 +20,11 @@ public final class WtiDocSection extends WtiDocNode {
     /// @return the rows, in source order; unmodifiable
     public List<WtiDocRow> getRows() {
         return rows;
+    }
+
+    /// Styled text across the immediate rows. Nested embeds have their own pieces.
+    public List<WtiDocPiece> pieces() {
+        return WtiDocLists.pieces(Collections.singletonList(this));
     }
 
     void collectAddresses(Set<String> seen) {
