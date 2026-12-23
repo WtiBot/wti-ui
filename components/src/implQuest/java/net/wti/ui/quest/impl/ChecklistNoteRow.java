@@ -293,7 +293,7 @@ final class ChecklistNoteRow extends Table {
         if (claimNotes!=null) {
             final Composer composer=new Composer();
             composer.mount();
-            composer.loadNotes(true);
+            composer.loadDraftThenNotes();
             return;
         }
         close(); editorShown=true;
@@ -314,6 +314,8 @@ final class ChecklistNoteRow extends Table {
     private final class Composer {
         private long revision;
         private String attemptId,attemptText;
+        private String draftVersion, storedVersion;
+        private boolean draftReadPending;
         private Object readTicket;
         private boolean loading, readingNotes, needsReload, refreshPending;
         private int count, request;
@@ -327,7 +329,7 @@ final class ChecklistNoteRow extends Table {
         private final TextButton reload=button("Reload notes",this::refresh);
         void mount(){
             close();editorShown=true;request=generation;currentComposer=this;
-            body.setName("quest-note-text");body.setMaxLength(4096);
+            body.setName("quest-note-text");body.setMaxLength(4096);body.setProgrammaticChangeEvents(false);
             status.setName("quest-note-status");
             if (claimNotes != null) {
                 chrome=new NotePanelChrome(detail,body,status,this::submit,()->{if(!loading&&active==null)refresh();},ChecklistNoteRow.this::closeFromTitle,
@@ -335,7 +337,7 @@ final class ChecklistNoteRow extends Table {
                 detail.add(saved).growX().minWidth(0).row();
                 body.addCaptureListener(new InputListener() {
                     @Override public boolean keyDown(InputEvent event,int key) {
-                        if(key==Input.Keys.ESCAPE) cancelDraft();
+                        if(key==Input.Keys.ESCAPE) escapeDraft();
                         else if((key==Input.Keys.ENTER || key==Input.Keys.NUMPAD_ENTER)
                                 && controlKeyDown()) submit();
                         else return false;
@@ -353,13 +355,69 @@ final class ChecklistNoteRow extends Table {
                 detail.add(exit).growX().minWidth(0).minHeight(48).row();
             }
             body.addListener(new ChangeListener(){
-                @Override public void changed(ChangeEvent event,Actor actor){controls();}
+                @Override public void changed(ChangeEvent event,Actor actor){autosaveDraft();controls();}
             });
             invalidateHierarchy();
         }
 
+        private boolean liveDraft() { return ownsRequest(request) && currentComposer == this; }
+
+        private boolean durablyStored() { return draftVersion != null && draftVersion.equals(storedVersion); }
+
+        private void escapeDraft() {
+            if (loading || draftReadPending) return;
+            if (notes.supportsDurableDrafts() && !body.getText().isEmpty()) {
+                if (durablyStored()) { chrome.showForm(false); chrome.focusAdd(); }
+                else setStatus("Draft is not saved on this device.");
+            } else cancelDraft();
+        }
+
+        private void loadDraftThenNotes() {
+            if (!notes.supportsDurableDrafts()) { loadNotes(true); return; }
+            draftReadPending = true;
+            controls();
+            notes.loadDraft(root, member, draft -> {
+                if (!liveDraft()) return;
+                draftReadPending = false;
+                if (draft.error == null && draft.version != null) {
+                    draftVersion = storedVersion = draft.version;
+                    body.setText(draft.text);
+                    attemptId = draft.attemptId; attemptText = draft.attemptText;
+                    if (chrome != null && !draft.text.isEmpty()) chrome.showForm(true);
+                }
+                loadNotes(true);
+            });
+        }
+
+        private ChecklistTreeView.NoteDraft newDraftVersion() {
+            draftVersion = java.util.UUID.randomUUID().toString();
+            return new ChecklistTreeView.NoteDraft(draftVersion, body.getText(), attemptId, attemptText, null);
+        }
+
+        private void autosaveDraft() {
+            if (!notes.supportsDurableDrafts() || !liveDraft()) return;
+            final ChecklistTreeView.NoteDraft snapshot = newDraftVersion();
+            setStatus("Saving draft on this device...");
+            notes.storeDraft(root, member, snapshot, saved -> {
+                if (!liveDraft() || !snapshot.version.equals(draftVersion)) return;
+                if (saved.error == null && snapshot.version.equals(saved.version)) {
+                    storedVersion = saved.version;
+                    setStatus("Draft saved on this device.");
+                } else setStatus("Draft is not saved on this device.");
+                controls();
+            });
+        }
+
+        private void clearStoredDraft() {
+            final String expected = draftVersion;
+            draftVersion = storedVersion = null;
+            if (expected != null && notes.supportsDurableDrafts()) notes.clearDraft(root, member, expected, cleared -> {
+                if (liveDraft() && draftVersion == null && cleared.error != null) setStatus("Could not clear the local draft.");
+            });
+        }
+
         private boolean canClose() {
-            return (!loading || readingNotes) && body.getText().isEmpty()
+            return (!loading || readingNotes) && !draftReadPending && (body.getText().isEmpty() || durablyStored())
                     && (active==null || !active.hasUncommittedEdit());
         }
 
@@ -385,6 +443,7 @@ final class ChecklistNoteRow extends Table {
             final Stage stage=getStage();
             final Actor focus=stage==null ? null : stage.getKeyboardFocus();
             final boolean restoreFocus=chrome.ownsDraftFocus(focus);
+            clearStoredDraft();
             body.setText("");attemptId=null;attemptText=null;
             chrome.showForm(false);setStatus("");controls();
             if (restoreFocus && stage.getKeyboardFocus()==null) chrome.focusAdd();
@@ -455,8 +514,8 @@ final class ChecklistNoteRow extends Table {
         void controls() {
             exit.setText(body.getText().isEmpty()?"Close":"Discard changes");
             exit.setDisabled(loading&&!readingNotes||active!=null);
-            body.setDisabled(loading||needsReload||active!=null);
-            addNote.setDisabled(loading||needsReload||active!=null||body.getText().trim().isEmpty()||count>=32);
+            body.setDisabled(draftReadPending||loading||needsReload||active!=null);
+            addNote.setDisabled(draftReadPending||loading||needsReload||active!=null||body.getText().trim().isEmpty()||count>=32);
             reload.setDisabled(loading||active!=null);
             if (chrome!=null) chrome.apply(loading||active!=null,!needsReload&&count<32,!addNote.isDisabled(),loading,active!=null);
         }
@@ -467,12 +526,28 @@ final class ChecklistNoteRow extends Table {
                 attemptId=java.util.UUID.randomUUID().toString();attemptText=draft;
             }
             final String id=attemptId;
-            loading=true;controls();setStatus("Adding note...");
+            loading=true;controls();
+            if (notes.supportsDurableDrafts()) {
+                final ChecklistTreeView.NoteDraft submitted = newDraftVersion();
+                notes.storeDraft(root, member, submitted, saved -> {
+                    if (!liveDraft() || !submitted.version.equals(draftVersion)) return;
+                    if (saved.error != null || !submitted.version.equals(saved.version)) {
+                        loading = false; controls(); setStatus("Draft could not be saved locally; nothing was posted.");
+                        return;
+                    }
+                    storedVersion = saved.version;
+                    appendNote(id, draft);
+                });
+            } else appendNote(id, draft);
+        }
+
+        private void appendNote(String id, String draft) {
+            setStatus("Adding note...");
             notes.append(root,member,revision,id,draft,result->{
                 if(!ownsRequest(request)||currentComposer!=this||!loading||!id.equals(attemptId))return;
                 loading=false;
                 if(result.error==null&&(id.equals(result.operation)||acknowledged(result,id,draft))){
-                    install(result);body.setText("");attemptId=null;attemptText=null;needsReload=false;
+                    install(result);clearStoredDraft();body.setText("");attemptId=null;attemptText=null;needsReload=false;
                     if (chrome!=null) chrome.showForm(false);
                     setStatus(chrome==null ? "Note added" : "");
                 } else {
@@ -513,10 +588,12 @@ final class ChecklistNoteRow extends Table {
                 install(result);needsReload=false;
                 if(attemptId!=null&&acknowledged(result,attemptId,attemptText)){
                     // The receipt settles only the submitted attempt, not any newer draft.
-                    if(attemptText.equals(body.getText()))body.setText("");
+                    final boolean matched = attemptText.equals(body.getText());
+                    if (matched) { clearStoredDraft(); body.setText(""); }
                     attemptId=null;attemptText=null;
+                    if (!matched) autosaveDraft();
                     setStatus(body.getText().isEmpty()?"Note added":"Earlier note added. Draft kept.");
-                } else setStatus(body.getText().isEmpty()?"":"Draft kept.");
+                } else setStatus(body.getText().isEmpty()?"":durablyStored()?"Draft saved on this device.":"Draft kept.");
                 controls();
             });
         }
