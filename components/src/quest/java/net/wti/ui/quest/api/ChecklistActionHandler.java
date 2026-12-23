@@ -4,4 +4,6 @@ package net.wti.ui.quest.api;
 public interface ChecklistActionHandler {
     void startRequested();
     void completeRequested(String encodedLiveKey);
+    /// Reopen a checked quest. Hosts that cannot undo a completion ignore it and never offer the control.
+    default void uncheckRequested(String encodedLiveKey) {}
 }

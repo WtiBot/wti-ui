@@ -87,6 +87,39 @@ class ChecklistTreeViewSpec extends Specification {
         intents == ['a-task']
     }
 
+    def 'a checked box can be unchecked only with an uncheck action and an acknowledged completion'() {
+        given:
+        def undone = []
+        def rows = { QuestStatus status, Long at ->
+            new ChecklistSnapshot(snapshot('a').root, [new ChecklistSnapshot.Entry('a-child', 'a-task', 'Brush', null, 1,
+                    status, true, status == QuestStatus.ACTIVE, 'm', 0, false, at)], false)
+        }
+        view.setGoal('a', rows(QuestStatus.FINISHED, 5L))
+        def task = checkbox('a')
+        expect:
+        task.checked && task.disabled
+        when:
+        view.setUncheck { undone << it }
+        then:
+        task.checked && !task.disabled
+        when:
+        task.fire(new ChangeListener.ChangeEvent())
+        then: 'it stays checked until the undo is acknowledged'
+        undone == ['a-task'] && intents.empty && task.checked && task.disabled
+        when:
+        view.setGoal('a', rows(QuestStatus.ACTIVE, 5L)); view.setPending('a', false)
+        then:
+        checkbox('a').is(task) && !task.checked && !task.disabled
+        when:
+        task.fire(new ChangeListener.ChangeEvent())
+        then:
+        intents == ['a-task'] && undone == ['a-task']
+        when: 'a completion still waiting for the server has no time to undo'
+        view.setGoal('a', rows(QuestStatus.FINISHED, null)); view.setPending('a', false)
+        then:
+        task.checked && task.disabled
+    }
+
     def 'adjacent repeated prefixes form nested display branches without changing task identity or order'() {
         given:
         def labels = ['Prepare: First', 'Prepare: Second', 'Finish: First', 'Finish: Second', 'Other: Single']

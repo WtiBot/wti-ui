@@ -46,6 +46,7 @@ public final class ChecklistTreeView extends Table {
     private final Consumer<String> complete;
     private final Notes notes;
     private Predicate<String> titleHold;
+    private Consumer<String> uncheck;
     private final boolean separateRowActions;
     private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
@@ -156,10 +157,17 @@ public final class ChecklistTreeView extends Table {
         titleHold = action;
     }
 
+    /** Lets a checked box be unchecked. Without it, or with null, finished boxes stay locked. */
+    public void setUncheck(final Consumer<String> action) {
+        uncheck = action;
+        for (final ChecklistGoalView goal : goals.values()) goal.setUncheck(action);
+    }
+
     private ChecklistGoalView newGoal() {
         final ChecklistGoalView goal = new ChecklistGoalView(getSkin(), complete, notes,
                 separateRowActions ? this::claimMenu : null, separateRowActions ? this::claimNotes : null);
         goal.setTitleHold(() -> titleHold);
+        goal.setUncheck(uncheck);
         return goal;
     }
 

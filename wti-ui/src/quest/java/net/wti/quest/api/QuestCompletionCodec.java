@@ -6,7 +6,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 
-/// Four primitive strings, optionally followed by two captured model-image strings. Never hydrates models.
+/// Four primitive strings, a fifth decimal generation for every protocol after v1, optionally followed by two captured model-image strings. Never hydrates models.
 public final class QuestCompletionCodec {
     public static final int MAX_BYTES = 4 * 1024 * 1024;
     private QuestCompletionCodec() {}
@@ -35,11 +35,21 @@ public final class QuestCompletionCodec {
     }
     private static String fields(final PrimitiveSerializer codec, final QuestCompletionCommand c) {
         return codec.serializeString(c.getProtocol()) + codec.serializeString(c.getOperationId())
-                + codec.serializeString(c.getDayKey()) + codec.serializeString(c.getLiveKey());
+                + codec.serializeString(c.getDayKey()) + codec.serializeString(c.getLiveKey())
+                + (c.getGeneration() == null ? "" : codec.serializeString(Long.toString(c.getGeneration())));
     }
     private static QuestCompletionCommand command(final PrimitiveSerializer codec, final StringCharIterator chars) {
-        return new QuestCompletionCommand(string(codec, chars), string(codec, chars),
-                string(codec, chars), string(codec, chars));
+        final String protocol = string(codec, chars), operation = string(codec, chars);
+        final String day = string(codec, chars), live = string(codec, chars);
+        // v1 stays byte-identical, so commands saved on a device by an older build still decode.
+        if (QuestCompletionCommand.PROTOCOL.equals(protocol)) {
+            return new QuestCompletionCommand(protocol, operation, day, live);
+        }
+        final String generation = string(codec, chars);
+        if (generation == null || !generation.matches("[1-9][0-9]{0,17}")) {
+            throw new IllegalArgumentException("Malformed completion generation");
+        }
+        return new QuestCompletionCommand(protocol, operation, day, live, Long.valueOf(generation));
     }
     private static String string(final PrimitiveSerializer codec, final StringCharIterator chars) {
         if (!chars.hasNext()) throw new IllegalArgumentException("Truncated completion frame");

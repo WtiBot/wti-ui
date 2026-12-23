@@ -38,6 +38,12 @@ public final class AsyncQuestCompletionService {
 
     public void complete(final ModelDay day, final ModelKey liveKey, final BooleanSupplier current,
                          final SuccessHandler<ChecklistSnapshot> callback) {
+        complete(day, liveKey, null, current, callback);
+    }
+
+    /// reopenedFrom names the unchecked completion the caller saw; null completes a never-checked quest.
+    public void complete(final ModelDay day, final ModelKey liveKey, final Long reopenedFrom,
+                         final BooleanSupplier current, final SuccessHandler<ChecklistSnapshot> callback) {
         final SuccessHandler<ChecklistSnapshot> outer = QuestProgressKeys.once(callback);
         final String identity;
         final ModelKey key, dayKey;
@@ -65,13 +71,18 @@ public final class AsyncQuestCompletionService {
             QuestCompletionPlanner.validateTarget(models, captured, key);
             if (atomic != null) {
                 QuestProgressKeys.current(current);
-                atomic.complete(QuestProgressKeys.copy(models, dayKey), QuestProgressKeys.copy(models, key),
+                atomic.complete(QuestProgressKeys.copy(models, dayKey), QuestProgressKeys.copy(models, key), reopenedFrom,
                         QuestProgressKeys.then(done, result -> {
                             QuestCompletionPlanner.validateAcknowledgment(models, captured, key, result);
                             QuestProgressKeys.current(current);
                             // Authoritative read-only reload constructs existing rendering values, never an optimistic checkbox.
                             planner.prepare(captured, key, QuestProgressKeys.then(done, prepared -> {
                                 QuestProgressKeys.current(current);
+                                if (prepared.supersedes(result.getLive())) {
+                                    // A replayed old receipt never repaints a quest that was unchecked after it.
+                                    done.onSuccess(prepared.currentSnapshot());
+                                    return;
+                                }
                                 final QuestCompletionPlanner.Plan acknowledged = prepared.withAcknowledgedHistory(result.getHistory());
                                 done.onSuccess(acknowledged.acknowledgedSnapshot(result.getLive()));
                             }));

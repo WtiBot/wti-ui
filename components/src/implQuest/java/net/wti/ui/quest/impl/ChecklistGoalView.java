@@ -30,6 +30,7 @@ import java.util.function.Supplier;
  * only changed membership, branch boundaries or explicit expansion changes rebuild the layout. */
 final class ChecklistGoalView extends Table {
     private final Consumer<String> complete;
+    private Consumer<String> uncheck;
     private final ChecklistTreeView.Notes notes;
     private final Consumer<ChecklistNoteRow> claimMenu;
     private final Predicate<ChecklistNoteRow> claimNotes;
@@ -504,6 +505,11 @@ final class ChecklistGoalView extends Table {
                 final ChecklistSnapshot.Entry current = entries.get(key);
                 box.setChecked(current.isComplete());
                 if (box.isDisabled()) return;
+                if (current.isComplete()) {
+                    // The box stays checked until the server acknowledges the undo.
+                    pending = true; updateState(); uncheck.accept(current.getLiveKey());
+                    return;
+                }
                 final ChecklistNoteRow row = actionRows.get(key);
                 if (row != null && current.getMemberId() != null) {
                     if (!row.mayLeave()) return;
@@ -537,7 +543,7 @@ final class ChecklistGoalView extends Table {
             for (final Map.Entry<String, CheckBox> row : boxes.entrySet()) {
                 final ChecklistSnapshot.Entry entry = entries.get(row.getKey());
                 final CheckBox box = row.getValue();
-                final CheckBox.CheckBoxStyle style = (pending || loading) && !entry.isComplete() ? waitingStyle : normalStyle;
+                final CheckBox.CheckBoxStyle style = (pending || loading) && (!entry.isComplete() || canUncheck(entry)) ? waitingStyle : normalStyle;
                 if (box.getStyle() != style) box.setStyle(style);
                 final String text=entry.getTitle();
                 final String label=nestedTitles.contains(row.getKey()) ? text.substring(text.indexOf(": ")+2) : text;
@@ -547,8 +553,8 @@ final class ChecklistGoalView extends Table {
                 else actions.title(title);
                 box.setChecked(entry.isComplete());
                 final boolean active = entry.getStatus() == null || entry.getStatus() == QuestStatus.ACTIVE;
-                box.setDisabled(drafting || loading || complete == null || pending || entry.isComplete()
-                        || entry.isWaitingForChildren() || entry.getLiveKey() == null || !(entry.canComplete() || snapshot.canStart() && active));
+                box.setDisabled(drafting || loading || complete == null || pending || (entry.isComplete() ? !canUncheck(entry)
+                        : entry.isWaitingForChildren() || entry.getLiveKey() == null || !(entry.canComplete() || snapshot.canStart() && active)));
             }
             if (retry != null) {
                 final boolean visible = snapshot.getRoot().canComplete() && !snapshot.getRoot().isComplete();
@@ -559,6 +565,15 @@ final class ChecklistGoalView extends Table {
             }
         }
         status.setText(error != null ? error : pending ? "Saving..." : loading && snapshot != null ? "Refreshing..." : "");
+    }
+
+    void setUncheck(final Consumer<String> action) {
+        uncheck = action;
+        updateState();
+    }
+
+    private boolean canUncheck(final ChecklistSnapshot.Entry entry) {
+        return uncheck != null && entry.canUncheck();
     }
 
     /** The action is read when a hold fires, because rows and headers outlive refreshes. */
