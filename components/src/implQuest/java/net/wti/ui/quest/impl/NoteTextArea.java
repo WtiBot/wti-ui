@@ -159,12 +159,15 @@ final class NoteTextArea extends TextArea {
         final TextFieldStyle style = getStyle();
         final BitmapFont font = style.messageFont == null ? style.font : style.messageFont;
         final Color color = style.messageFontColor;
+        // Other fields and labels draw with this same font.
+        final Color before = new Color(font.getColor());
         if (color == null) font.setColor(.7f, .7f, .7f, getColor().a * parentAlpha);
         else font.setColor(color.r, color.g, color.b, color.a * getColor().a * parentAlpha);
         final Drawable background = style.background;
         final float left = background == null ? 0 : background.getLeftWidth();
         final float right = background == null ? 0 : background.getRightWidth();
         drawMessageText(batch, font, getX() + left, getY() + getTextY(font, background), getWidth() - left - right);
+        font.setColor(before);
     }
 
     @Override public void act(float delta) {
