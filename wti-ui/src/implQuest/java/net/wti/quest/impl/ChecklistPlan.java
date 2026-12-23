@@ -29,7 +29,11 @@ final class ChecklistPlan {
     }
 
     boolean childrenFinished() {
-        for (int i = 1; i < items.size(); i++) {
+        return childrenFinished(items.get(0));
+    }
+
+    boolean childrenFinished(final ChecklistPlanItem parent) {
+        for (int i = items.indexOf(parent) + 1; i < items.size() && items.get(i).depth > parent.depth; i++) {
             if (items.get(i).live == null || items.get(i).live.getStatus() != QuestStatus.FINISHED) {
                 return false;
             }
@@ -68,7 +72,7 @@ final class ChecklistPlan {
         final List<ChecklistSnapshot.Entry> children = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             if (i > 0) {
-                children.add(entry(items.get(i), true));
+                children.add(entry(items.get(i), childrenFinished(items.get(i))));
             }
         }
         return new ChecklistSnapshot(entry(items.get(0), childrenFinished()), children,
@@ -83,6 +87,7 @@ final class ChecklistPlan {
                 item.key == null ? null : QuestProgressKeys.encoded(models, item.key),
                 live == null ? item.definition.getTitle() : live.getTitle(),
                 live == null ? item.definition.getDescription() : live.getDescription(), item.quantity,
-                status, live != null, live != null && active && eligible, item.memberId);
+                status, live != null, live != null && active && eligible, item.memberId,
+                Math.max(0, item.depth - 1), !eligible);
     }
 }
