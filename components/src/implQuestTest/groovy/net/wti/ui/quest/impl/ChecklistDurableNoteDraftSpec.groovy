@@ -1,0 +1,168 @@
+package net.wti.ui.quest.impl
+
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.Input
+import com.badlogic.gdx.graphics.g2d.BitmapFont
+import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.scenes.scene2d.Group
+import com.badlogic.gdx.scenes.scene2d.InputEvent
+import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.ui.*
+import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
+import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable
+import net.wti.quest.api.ChecklistSnapshot
+import spock.lang.Specification
+
+import java.util.function.Consumer
+
+/**
+ * Durable local new-note Composer, on the separate-row-actions panel the
+ * LifeQuest board uses. Cancel, a confirmed add, and a save still in flight keep their old meaning.
+ */
+class ChecklistDurableNoteDraftSpec extends Specification {
+    def previousApp, previousGraphics, previousInput
+    Skin skin
+    Stage stage
+    ChecklistTreeView view
+    ChecklistTreeView.Notes notes = Mock()
+
+    def setup() {
+        previousApp = Gdx.app; previousGraphics = Gdx.graphics; previousInput = Gdx.input
+        Gdx.app = Stub(com.badlogic.gdx.Application) { getType() >> com.badlogic.gdx.Application.ApplicationType.HeadlessDesktop }
+        Gdx.graphics = Stub(com.badlogic.gdx.Graphics) { getWidth() >> 320; getHeight() >> 600 }
+        Gdx.input = null
+        skin = new Skin()
+        def font = new BitmapFont(new BitmapFont.BitmapFontData(), new TextureRegion(), false)
+        font.data.lineHeight = 18f; font.data.capHeight = 14f; font.data.down = -18f; font.data.spaceXadvance = 8f
+        (32..126).each { code ->
+            def glyph = new BitmapFont.Glyph(); glyph.id = code; glyph.xadvance = 8; glyph.width = 8; glyph.height = 14
+            font.data.setGlyph(code, glyph)
+        }
+        skin.add('default', new Label.LabelStyle(font, null))
+        skin.add('default', new TextButton.TextButtonStyle(null, null, null, font))
+        skin.add('default', new CheckBox.CheckBoxStyle(null, null, font, null))
+        skin.add('default', new ScrollPane.ScrollPaneStyle())
+        skin.add('default', new TextTooltip.TextTooltipStyle(skin.get(Label.LabelStyle), null))
+        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(skin.get(Label.LabelStyle), null))
+        skin.add('default', new TextField.TextFieldStyle(font, com.badlogic.gdx.graphics.Color.WHITE, null, null, null))
+        // Skin-owned toolbar icons, so the panel never draws its fallback Pixmaps (no natives in a unit test).
+        NoteToolbarIcon.Kind.values().each { kind ->
+            skin.add('lifequest-note-toolbar-' + kind.name(), new TextureRegionDrawable(new TextureRegion()), TextureRegionDrawable)
+        }
+        def viewport = new com.badlogic.gdx.utils.viewport.ScreenViewport() {
+            @Override void update(int width, int height, boolean center) { setWorldSize(width, height); setScreenBounds(0, 0, width, height) }
+        }
+        stage = new Stage(viewport, Stub(com.badlogic.gdx.graphics.g2d.Batch))
+        view = new ChecklistTreeView(skin, { }, notes, true)
+        def root = new ChecklistSnapshot.Entry('trip', 'trip-live', 'Trip', null, 1, null, false, false)
+        def a = new ChecklistSnapshot.Entry('a', 'live-a', 'Pack', null, 1, null, false, false, 'member-a')
+        def b = new ChecklistSnapshot.Entry('b', 'live-b', 'Book', null, 1, null, false, false, 'member-b')
+        view.setGoal('trip', new ChecklistSnapshot(root, [a, b], true))
+        stage.addActor(view)
+    }
+
+    def cleanup() {
+        stage.dispose()
+        Gdx.app = previousApp; Gdx.graphics = previousGraphics; Gdx.input = previousInput
+    }
+
+    static java.util.List actors(Group group) { group.children.toList().collectMany { [it] + (it instanceof Group ? actors(it) : []) } }
+    def find(String name) { actors(view).find { it.name == name } }
+    void press(String name) { find(name).fire(new ChangeListener.ChangeEvent()) }
+    TextArea body() { find('quest-note-text') as TextArea }
+    String status() { (find('quest-note-status') as Label)?.text?.toString() }
+
+    void type(String text) {
+        def area = body()
+        area.text = text
+        area.fire(new ChangeListener.ChangeEvent())
+    }
+
+    void escape() {
+        def event = new InputEvent()
+        event.type = InputEvent.Type.keyDown
+        event.keyCode = Input.Keys.ESCAPE
+        body().fire(event)
+    }
+
+    /** Opens a row's notes; the load answers at once with no saved notes. */
+    void open(String row, String member) {
+        press('open:task:' + row)
+    }
+
+    void local(Map<String, ChecklistTreeView.NoteDraft> disk) {
+        notes.supportsDurableDrafts() >> true
+        notes.load(*_) >> { String r, String m, Consumer done -> done.accept(new ChecklistTreeView.NoteResult(0L, [], null)) }
+        notes.loadDraft(*_) >> { String r, String m, Consumer done -> done.accept(disk[m] ?: ChecklistTreeView.NoteDraft.empty()) }
+        notes.storeDraft(*_) >> { String r, String m, ChecklistTreeView.NoteDraft value, Consumer done ->
+            disk[m] = value
+            done.accept(value)
+        }
+        notes.clearDraft(*_) >> { String r, String m, String version, Consumer done ->
+            if (disk[m]?.version == version) disk.remove(m)
+            done.accept(disk[m] ?: ChecklistTreeView.NoteDraft.empty())
+        }
+    }
+
+    def 'typing saves only the local draft; Esc and returning to the row restore its exact lines'() {
+        given:
+        def disk = [:]
+        local(disk)
+        open('a', 'member-a')
+        press('note-pane-add')
+
+        when:
+        type('one\ntwo')
+        escape()
+        open('b', 'member-b')
+        open('a', 'member-a')
+
+        then:
+        disk['member-a'].text == 'one\ntwo'
+        body().text == 'one\ntwo'
+        status() == 'Draft saved on this device.'
+        0 * notes.append(*_)
+    }
+
+    def 'explicit Save records its attempt then posts once; matching ACK removes only that draft'() {
+        given:
+        def disk = [:]
+        local(disk)
+        open('a', 'member-a')
+        press('note-pane-add')
+        type('one\ntwo')
+
+        when:
+        press('Save')
+
+        then:
+        1 * notes.append('trip', 'member-a', 0L, _, 'one\ntwo', _) >> {
+            String root, String member, long revision, String id, String text, Consumer done ->
+                assert disk[member].attemptId == id
+                done.accept(new ChecklistTreeView.NoteResult(1L, [new ChecklistTreeView.NoteItem(id, 1L, text)], null, id))
+        }
+        !disk.containsKey('member-a')
+    }
+
+    def 'failed local persistence never reports Draft saved and explicit Save posts nothing'() {
+        given:
+        notes.supportsDurableDrafts() >> true
+        notes.load(*_) >> { String r, String m, Consumer done -> done.accept(new ChecklistTreeView.NoteResult(0L, [], null)) }
+        notes.loadDraft(*_) >> { String r, String m, Consumer done -> done.accept(ChecklistTreeView.NoteDraft.empty()) }
+        notes.storeDraft(*_) >> { String r, String m, ChecklistTreeView.NoteDraft value, Consumer done ->
+            done.accept(ChecklistTreeView.NoteDraft.unavailable())
+        }
+        open('a', 'member-a')
+        press('note-pane-add')
+        type('keep me')
+        assert status() == 'Draft is not saved on this device.'
+
+        when:
+        press('Save')
+
+        then:
+        status() == 'Draft could not be saved locally; nothing was posted.'
+        body().text == 'keep me'
+        0 * notes.append(*_)
+    }
+}
