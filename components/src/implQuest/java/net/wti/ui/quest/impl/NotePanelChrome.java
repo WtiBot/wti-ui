@@ -27,10 +27,11 @@ final class NotePanelChrome {
     private final Cell<Table> draftActions, recoveryAction;
     private final Table compactDraft, compactRecovery;
     private Cell<Button> compactSave, compactCancel;
-    private BusyDot busy;
+    private DraftDot dot;
     static final String SAVING_DRAFT = "Saving draft on this device...";
     static final String DRAFT_KEPT = "Draft saved on this device.";
-    private static final String HELP = "The disk or Ctrl+Enter posts your comment. Until then it is a draft, kept on this device. The dot blinks while a draft is being kept. Enter starts a new line. The cross discards the draft.";
+    private static final String HELP = "The disk or Ctrl+Enter posts your comment. Until then it is a draft, kept on this device. The dot is brown while you have changes and green once they are kept. Enter starts a new line. The cross discards the draft.";
+    private static final Color EDGE = new Color(.45f, .55f, .72f, .75f);
     private static final float COLLAPSED_HEIGHT = 32;
     private final Cell<?> bodyCell;
     private boolean collapsed;
@@ -66,9 +67,12 @@ final class NotePanelChrome {
         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
 
         if (editorFirst) {
-            final LegendFrame frame = new LegendFrame(skin, "Comments", body.viewport());
+            // The bubble beside it says what this is, so the field needs an edge but no name.
+            final Table frame = new Table(skin);
+            frame.setName("quest-note-frame");
+            frame.setBackground(OutlineDrawable.of(skin, EDGE));
+            bodyCell = frame.add(body.viewport()).growX().minWidth(0).pad(1);
             form.add(frame).growX().minWidth(0).padBottom(2);
-            bodyCell = frame.body;
         } else {
             bodyCell = form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2);
         }
@@ -84,17 +88,15 @@ final class NotePanelChrome {
                 detail.invalidateHierarchy();
             });
             help.setName("Help");
-            // Flat like the icons beside it; only hover and focus draw a background.
-            help.setStyle(ChecklistRowChrome.titleStyle((TextButton.TextButtonStyle) help.getStyle(),
-                    skin.get(Label.LabelStyle.class)));
+            help.setStyle(NoteToolbarIcon.flat(skin, (TextButton.TextButtonStyle) help.getStyle()));
             NoteTooltip.attachHelp(help, skin, HELP);
             compactDraft = new Table(skin);
             draftWarning = addInlineActions(compactDraft, help, save, cancel);
             final Table compactStrip = (Table) draftWarning.getParent();
             compactSave = compactStrip.getCell(save);
             compactCancel = compactStrip.getCell(cancel);
-            busy = new BusyDot(skin);
-            compactStrip.add(busy).size(18).padLeft(4);
+            dot = new DraftDot(skin);
+            compactStrip.add(dot).size(18).padLeft(4);
             draftActions = form.add((Table) null).growX().minWidth(0); form.row();
             compactRecovery = new Table(skin);
             compactRecovery.left().add(reload).minSize(48);
@@ -296,17 +298,36 @@ final class NotePanelChrome {
 
     boolean keepsFormOpen() { return editorFirst; }
 
+    /** The field differs from what is kept on this device. */
+    void draftChanged() {
+        if (dot != null) dot.changed();
+    }
+
+    void draftDiscarded() {
+        if (dot != null) dot.hide();
+    }
+
+    /** The comment itself is saved, not just its draft. */
+    void posted() {
+        if (dot != null) {
+            dot.changed();
+            dot.kept();
+        }
+    }
+
     void status(final String text) {
         draftWarning.setText("");
         final Label shown;
-        if (busy != null) {
+        if (dot != null) {
             final boolean saved = text.isEmpty() || DRAFT_KEPT.equals(text);
             final boolean waiting = SAVING_DRAFT.equals(text) || "Loading notes...".equals(text)
                     || "Reloading notes...".equals(text) || "Adding note...".equals(text);
-            if (saved || waiting) {
-                busy.busy(waiting);
-            } else {
-                busy.stop();
+            if (DRAFT_KEPT.equals(text)) {
+                dot.kept();
+            } else if (text.isEmpty()) {
+                dot.settle();
+            } else if (!waiting) {
+                dot.hide();
             }
             shown = saved || waiting ? null : status;
         } else {

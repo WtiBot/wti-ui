@@ -42,6 +42,22 @@ class NoteToolbarIconSpec extends Specification {
         tooltip(cancel) == 'Cancel (Esc)'
     }
 
+    def 'a tooltip has one box even when the skin puts another behind its words'() {
+        given:
+        def box = new TextureRegionDrawable()
+        def inner = new TextureRegionDrawable()
+        def label = new Label.LabelStyle(skin.get(Label.LabelStyle))
+        label.background = inner
+        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(label, box))
+        when:
+        def tips = NoteToolbarIcon.Kind.values().collect {
+            NoteToolbarIcon.create(skin, it, 'x', {}).listeners.find { l -> l instanceof NoteTooltip }
+        }
+        then:
+        tips.every { it.container.background.is(box) && it.actor.style.background == null }
+        label.background.is(inner)
+    }
+
     def 'the old signature uses the description for both'() {
         when:
         def reload = NoteToolbarIcon.create(skin, NoteToolbarIcon.Kind.RELOAD, 'Reload notes', {})
@@ -56,5 +72,22 @@ class NoteToolbarIconSpec extends Specification {
         then:
         rename.style.imageUp.is(skin.get('lifequest-note-toolbar-RENAME', TextureRegionDrawable))
         !rename.style.imageUp.is(skin.get('lifequest-note-toolbar-PENCIL', TextureRegionDrawable))
+    }
+
+    def 'no icon or flat button draws a tile under the pointer, even when the skin has one'() {
+        given:
+        def tile = new TextureRegionDrawable()
+        def source = new TextButton.TextButtonStyle(tile, tile, tile, skin.get(Label.LabelStyle).font)
+        source.over = tile
+        skin.add('default', source)
+        when:
+        def flat = NoteToolbarIcon.flat(skin, source)
+        then:
+        NoteToolbarIcon.Kind.values().every {
+            def style = NoteToolbarIcon.create(skin, it, 'x', {}).style
+            style.up == null && style.over == null && style.down == null && style.checked == null
+        }
+        [flat.up, flat.over, flat.down, flat.checked, flat.focused].every { it == null }
+        source.over.is(tile)
     }
 }

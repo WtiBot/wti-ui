@@ -180,7 +180,7 @@ class ChecklistRowEditingSpec extends Specification {
 
         then:
         notes.loads == ['_root']
-        find('quest-saved-note:n1') && find('quest-note-text') && find('legend:Comments')
+        find('quest-saved-note:n1') && find('quest-note-text') && !find('legend:Comments')
 
         when:
         find('quest-note-text').text = 'Third'
@@ -210,11 +210,40 @@ class ChecklistRowEditingSpec extends Specification {
         when:
         press('comments:task:a')
         settle()
-        def frame = find('legend:Comments').parent
+        def frame = find('quest-note-frame')
 
         then:
         Math.abs(at(frame).x - at(find('open:task:a')).x - 4) <= 1
         frame.width > 480
+    }
+
+    def 'the bubble is under the checkbox, level with the end of the description, and comments open beside it'() {
+        given:
+        def a = new ChecklistSnapshot.Entry('a', 'live-a', 'Item a', text, 1, null, false, true, 'm-a', 0, false, null)
+        view.setGoal('g', goal('Goal', [a, entry('b')]))
+        settle()
+        def bubble = { find('comments:task:a') }
+        def middle = { actor -> at(actor).x + actor.width / 2 }
+
+        expect:
+        Math.abs(middle(bubble()) - middle(find('task:a'))) <= 1
+        at(bubble()).y + bubble().height <= at(find('task:a')).y + 1
+
+        when:
+        press('comments:task:a')
+        settle()
+        def frame = find('quest-note-frame')
+
+        then:
+        stage.keyboardFocus.is(find('quest-note-text'))
+        at(frame).x >= at(bubble()).x + bubble().width
+        // Opening shows the whole description, which is now taller than the bubble.
+        !text || Math.abs(at(bubble()).y - at(find('description:a').parent).y) <= 1
+        text ? at(frame).y + frame.height <= at(bubble()).y + 1
+             : Math.abs(at(frame).y + frame.height - at(bubble()).y - bubble().height) <= 1
+
+        where:
+        text << [null, 'First line\nsecond line\nthird line']
     }
 
     def 'an undone check reopens the comments it closed, but never over other open comments'() {
@@ -245,6 +274,8 @@ class ChecklistRowEditingSpec extends Specification {
         true  | ['m-a', 'm-b']
     }
 
+    String hint(String name) { find(name).listeners.find { it instanceof NoteTooltip }.actor.text.toString() }
+
     def 'a parent counts its direct children and folds them without moving its checkbox column'() {
         given:
         view.setGoal('g', goal('Goal', [entry('a'), entry('b', 1, QuestStatus.FINISHED), entry('c', 1), entry('d', 2), entry('e')]))
@@ -255,6 +286,9 @@ class ChecklistRowEditingSpec extends Specification {
         find('children:task:c').text.toString() == '0/1'
         !find('children:task:e')
         at(find('task:a')).x == at(find('task:e')).x
+        // A child's arrow stands under its parent's checkbox.
+        at(find('fold:task:c')).x == at(find('task:a')).x
+        hint('fold:task:a') == 'Close'
 
         when:
         press('fold:task:a')
@@ -262,6 +296,7 @@ class ChecklistRowEditingSpec extends Specification {
 
         then:
         !find('task:b') && !find('task:d') && find('task:e') && find('children:task:a')
+        hint('fold:task:a') == 'Open'
 
         when: 'a completion elsewhere still updates the folded count'
         view.setGoal('g', goal('Goal', [entry('a'), entry('b', 1, QuestStatus.FINISHED), entry('c', 1, QuestStatus.FINISHED), entry('d', 2, QuestStatus.FINISHED), entry('e')]))

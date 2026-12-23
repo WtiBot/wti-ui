@@ -18,6 +18,7 @@ final class NoteTooltip extends TextTooltip {
     private static final String STYLE_KEY = "lifequest-note-tooltip";
     private boolean pointerInside, focused;
     private final boolean preferAbove;
+    private boolean centred;
 
     static void attach(Actor actor, Skin skin, String text, boolean instant) {
         attach(actor, skin, text, instant, false);
@@ -27,9 +28,16 @@ final class NoteTooltip extends TextTooltip {
         attach(actor, new NoteTooltip(text, style(skin), instant, preferAbove));
     }
 
+    /** For a narrow button left of the text: short words that stay in that margin instead of over the text. */
+    static void attachInMargin(Actor actor, Skin skin, String text) {
+        final NoteTooltip hint = new NoteTooltip(text, style(skin), true, true);
+        hint.centred = true;
+        hint.getContainer().pad(5, 8, 5, 8);
+        attach(actor, hint);
+    }
+
     static void attachHelp(Actor actor, Skin skin, String text) {
         final TextTooltipStyle help = new TextTooltipStyle(style(skin));
-        help.label.background = null;
         help.wrapWidth = 280;
         attach(actor, new NoteTooltip(text, help, true, true));
     }
@@ -50,11 +58,19 @@ final class NoteTooltip extends TextTooltip {
     }
 
     private NoteTooltip(String text, TextTooltipStyle style, boolean instant, boolean preferAbove) {
-        super(text, style);
+        super(text, plainWords(style));
         this.preferAbove=preferAbove;
         setInstant(instant);
         getContainer().setTouchable(Touchable.disabled);
         getContainer().pad(7, 12, 7, 12);
+    }
+
+    /** The skin may give the label a box of its own, which would sit inside the tooltip's box. */
+    private static TextTooltipStyle plainWords(final TextTooltipStyle source) {
+        final TextTooltipStyle style = new TextTooltipStyle(source);
+        style.label = new Label.LabelStyle(source.label);
+        style.label.background = null;
+        return style;
     }
 
     private void showAtFocus(InputEvent anchor, Actor actor) {
@@ -75,7 +91,7 @@ final class NoteTooltip extends TextTooltip {
     }
 
     private void positionAtButton(Actor actor) {
-        ButtonTooltip.place(this,actor,preferAbove);
+        ButtonTooltip.place(this,actor,preferAbove,centred);
     }
 
     @Override public void exit(InputEvent event, float x, float y, int pointer, Actor to) {

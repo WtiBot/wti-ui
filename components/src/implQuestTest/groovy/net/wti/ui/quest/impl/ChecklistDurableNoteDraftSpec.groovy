@@ -216,13 +216,19 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         find('Help')
 
         when:
-        type('first'); view.act(.4f)
-        def dot = find('quest-note-busy') as BusyDot
-        def blinked = dot.shown
-        view.act(1f)
+        def dot = find('quest-note-dot') as DraftDot
+        def unedited = dot.color.a
+        type('first')
+        def changed = dot.color.cpy()
+        view.act(.4f)
+        def kept = dot.color.cpy()
+        view.act(4f)
 
-        then: 'a kept draft blinks once, then says nothing that could look posted'
-        blinked && !dot.shown && dot.color.a == 0f
+        then: 'brown while it is unsaved, green once kept, then gone, and no word that could look posted'
+        unedited == 0f
+        changed == DraftDot.CHANGED
+        [kept.r, kept.g, kept.b] == [DraftDot.KEPT.r, DraftDot.KEPT.g, DraftDot.KEPT.b] && kept.a > 0f
+        dot.color.a == 0f
         !find('quest-note-status')
         !actors(view).any { it instanceof Label && it.text.toString() in ['Saved', 'Wait'] }
 
@@ -271,5 +277,48 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         then:
         1 * notes.append(*_) >> { args -> reply = args[5] as Consumer; attempt = args[3] }
         stage.keyboardFocus.is(elsewhere)
+    }
+
+    @spock.util.environment.RestoreSystemProperties
+    def 'the word bubble puts the cursor in the comment field, after a kept draft and above saved comments'() {
+        given:
+        System.setProperty('lifequest.practice.noteEditorFirst', 'true')
+        Consumer draft = null
+        notes.supportsDurableDrafts() >> true
+        notes.loadDraft(*_) >> { String r, String m, Consumer done -> draft = done }
+        notes.load(*_) >> { String r, String m, Consumer done ->
+            done.accept(new ChecklistTreeView.NoteResult(1L, [new ChecklistTreeView.NoteItem('old', 1L, 'old')], null))
+        }
+
+        when:
+        press('comments:task:a')
+
+        then: 'the field takes no typing until the draft is read'
+        body().disabled && stage.keyboardFocus == null
+
+        when:
+        draft.accept(new ChecklistTreeView.NoteDraft('v1', 'half', null, null, null))
+
+        then:
+        stage.keyboardFocus.is(body())
+        body().text == 'half' && body().cursorPosition == 4
+        (find('quest-note-dot') as DraftDot).color.a == 0f
+    }
+
+    @spock.util.environment.RestoreSystemProperties
+    def 'discarding a draft leaves no dot'() {
+        given:
+        System.setProperty('lifequest.practice.noteEditorFirst', 'true')
+        local([:])
+        open('a', 'member-a')
+        stage.setKeyboardFocus(body())
+        type('note')
+        def dot = find('quest-note-dot') as DraftDot
+
+        when:
+        press('Cancel')
+
+        then:
+        dot.color.a == 0f
     }
 }

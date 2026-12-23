@@ -47,6 +47,11 @@ public final class ButtonTooltip<T extends Actor> extends Tooltip<T> {
 
     /** Shared by every tooltip that opens from a button. Needs the container already sized by Scene2D. */
     static void place(final Tooltip<?> tip, final Actor button, final boolean preferAbove) {
+        place(tip, button, preferAbove, false);
+    }
+
+    /** As above, but centred on a narrow button instead of starting at its left edge. */
+    static void place(final Tooltip<?> tip, final Actor button, final boolean preferAbove, final boolean centred) {
         if (button == null || button.getStage() == null) {
             return;
         }
@@ -57,7 +62,9 @@ public final class ButtonTooltip<T extends Actor> extends Tooltip<T> {
         final Vector2 low = button.localToStageCoordinates(new Vector2());
         final float top = button.localToStageCoordinates(new Vector2(0, button.getHeight())).y;
 
-        final float x = Math.max(0, Math.min(low.x, stage.getWidth() - gap - width));
+        final float right = button.localToStageCoordinates(new Vector2(button.getWidth(), 0)).x;
+        final float wanted = centred ? (low.x + right - width) / 2 : low.x;
+        final float x = Math.max(0, Math.min(wanted, stage.getWidth() - gap - width));
         final float aboveY = top + gap;
         final float belowY = low.y - gap - height;
         final boolean fitsAbove = aboveY + height <= stage.getHeight() - gap;
