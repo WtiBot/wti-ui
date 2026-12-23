@@ -264,11 +264,42 @@ class ChecklistTreeViewSpec extends Specification {
         newer << [true, false]
     }
 
+    def 'a new top-level sibling gets one noninteractive boundary after an expanded group'() {
+        given:
+        skin.add('white', new TextureRegionDrawable(), com.badlogic.gdx.scenes.scene2d.utils.Drawable)
+        def initial = snapshot('first')
+        def next = snapshot('next')
+        view.setGoal('first', initial)
+        def previousTask = checkbox('first')
+
+        when:
+        view.setGoal('next', next)
+        def boundary = view.children.findAll { it.name == 'checklist-group-boundary' }
+        def groups = view.children.findAll { it instanceof ChecklistGoalView }
+
+        then:
+        initial.children.size() == 1
+        view.goalOrder == ['first', 'next']
+        view.isExpanded('first')
+        checkbox('first').is(previousTask)
+        boundary.size() == 1
+        boundary.first().getTouchable() == Touchable.disabled
+        boundary.first().drawable != null
+        boundary.first().color.a < 0.2f
+        view.children[1].is(boundary.first())
+        groups.size() == 2
+        groups.every { view.getCell(it).getPadLeft() == view.getCell(it).getPadRight() }
+        previousTask.parent.getCell(previousTask).getPadTop() == 6f
+        ChecklistGoalView.visualIndent(5) == 80
+        ChecklistGoalView.visualIndent(6) == ChecklistGoalView.visualIndent(90)
+        intents.empty
+    }
+
     def 'configured slots retain failed first root ahead of later arrivals and a successful retry'() {
         when:
         view.setGoalOrder(['morning', 'outing'])
-        def morningCard = view.children[0]
-        def outingCard = view.children[1]
+        def morningCard = view.children.findAll { it instanceof ChecklistGoalView }[0]
+        def outingCard = view.children.findAll { it instanceof ChecklistGoalView }[1]
         view.setLoading(true)
         view.setError('morning', 'Could not load. Refresh to retry.')
         view.setGoal('outing', snapshot('outing'))
@@ -285,7 +316,7 @@ class ChecklistTreeViewSpec extends Specification {
         view.setGoal('outing', snapshot('outing')); view.setLoading(false)
         then:
         view.goalOrder == ['morning', 'outing']
-        view.children[0].is(morningCard) && view.children[1].is(outingCard)
+        view.children.findAll { it instanceof ChecklistGoalView }[0].is(morningCard) && view.children.findAll { it instanceof ChecklistGoalView }[1].is(outingCard)
         !view.isExpanded('outing')
         intents.empty
     }
@@ -295,11 +326,11 @@ class ChecklistTreeViewSpec extends Specification {
         view.setGoalOrder(order); order.each { view.setGoal(it, snapshot(it)) }
         def scroll = new ScrollPane(view, skin); scroll.setScrollingDisabled(true, false)
         scroll.setSize(320, 300); scroll.validate(); scroll.setScrollY(200)
-        def before = scroll.getScrollY(); def card = view.children[8]
+        def before = scroll.getScrollY(); def card = view.children.findAll { it instanceof ChecklistGoalView }[8]
         when:
         view.setPending('g8', true); view.setGoalOrder(order); scroll.validate()
         then:
-        view.children[8].is(card)
+        view.children.findAll { it instanceof ChecklistGoalView }[8].is(card)
         checkbox('g8').disabled
         scroll.getScrollY() == before
         intents.empty

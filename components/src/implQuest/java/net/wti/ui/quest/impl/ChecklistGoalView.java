@@ -39,6 +39,12 @@ final class ChecklistGoalView extends Table {
     private final Map<String, Boolean> branches = new LinkedHashMap<>();
     private final Set<String> nestedTitles = new HashSet<>();
     /** Rows whose description is shown in full; keyed per displayed row so rebuilds keep the choice. */
+    private static final float ROW_BREATHING_ROOM = 6f;
+
+    static int visualIndent(final int level) {
+        return 16 * Math.min(Math.max(0, level), 6);
+    }
+
     private final Set<String> expandedDescriptions = new HashSet<>();
     private final Map<String, TextButton> branchHeaders = new LinkedHashMap<>();
     private final Label status;
@@ -277,7 +283,7 @@ final class ChecklistGoalView extends Table {
             placeholder = new Label("", getSkin()); placeholder.setWrap(true);
             add(placeholder).growX().minWidth(0).minHeight(48).row();
         } else if (snapshot.getChildren().isEmpty()) {
-            add(task(snapshot.getRoot(),false,retainedRows)).growX().minWidth(0).minHeight(48);
+            add(task(snapshot.getRoot(),false,retainedRows)).growX().minWidth(0).minHeight(48).padBottom(3);
             addAuthoringSlot(this);
             row();
             if (authoringDraft != null) {
@@ -298,7 +304,7 @@ final class ChecklistGoalView extends Table {
                     held.getClickListener().cancel();
                 }
             });
-            add(toggle).growX().minWidth(0).minHeight(48);
+            add(toggle).growX().minWidth(0).minHeight(48).padBottom(3);
             count = new Label("", getSkin());
             final Table trailing = new Table(getSkin());
             trailing.add(count);
@@ -339,9 +345,9 @@ final class ChecklistGoalView extends Table {
                 final Actor row = task(first,false,retainedRows);
                 final boolean described = describe(row, first);
                 body.add(row).growX().minWidth(0).minHeight(48)
-                        .padLeft(16 * Math.min(first.getNestingLevel(), 6)).padTop(4).row();
+                        .padLeft(visualIndent(first.getNestingLevel())).padTop(ROW_BREATHING_ROOM).row();
                 if (!described) {
-                    addDescription(body, first, 16 * Math.min(first.getNestingLevel(), 6) + 4, 1);
+                    addDescription(body, first, visualIndent(first.getNestingLevel()) + 4, 1);
                 }
                 if (appendsChild(memberDrafts.get(first.getDefinitionKey()))) {
                     openAdds.add(first);
@@ -373,7 +379,7 @@ final class ChecklistGoalView extends Table {
                         });
                 branchHeaders.put(branch,header);
                 ChecklistRowChrome.flattenTitle(header, getSkin());
-                body.add(header).growX().minWidth(0).minHeight(48).padTop(4).row();
+                body.add(header).growX().minWidth(0).minHeight(48).padTop(ROW_BREATHING_ROOM).row();
                 if (open) {
                     final Table nested = new Table(getSkin());
                     for (int j = i; j < end; j++) {
@@ -381,7 +387,7 @@ final class ChecklistGoalView extends Table {
                         final Actor row = task(entry,true,retainedRows);
                         final boolean described = describe(row, entry);
                         nested.add(row)
-                                .growX().minWidth(0).minHeight(48).padTop(4).row();
+                                .growX().minWidth(0).minHeight(48).padTop(ROW_BREATHING_ROOM).row();
                         if (!described) {
                             addDescription(nested, entry, 4, 1);
                         }
@@ -441,7 +447,7 @@ final class ChecklistGoalView extends Table {
         final Actor draft = memberDrafts.get(parent.getDefinitionKey());
         if (appendsChild(draft)) {
             body.add(draft).growX().minWidth(0).padTop(4)
-                    .padLeft(16 * Math.min(parent.getNestingLevel() + 1, 6)).row();
+                    .padLeft(visualIndent(parent.getNestingLevel() + 1)).row();
         }
     }
 

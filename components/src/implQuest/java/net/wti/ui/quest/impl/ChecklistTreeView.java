@@ -1,6 +1,10 @@
 package net.wti.ui.quest.impl;
 
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.scenes.scene2d.Touchable;
+import com.badlogic.gdx.scenes.scene2d.ui.Image;
+import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Group;
@@ -21,6 +25,8 @@ import java.util.function.Predicate;
 /** Stable goal cards with direct completion checkboxes. Expansion is local view state only.
  * Callers supply acknowledged snapshots; a click never optimistically checks a task. */
 public final class ChecklistTreeView extends Table {
+    private static final float GROUP_GUTTER = 12f;
+    private static final float GROUP_GAP = 9f;
     private final Map<String, ChecklistGoalView> goals = new LinkedHashMap<>();
     public interface Notes {
         /** A switch was refused to protect unsaved input. Never passes note contents or IDs. */
@@ -126,17 +132,39 @@ public final class ChecklistTreeView extends Table {
         return true;
     }
 
+    private void addTopLevel(final ChecklistGoalView goal) {
+        groupBoundary();
+        addGroupBody(goal);
+    }
+
+    private void addGroupBody(final ChecklistGoalView goal) {
+        add(goal).growX().minWidth(0).padLeft(GROUP_GUTTER).padRight(GROUP_GUTTER).row();
+    }
+
+    private void groupBoundary() {
+        if (getChildren().size == 0) return;
+        final Skin skin = getSkin();
+        final boolean hasWhite = skin.has("white", Drawable.class) || skin.has("white", TextureRegion.class);
+        final Image line = hasWhite ? new Image(skin.getDrawable("white")) : new Image();
+        line.setName("checklist-group-boundary");
+        line.setTouchable(Touchable.disabled);
+        line.setColor(1f, 1f, 1f, .14f);
+        add(line).growX().minWidth(0).height(1).pad(GROUP_GAP, GROUP_GUTTER, GROUP_GAP, GROUP_GUTTER).row();
+    }
+
     private void arrange(Stage stage, Actor focused) {
         clearChildren();
         for (final Map.Entry<String, ChecklistGoalView> entry : goals.entrySet()) {
             if (!headers.containsKey(entry.getKey())) {
-                add(entry.getValue()).growX().padBottom(16).row();
+                addTopLevel(entry.getValue());
             }
         }
         for (final String identity : headers.keySet()) {
-            add(headers.get(identity)).left().minWidth(0).minHeight(44).row();
+            groupBoundary();
+            add(headers.get(identity)).growX().left().minWidth(0).minHeight(44)
+                    .padLeft(GROUP_GUTTER).padRight(GROUP_GUTTER).row();
             if (!folded.contains(identity)) {
-                add(goals.get(identity)).growX().padBottom(16).row();
+                addGroupBody(goals.get(identity));
             }
         }
         if (stage != null && focused != null && focused.getStage() == stage) {
@@ -250,7 +278,7 @@ public final class ChecklistTreeView extends Table {
         if (goal == null) {
             if (fixedOrder) throw new IllegalArgumentException("Goal is outside the configured order");
             goal = newGoal(); goal.setLoading(loading); goals.put(identity, goal);
-            add(goal).growX().padBottom(16).row();
+            addTopLevel(goal);
         }
         goal.setSnapshot(snapshot);
     }
