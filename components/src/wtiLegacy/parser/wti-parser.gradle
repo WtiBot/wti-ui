@@ -1,0 +1,53 @@
+// WTI-UI-01 step 3a: builds today's wti-lang parser from source, pinned to WtiBot/wti e80dc43f
+// (grammar last changed in a28cd19), so :components-wtiLegacy needs no published wti-shared jar.
+//
+// Wti.jjt runs through JJTree and JavaCC 7.0.4 (the version WtiBot/wti pins). The hand-written
+// AST classes in parser/java replace the node files JJTree would generate with the same names,
+// exactly as WtiBot/wti's shared.gradle does by listing src/main/java ahead of the generated dirs.
+// See parser/PROVENANCE.md for the source commit and file hashes.
+
+configurations {
+    wtiJavacc
+}
+dependencies {
+    wtiJavacc 'net.java.dev.javacc:javacc:7.0.4'
+}
+
+final File wtiParserSrc = file("$rootDir/components/src/wtiLegacy/parser")
+final File wtiJjtOut = layout.buildDirectory.dir('wti-parser/jjtree').get().asFile
+final File wtiJjOut = layout.buildDirectory.dir('wti-parser/javacc').get().asFile
+final File wtiGenOut = layout.buildDirectory.dir('generated/sources/wti-parser').get().asFile
+final File wtiAstDir = new File(wtiParserSrc, 'java/de/mocra/cy/shared/ast')
+
+tasks.register('wtiJjtree', JavaExec) {
+    classpath = configurations.wtiJavacc
+    mainClass = 'jjtree'
+    inputs.file(new File(wtiParserSrc, 'jjtree/Wti.jjt'))
+    outputs.dir(wtiJjtOut)
+    doFirst { project.delete(wtiJjtOut); wtiJjtOut.mkdirs() }
+    args "-OUTPUT_DIRECTORY=${wtiJjtOut}", new File(wtiParserSrc, 'jjtree/Wti.jjt').absolutePath
+}
+
+tasks.register('wtiJavacc', JavaExec) {
+    dependsOn 'wtiJjtree'
+    classpath = configurations.wtiJavacc
+    mainClass = 'javacc'
+    inputs.dir(wtiJjtOut)
+    outputs.dir(wtiJjOut)
+    doFirst { project.delete(wtiJjOut); wtiJjOut.mkdirs() }
+    args "-OUTPUT_DIRECTORY=${wtiJjOut}", new File(wtiJjtOut, 'Wti.jj').absolutePath
+}
+
+tasks.register('generateWtiParser', Sync) {
+    dependsOn 'wtiJavacc'
+    from(wtiJjtOut) { include '*.java' }
+    from(wtiJjOut) { include '*.java' }
+    into(new File(wtiGenOut, 'de/mocra/cy/shared/ast'))
+    // The hand-written AST wins over a generated file of the same name.
+    exclude { details -> new File(wtiAstDir, details.name).exists() }
+}
+
+sourceSets.main.java.srcDir(new File(wtiParserSrc, 'java'))
+sourceSets.main.java.srcDir(wtiGenOut)
+tasks.named('compileJava') { dependsOn 'generateWtiParser' }
+tasks.matching { it.name == 'sourcesJar' }.configureEach { dependsOn 'generateWtiParser' }

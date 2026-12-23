@@ -1,0 +1,5 @@
+This input is meant to be rejected by the grammar.
+A closing brace with nothing open follows.
+}
+Step 1 confirms the real parser rejects this file;
+if it parses, step 1 replaces it with input that doesn't.

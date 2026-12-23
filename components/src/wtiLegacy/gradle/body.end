@@ -1,0 +1,2 @@
+apply from: "$rootDir/components/src/wtiLegacy/parser/wti-parser.gradle"
+dependencies { runtimeOnly("net.wetheinter:xapi-collect-jre:0.5.1") }
