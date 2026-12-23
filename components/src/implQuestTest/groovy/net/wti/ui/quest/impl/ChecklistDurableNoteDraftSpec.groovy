@@ -112,7 +112,12 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         press('note-pane-add')
 
         when:
+        type('prefix')
         type('one\ntwo')
+        view.act(.15f)
+        assert disk.isEmpty()
+        assert status() != 'Saving draft on this device.'
+        view.act(.25f)
         escape()
         open('b', 'member-b')
         open('a', 'member-a')
@@ -130,6 +135,7 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         local(disk)
         open('a', 'member-a')
         press('note-pane-add')
+        type('prefix')
         type('one\ntwo')
 
         when:
@@ -144,6 +150,24 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         !disk.containsKey('member-a')
     }
 
+    def 'switch flushes latest text immediately without waiting for quiet timer'() {
+        given:
+        def disk = [:]
+        local(disk)
+        open('a', 'member-a')
+        press('note-pane-add')
+        type('early')
+        type('latest')
+        assert disk.isEmpty()
+
+        when:
+        open('b', 'member-b')
+
+        then:
+        disk['member-a'].text == 'latest'
+        0 * notes.append(*_)
+    }
+
     def 'failed local persistence never reports Draft saved and explicit Save posts nothing'() {
         given:
         notes.supportsDurableDrafts() >> true
@@ -155,6 +179,7 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         open('a', 'member-a')
         press('note-pane-add')
         type('keep me')
+        view.act(.4f)
         assert status() == 'Draft is not saved on this device.'
 
         when:

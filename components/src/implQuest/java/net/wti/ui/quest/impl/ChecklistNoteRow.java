@@ -197,6 +197,7 @@ final class ChecklistNoteRow extends Table {
     @Override public void act(float delta) {
         super.act(delta);
         final Composer composer=currentComposer;
+        if (composer!=null) composer.tickDraft(delta);
         if (composer==null || composer.chrome==null) return;
         if (composer.chrome.isAdding()) {
             composer.chrome.checkDraftResize();
@@ -226,6 +227,7 @@ final class ChecklistNoteRow extends Table {
 
     // An asynchronous receipt is not a request to navigate away or move keyboard focus.
     void foldAfterCompletion() {
+        if (currentComposer != null) currentComposer.flushDraft();
         if (editorShown && (currentComposer == null || currentComposer.canClose())) close();
     }
 
@@ -243,6 +245,7 @@ final class ChecklistNoteRow extends Table {
 
     private void close() {
 
+        if (currentComposer != null) currentComposer.flushDraft();
         currentComposer = null;
         generation++;
         if (overflowDetail != null && menuShown) dismissMenu();
@@ -314,7 +317,9 @@ final class ChecklistNoteRow extends Table {
     private final class Composer {
         private long revision;
         private String attemptId,attemptText;
-        private String draftVersion, storedVersion;
+        private String draftVersion, storedVersion, lastWriteVersion;
+        private ChecklistTreeView.NoteDraft pendingDraft;
+        private float draftQuiet;
         private boolean draftReadPending;
         private Object readTicket;
         private boolean loading, readingNotes, needsReload, refreshPending;
@@ -371,6 +376,7 @@ final class ChecklistNoteRow extends Table {
         private void escapeDraft() {
             if (loading || draftReadPending) return;
             if (durableDrafts() && !body.getText().isEmpty()) {
+                flushDraft();
                 if (durablyStored()) { chrome.showForm(false); chrome.focusAdd(); }
                 else setStatus("Draft is not saved on this device.");
             } else cancelDraft();
@@ -400,8 +406,20 @@ final class ChecklistNoteRow extends Table {
 
         private void autosaveDraft() {
             if (!durableDrafts() || !liveDraft()) return;
-            final ChecklistTreeView.NoteDraft snapshot = newDraftVersion();
-            setStatus("Saving draft on this device...");
+            pendingDraft = newDraftVersion();
+            draftQuiet = .35f;
+            if ("Draft saved on this device.".contentEquals(status.getText())) setStatus("");
+        }
+
+        private void tickDraft(float delta) {
+            if (pendingDraft != null && (draftQuiet -= Math.max(0f, delta)) <= 0f) flushDraft();
+        }
+
+        private void flushDraft() {
+            final ChecklistTreeView.NoteDraft snapshot = pendingDraft;
+            if (snapshot == null) return;
+            pendingDraft = null;
+            lastWriteVersion = snapshot.version;
             notes.storeDraft(root, member, snapshot, saved -> {
                 if (!liveDraft() || !snapshot.version.equals(draftVersion)) return;
                 if (saved.error == null && snapshot.version.equals(saved.version)) {
@@ -413,7 +431,8 @@ final class ChecklistNoteRow extends Table {
         }
 
         private void clearStoredDraft() {
-            final String expected = draftVersion;
+            final String expected = pendingDraft == null ? draftVersion : lastWriteVersion == null ? storedVersion : lastWriteVersion;
+            pendingDraft = null;
             draftVersion = storedVersion = null;
             if (expected != null && durableDrafts()) notes.clearDraft(root, member, expected, cleared -> {
                 if (liveDraft() && draftVersion == null && cleared.error != null) setStatus("Could not clear the local draft.");
@@ -426,6 +445,7 @@ final class ChecklistNoteRow extends Table {
         }
 
         private boolean mayLeave() {
+            flushDraft();
             if (canClose()) return true;
             final boolean restore = chrome != null && !loading;
             if (restore) notes.switchBlocked();
@@ -525,6 +545,7 @@ final class ChecklistNoteRow extends Table {
         }
         void submit() {
             if(addNote.isDisabled())return;
+            pendingDraft = null; // Explicit Save writes the latest buffer and attempt immediately.
             final String draft=body.getText();
             if(attemptId==null||!draft.equals(attemptText)) {
                 attemptId=java.util.UUID.randomUUID().toString();attemptText=draft;
