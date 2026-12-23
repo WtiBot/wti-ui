@@ -2,7 +2,11 @@ package net.wti.ui.quest.impl;
 
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.scenes.scene2d.Group;
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
+import com.badlogic.gdx.scenes.scene2d.utils.Layout;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import net.wti.quest.api.ChecklistSnapshot;
 import java.util.LinkedHashMap;
@@ -12,17 +16,60 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Stable goal cards with direct completion checkboxes. Expansion is local view state only.
  * Callers supply acknowledged snapshots; a click never optimistically checks a task. */
 public final class ChecklistTreeView extends Table {
     private final Map<String, ChecklistGoalView> goals = new LinkedHashMap<>();
+    public interface Notes {
+        /** A switch was refused to protect unsaved input. Never passes note contents or IDs. */
+        default void switchBlocked() {}
+        void load(String rootKey, String memberId, Consumer<NoteResult> done);
+        void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
+        void change(String rootKey,String memberId,long revision,String id,String target,String text,boolean delete,Consumer<NoteResult> done);
+    }
+    public static final class NoteItem {
+        public final String id,text;
+        public final long revision;
+        public NoteItem(String id,long revision,String text){this.id=id;this.revision=revision;this.text=text;}
+    }
+    public static final class NoteResult {
+        public final long revision;
+        public final List<NoteItem> notes;
+        public final String error,operation;
+        public NoteResult(long revision,List<NoteItem> notes,String error){this(revision,notes,error,null);}
+        public NoteResult(long revision,List<NoteItem> notes,String error,String operation){
+            this.revision=revision;this.notes=notes;this.error=error;this.operation=operation;
+        }
+    }
     private final Consumer<String> complete;
+    private final Notes notes;
+    private Predicate<String> titleHold;
+    private final boolean separateRowActions;
+    private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
+    private ChecklistNoteRow anchorOwner;
+    private ScrollPane anchorPane;
+    private float anchorDistance;
+    private final Map<String, Actor> headers = new LinkedHashMap<>();
+    private final LinkedHashSet<String> folded = new LinkedHashSet<>();
 
     public ChecklistTreeView(final Skin skin, final Consumer<String> complete) {
+        this(skin, complete, null);
+    }
+
+    public ChecklistTreeView(final Skin skin, final Consumer<String> complete, final Notes notes) {
+        this(skin, complete, notes, false);
+    }
+
+    /** Opt in on a host surface with distinct completion and row actions. */
+    public ChecklistTreeView(final Skin skin, final Consumer<String> complete, final Notes notes,
+                             final boolean separateRowActions) {
         super(skin);
+        this.separateRowActions = separateRowActions;
         this.complete = complete;
+        this.notes = notes;
         top().left();
     }
 
@@ -45,12 +92,155 @@ public final class ChecklistTreeView extends Table {
         final Map<String, ChecklistGoalView> arranged = new LinkedHashMap<>();
         for (final String identity : order) {
             ChecklistGoalView goal = goals.get(identity);
-            if (goal == null) { goal = new ChecklistGoalView(getSkin(), complete); goal.setLoading(loading); }
+            if (goal == null) { goal = newGoal(); goal.setLoading(loading); }
             arranged.put(identity, goal);
         }
-        goals.clear(); goals.putAll(arranged); clearChildren();
-        for (final ChecklistGoalView goal : goals.values()) add(goal).growX().padBottom(16).row();
-        if (focused != null && focused.getStage() == stage) stage.setKeyboardFocus(focused);
+        goals.clear();
+        goals.putAll(arranged);
+        headers.keySet().retainAll(goals.keySet());
+        folded.retainAll(goals.keySet());
+        arrange(stage, focused);
+    }
+
+    /// A host may group a goal under a small disclosure without destroying the live row.
+    public boolean setGoalHeader(String identity, Actor header, boolean collapse) {
+        final ChecklistGoalView goal = goals.get(identity);
+        if (goal == null || (collapse && (header == null || !goal.mayFold()))) {
+            return false;
+        }
+        if (headers.get(identity) == header && folded.contains(identity) == collapse) {
+            return true;
+        }
+        if (header == null) {
+            headers.remove(identity);
+        } else {
+            headers.put(identity, header);
+        }
+        if (collapse) {
+            folded.add(identity);
+        } else {
+            folded.remove(identity);
+        }
+        final Stage stage = getStage();
+        arrange(stage, stage == null ? null : stage.getKeyboardFocus());
+        return true;
+    }
+
+    private void arrange(Stage stage, Actor focused) {
+        clearChildren();
+        for (final Map.Entry<String, ChecklistGoalView> entry : goals.entrySet()) {
+            if (!headers.containsKey(entry.getKey())) {
+                add(entry.getValue()).growX().padBottom(16).row();
+            }
+        }
+        for (final String identity : headers.keySet()) {
+            add(headers.get(identity)).left().minWidth(0).minHeight(44).row();
+            if (!folded.contains(identity)) {
+                add(goals.get(identity)).growX().padBottom(16).row();
+            }
+        }
+        if (stage != null && focused != null && focused.getStage() == stage) {
+            stage.setKeyboardFocus(focused);
+        }
+    }
+
+    /// Refresh only the visible editor for an externally acknowledged change.
+    public void reloadOpenNotes(String root, String member) {
+        if (noteOwner != null && noteOwner.getStage() != null && noteOwner.matches(root, member)) {
+            noteOwner.reloadIfOpen();
+        }
+    }
+
+    /** Holding a quest's title calls this with its definition key; true means the hold was handled. */
+    public void setTitleHold(final Predicate<String> action) {
+        titleHold = action;
+    }
+
+    private ChecklistGoalView newGoal() {
+        final ChecklistGoalView goal = new ChecklistGoalView(getSkin(), complete, notes,
+                separateRowActions ? this::claimMenu : null, separateRowActions ? this::claimNotes : null);
+        goal.setTitleHold(() -> titleHold);
+        return goal;
+    }
+
+    private void claimMenu(final ChecklistNoteRow owner) {
+        if (menuOwner != null && menuOwner != owner) menuOwner.dismissMenu();
+        menuOwner = owner;
+    }
+
+    private boolean claimNotes(final ChecklistNoteRow owner) {
+        if (noteOwner != null && noteOwner != owner && noteOwner.getStage() != null) {
+            final ScrollPane pane = ancestorPane(owner);
+            final float before = pane == null ? 0 : distanceFromTop(pane, owner);
+            if (!noteOwner.dismissForSwitch()) {
+                return false;
+            }
+            if (pane != null) {
+                anchorOwner = owner;
+                anchorPane = pane;
+                anchorDistance = before;
+            }
+        }
+        noteOwner = owner;
+        return true;
+    }
+
+    private static ScrollPane ancestorPane(final Actor actor) {
+        Group parent = actor.getParent();
+        while (parent != null) {
+            if (parent instanceof ScrollPane) {
+                return (ScrollPane) parent;
+            }
+            parent = parent.getParent();
+        }
+        return null;
+    }
+
+    private void settle(final Actor owner) {
+        final List<Layout> chain = new ArrayList<>();
+        for (Actor a = owner; a != null && a != this; a = a.getParent()) {
+            if (a instanceof Layout) {
+                chain.add(0, (Layout) a);
+            }
+        }
+        for (final Layout layout : chain) {
+            layout.validate();
+        }
+    }
+
+    /** Distance from the top of the pane's content to the top of the actor, in content units. */
+    private static float distanceFromTop(final ScrollPane pane, final Actor actor) {
+        final Actor content = pane.getActor();
+        if (content == null) {
+            return 0;
+        }
+        final Vector2 top = new Vector2(0, actor.getHeight());
+        actor.localToAscendantCoordinates(content, top);
+        return content.getHeight() - top.y;
+    }
+
+    /** Closing another row's notes shrinks the content above the clicked row; scroll to cancel the jump. */
+    @Override public void layout() {
+        super.layout();
+        // The first pass runs inside the pane's preferred-size query, before this view has its final
+        // height; positions are only trustworthy once height matches the preferred height.
+        if (anchorOwner != null && Math.abs(getHeight() - getPrefHeight()) < .5f) {
+            final ChecklistNoteRow owner = anchorOwner;
+            final ScrollPane pane = anchorPane;
+            final float before = anchorDistance;
+            anchorOwner = null;
+            anchorPane = null;
+            if (owner.getStage() != null && ancestorPane(owner) == pane) {
+                // Nested tables lay out lazily, so settle them before measuring the owner's new position.
+                settle(owner);
+                final float after = distanceFromTop(pane, owner);
+                final float target = Math.max(0, Math.min(pane.getMaxY(), pane.getScrollY() + (after - before)));
+                pane.setScrollY(target);
+                pane.updateVisualScroll();
+                // The pane positions its content before validating it, so lay it out again with the new scroll.
+                pane.invalidate();
+            }
+        }
     }
 
     public List<String> getGoalOrder() { return Collections.unmodifiableList(new ArrayList<>(goals.keySet())); }
@@ -59,10 +249,23 @@ public final class ChecklistTreeView extends Table {
         ChecklistGoalView goal = goals.get(identity);
         if (goal == null) {
             if (fixedOrder) throw new IllegalArgumentException("Goal is outside the configured order");
-            goal = new ChecklistGoalView(getSkin(), complete); goal.setLoading(loading); goals.put(identity, goal);
+            goal = newGoal(); goal.setLoading(loading); goals.put(identity, goal);
             add(goal).growX().padBottom(16).row();
         }
         goal.setSnapshot(snapshot);
+    }
+
+    /** Attaches host-owned authoring actors to a goal, without defining any write behavior. */
+    public void setGoalAuthoring(final String identity, final Actor add, final Actor draft) {
+        setGoalAuthoring(identity, null, add, draft);
+    }
+
+    public void setGoalAuthoring(final String identity, final String member, final Actor add, final Actor draft) {
+        final ChecklistGoalView goal = goals.get(identity);
+        if (goal != null) {
+            if (member == null) goal.setAuthoring(add, draft);
+            else goal.setMemberAuthoring(member, add, draft);
+        }
     }
 
     public void setPending(final String identity, final boolean pending) {

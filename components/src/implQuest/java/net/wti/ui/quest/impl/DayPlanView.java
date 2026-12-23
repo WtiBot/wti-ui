@@ -266,7 +266,7 @@ public class DayPlanView extends BaseViewTable implements QuestDayView {
         if (start == end) {
             return formatHour(start);
         }
-        return formatHour(start) + " – " + formatHour(end);
+        return formatHour(start) + " - " + formatHour(end);
     }
 
     protected String formatHour(final int hourIndex) {

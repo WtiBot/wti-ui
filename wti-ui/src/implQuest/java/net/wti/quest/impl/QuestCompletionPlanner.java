@@ -38,16 +38,7 @@ public final class QuestCompletionPlanner {
             final ModelDay captured = models.create(ModelDay.class);
             captured.setKey(dayKey);
             captured.setDayNum(day.getDayNum());
-            final ModelKey parent = key.getParent();
-            final ModelKey rootKey;
-            if (QuestProgressKeys.same(models, parent, dayKey)) {
-                rootKey = key;
-            } else if (parent != null && LiveQuest.MODEL_LIVE_QUEST.equals(parent.getKind())
-                    && QuestProgressKeys.same(models, parent.getParent(), dayKey)) {
-                rootKey = parent;
-            } else {
-                throw new IllegalArgumentException("Live quest must belong to the supplied day and direct checklist");
-            }
+            final ModelKey rootKey = rootOf(models, dayKey, key);
             QuestProgressKeys.optional(models, LiveQuest.class, rootKey, QuestProgressKeys.then(done, root -> {
                 if (root == null) {
                     throw new IllegalStateException("Checklist has not been started");
@@ -62,7 +53,7 @@ public final class QuestCompletionPlanner {
                     if (target == null || target.live == null) {
                         throw new IllegalStateException("Checklist member has not been started");
                     }
-                    if (target == plan.items.get(0) && !plan.childrenFinished()) {
+                    if (!plan.childrenFinished(target)) {
                         throw new IllegalStateException("Complete every checklist member before completing the list");
                     }
                     stage(plan, target, done);
@@ -185,13 +176,17 @@ public final class QuestCompletionPlanner {
     public static void validateTarget(final ModelService models, final ModelDay day, final ModelKey target) {
         final ModelKey dayKey = QuestProgressKeys.day(models, day);
         final ModelKey key = QuestProgressKeys.copy(models, target);
-        final ModelKey parent = key.getParent();
-        if (!LiveQuest.MODEL_LIVE_QUEST.equals(key.getKind()) || parent == null
-                || !(QuestProgressKeys.same(models, parent, dayKey)
-                || LiveQuest.MODEL_LIVE_QUEST.equals(parent.getKind())
-                && QuestProgressKeys.same(models, parent.getParent(), dayKey))) {
-            throw new IllegalArgumentException("Completion is outside the captured day");
+        rootOf(models, dayKey, key);
+    }
+
+    private static ModelKey rootOf(ModelService models, ModelKey dayKey, ModelKey key) {
+        for (int depth = 0; depth <= ChecklistProjectionService.MAX_DEPTH && key != null; depth++) {
+            if (!LiveQuest.MODEL_LIVE_QUEST.equals(key.getKind())) break;
+            final ModelKey parent = key.getParent();
+            if (QuestProgressKeys.same(models, parent, dayKey)) return key;
+            key = parent;
         }
+        throw new IllegalArgumentException("Completion is outside the captured day");
     }
 
     /// Validate a detached atomic response before transport retry state or rendering can advance.

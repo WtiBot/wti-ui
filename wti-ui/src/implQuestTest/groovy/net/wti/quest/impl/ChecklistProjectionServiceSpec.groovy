@@ -22,6 +22,69 @@ class ChecklistProjectionServiceSpec extends Specification {
         root = definition(models, 'packing', ['water', 'snack'])
     }
 
+    def 'a generated grandchild belongs to its immediate parent and gates only its ancestors'() {
+        given:
+        def suffix = UUID.randomUUID().toString()
+        def water = definition(models, 'water', ['subquest-' + suffix])
+        water.children[0].key = models.newKey('', 'qchild', 'member-' + suffix)
+        models.put(water)
+        def intents = new ChecklistIntentService(models)
+
+        when:
+        def started = result { service.start(day, root.key, it) }
+        then:
+        !started.error
+        started.value.children*.nestingLevel == [0, 1, 0]
+        started.value.children*.waitingForChildren == [true, false, false]
+        started.value.children[1].memberId == null
+        started.value.children[2].canComplete()
+
+        when:
+        def leaf = models.keyFromString(started.value.children[1].liveKey)
+        def parent = models.keyFromString(started.value.children.first().liveKey)
+        then:
+        models.keyToString(leaf.parent) == models.keyToString(parent)
+        result { intents.complete(day, root.key, parent, { true }, it) }.error
+
+        when:
+        def saved = result { intents.complete(day, root.key, leaf, { true }, it) }
+        def reopened = result { service.load(day, root.key, it) }
+        then:
+        !saved.error
+        reopened.value.children*.liveKey == started.value.children*.liveKey
+        reopened.value.children*.complete == [false, true, false]
+        reopened.value.children.first().canComplete()
+        !reopened.value.root.canComplete()
+    }
+
+    def 'nested notes use the full stable member path and reject ambiguous ancestors'() {
+        given:
+        def middle = UUID.randomUUID().toString()
+        def leaf = UUID.randomUUID().toString()
+        def water = definition(models, 'water', ['subquest-' + middle])
+        def branch = definition(models, 'subquest-' + middle, ['subquest-' + leaf])
+        root.children[0].key = models.newKey('', 'qchild', 'water-slot')
+        water.children[0].key = models.newKey('', 'qchild', 'member-' + middle)
+        branch.children[0].key = models.newKey('', 'qchild', 'member-' + leaf)
+        [root, water, branch].each { models.put(it) }
+        def path = 'water-slot/member-' + middle
+
+        when:
+        def loaded = result { service.load(day, root.key, it) }.value
+        def started = result { service.start(day, root.key, it) }.value
+
+        then:
+        loaded.children*.memberId == ['water-slot', path, path + '/member-' + leaf, null]
+        started.children*.memberId == loaded.children*.memberId
+
+        when:
+        root.children[1].key = models.newKey('', 'qchild', 'water-slot')
+        models.put(root)
+
+        then:
+        result { service.load(day, root.key, it) }.value.children*.memberId == [null, null, null, null]
+    }
+
     def 'definition browse has no owner or write and preserves member order and quantity'() {
         when:
         def answer = result { service.loadDefinition(root.key, it) }
@@ -69,6 +132,53 @@ class ChecklistProjectionServiceSpec extends Specification {
         then:
         first.children[0].title == 'water'
         first.children[0].liveKey != second.children[0].liveKey
+    }
+
+    def 'same definition in separate checklists retains distinct authored member identity'() {
+        given:
+        def other = definition(models, 'outing', ['water'])
+        root.children().iterator().next().key = models.newKey('', 'qchild', 'packing-water-slot')
+        other.children().iterator().next().key = models.newKey('', 'qchild', 'outing-water-slot')
+        models.put(root)
+        models.put(other)
+
+        when:
+        def browse = result { service.loadDefinition(root.key, it) }.value
+        def first = result { service.start(day, root.key, it) }.value
+        def second = result { service.start(day, other.key, it) }.value
+        def reread = result { service.load(day, root.key, it) }.value
+
+        then:
+        browse.root.memberId == null && first.root.memberId == null
+        browse.children*.memberId == ['packing-water-slot', null]
+        first.children.first().definitionKey == second.children.first().definitionKey
+        first.children.first().memberId == 'packing-water-slot'
+        second.children.first().memberId == 'outing-water-slot'
+        reread.children*.memberId == first.children*.memberId
+    }
+
+    def 'noncanonical and duplicate authored IDs are absent without changing checklist order'() {
+        given:
+        def edges = root.children().iterator().collect { it }
+        edges[0].key = models.newKey('not-empty', 'qchild', 'water-slot')
+        edges[1].key = models.newKey('', 'qchild', 'snack-slot')
+        models.put(root)
+
+        when:
+        def malformed = result { service.loadDefinition(root.key, it) }.value
+
+        then:
+        malformed.children*.memberId == [null, 'snack-slot']
+
+        when:
+        edges[0].key = models.newKey('', 'qchild', 'snack-slot')
+        models.put(root)
+        def ambiguous = result { service.loadDefinition(root.key, it) }.value
+
+        then:
+        ambiguous.children*.title == ['water', 'snack']
+        ambiguous.children*.memberId == [null, null]
+        models.writes.empty
     }
 
     def 'existing terminal progress is preserved by start'() {

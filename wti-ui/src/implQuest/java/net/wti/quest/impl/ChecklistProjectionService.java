@@ -24,12 +24,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
-/// Explicit read/start operations for direct, parallel ALL_OF checklists.
+/// Explicit read/start operations for parallel ALL_OF checklists and authored descendants.
 /// Loading never writes. Starting fills confirmed missing progress and preserves existing
 /// terminal records. Callbacks stay on the model service thread; the application dispatches UI work.
 /// Available conditional creation preserves racing progress; legacy providers remain non-atomic.
 /// This is not an atomic multi-record start or completion transaction.
 public final class ChecklistProjectionService {
+    static final int MAX_DEPTH = 20;
     private final ModelService models;
 
     public ChecklistProjectionService(final ModelService models) {
@@ -103,6 +104,8 @@ public final class ChecklistProjectionService {
                 final List<ChildRef> children = new ArrayList<>();
                 final Set<String> identities = new HashSet<>();
                 final Set<String> ids = new HashSet<>();
+                final Set<String> seenMemberIds = new HashSet<>();
+                final Set<String> ambiguousMemberIds = new HashSet<>();
                 if (root.getChildren() != null) {
                     for (final ChildRef child : root.getChildren()) {
                         if (child == null) {
@@ -120,20 +123,25 @@ public final class ChecklistProjectionService {
                             throw new UnsupportedOperationException(
                                     "Only positive-quantity parallel members starting with the parent are supported");
                         }
+                        final String memberId = noteMemberId(child);
+                        if (memberId != null && !seenMemberIds.add(memberId)) ambiguousMemberIds.add(memberId);
                         children.add(child);
                     }
                 }
-                loadChildren(plan, children, 0, done);
+                ids.add(root.getKey().getId());
+                loadChildren(plan, plan.items.get(0), children, ambiguousMemberIds, ids, 0,
+                        QuestProgressKeys.then(done, ignored -> loadProgress(plan, 0, done)));
             }));
         } catch (final Throwable failure) {
             QuestProgressKeys.fail(done, failure);
         }
     }
 
-    private void loadChildren(final ChecklistPlan plan, final List<ChildRef> children, final int index,
+    private void loadChildren(final ChecklistPlan plan, final ChecklistPlanItem parent, final List<ChildRef> children,
+                              final Set<String> ambiguousMemberIds, final Set<String> ids, final int index,
                               final SuccessHandler<ChecklistPlan> done) {
         if (index == children.size()) {
-            loadProgress(plan, 0, done);
+            done.onSuccess(plan);
             return;
         }
         final ChildRef reference = children.get(index);
@@ -143,21 +151,72 @@ public final class ChecklistProjectionService {
                 throw new IllegalStateException("Checklist member definition is missing");
             }
             supported(child);
-            if (child.getChildren() != null && !child.getChildren().isEmpty()) {
-                throw new UnsupportedOperationException("Nested checklist composition is not supported");
-            }
-            final ModelKey rootLive = plan.items.get(0).key;
-            final ModelKey live = rootLive == null ? null : rootLive.getChild(LiveQuest.MODEL_LIVE_QUEST, child.getKey().getId());
+            final ModelKey live = parent.key == null ? null : parent.key.getChild(LiveQuest.MODEL_LIVE_QUEST, child.getKey().getId());
             final Set<String> tags = new LinkedHashSet<>();
             if (Boolean.TRUE.equals(reference.getInheritTags())) {
-                addTags(tags, plan.items.get(0).definition.getTags());
+                addTags(tags, parent.definition.getTags());
             }
             addTags(tags, child.getTags());
             addTags(tags, reference.getAdditionalTags());
-            plan.items.add(new ChecklistPlanItem(child, live, reference.getQuantity() == null ? 1 : reference.getQuantity(),
-                    tags.toArray(new String[0])));
-            loadChildren(plan, children, index + 1, done);
+            final String memberId = noteMemberId(reference);
+            // Direct addresses remain unchanged. An unverified ancestor makes its
+            // whole path unusable, even if the last member has a valid ID.
+            final String notePath;
+            if (parent.depth == 0) {
+                notePath = ambiguousMemberIds.contains(memberId) ? null : memberId;
+            } else {
+                notePath = parent.memberId == null || memberId == null ? null : parent.memberId + "/" + memberId;
+            }
+            final ChecklistPlanItem item = new ChecklistPlanItem(child, live,
+                    reference.getQuantity() == null ? 1 : reference.getQuantity(), tags.toArray(new String[0]),
+                    notePath, parent.depth + 1);
+            plan.items.add(item);
+            if (child.getChildren() == null || child.getChildren().isEmpty()) {
+                loadChildren(plan, parent, children, ambiguousMemberIds, ids, index + 1, done);
+                return;
+            }
+            final List<ChildRef> nested = authoredChildren(item, ids);
+            loadChildren(plan, item, nested, ambiguousMemberIds, ids, 0, QuestProgressKeys.then(done,
+                    ignored -> loadChildren(plan, parent, children, ambiguousMemberIds, ids, index + 1, done)));
         }));
+    }
+
+    /// Only the dedicated authoring path creates these linked identities. Retain the
+    /// previous refusal for arbitrary nested templates and non-parallel composition.
+    private List<ChildRef> authoredChildren(ChecklistPlanItem parent, Set<String> ids) {
+        final QuestDefinition definition = parent.definition;
+        if (parent.depth >= MAX_DEPTH || definition.getCompletionPolicy() != CompletionPolicy.ALL_OF) {
+            throw new UnsupportedOperationException("Unsupported nested checklist");
+        }
+        final List<ChildRef> result = new ArrayList<>();
+        for (final ChildRef edge : definition.getChildren()) {
+            if (edge == null) throw new IllegalArgumentException("Missing member");
+            final ModelKey key = edge.getDefinitionKey();
+            QuestProgressKeys.definition(models, key);
+            final String id = key.getId();
+            if (key.getParent() != null || !definition.getKey().getNamespace().equals(key.getNamespace())
+                    || !id.matches("subquest-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+                    || !("member-" + id.substring(9)).equals(noteMemberId(edge))
+                    || edge.getRole() != ChildRole.PARALLEL
+                    || edge.getStartPolicy() != ChildStartPolicy.AFTER_PARENT_START
+                    || !Integer.valueOf(1).equals(edge.getQuantity()) || !ids.add(id)) {
+                throw new UnsupportedOperationException("Unsupported or duplicate nested member");
+            }
+            result.add(edge);
+        }
+        return result;
+    }
+
+    /// Match authored direct-member note addresses; never derive this identity from progress or position.
+    private static String noteMemberId(final ChildRef child) {
+        final ModelKey key = child.getKey();
+        if (key == null || !"qchild".equals(key.getKind()) || key.getParent() != null || !"".equals(key.getNamespace())) {
+            return null;
+        }
+        final String id = key.getId();
+        // ModelList.ensureKey can mint an unscoped qchild local-<counter> when no ID was authored.
+        // The durable key has no provenance bit; do not offer Notes for that ambiguous form.
+        return id != null && id.matches("[A-Za-z0-9_-]{1,128}") && !id.matches("local--?[0-9]+") ? id : null;
     }
 
     private void loadProgress(final ChecklistPlan plan, final int index, final SuccessHandler<ChecklistPlan> done) {

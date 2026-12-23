@@ -46,7 +46,7 @@ public final class ChecklistView extends Table {
         }
         for (final ChecklistSnapshot.Entry child : snapshot.getChildren()) {
             final Table row = new Table(getSkin());
-            final String quantity = child.getQuantity() > 1 ? " × " + child.getQuantity() : "";
+            final String quantity = child.getQuantity() > 1 ? " x " + child.getQuantity() : "";
             final Label childTitle = new Label(child.getTitle() + quantity, getSkin());
             childTitle.setWrap(true);
             row.add(childTitle).growX().left().padRight(12);
@@ -63,7 +63,7 @@ public final class ChecklistView extends Table {
     }
 
     private void statusRows() {
-        if (pending) add(new Label(snapshot == null ? "Loading…" : "Saving…", getSkin())).row();
+        if (pending) add(new Label(snapshot == null ? "Loading..." : "Saving...", getSkin())).row();
         if (error != null && !error.isEmpty()) {
             final Label message = new Label(error, getSkin());
             message.setWrap(true);
