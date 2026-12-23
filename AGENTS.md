@@ -55,6 +55,8 @@ for f in build/xindex/path/_components/inventory/*; do echo "### $f"; sed -n '1,
 
 ## Playtest checks travel with their features
 
+James's rule: **"if you want your feature to merge, you better pony up a playtest, or get a verbal sign off from james in the app"**. The only exception is his own sign-off in the app, recorded with a link. No agent can waive it.
+
 James, Dec 23: playtests were "~useless every time; I have to go re-read prompts and guess as what changed." The full rules are in the history repo's [`.lq/quests/playtest/PLAYTEST-RULES.md`](https://github.com/WtiBot/life-quest-history-fork/blob/jxn/main/.lq/quests/playtest/PLAYTEST-RULES.md). In short:
 
 - **The feature PR carries its check.** A PR with a user-visible change adds its playtest check in the same PR, in `.lq/playtest/<feature-id>.xapi`. Without one, the PR isn't ready for jxn/main.
@@ -64,9 +66,9 @@ James, Dec 23: playtests were "~useless every time; I have to go re-read prompts
   - **Before:** what James saw on his previous build;
   - **Now:** what he should see.
   Also link the PR and the request it answers. Nothing that didn't change gets a check.
-- **Every playtest opens with what changed.** Whoever selects a build for James lists the changes since the last build he ran, losses included, and assembles the pending checks.
+- **Every playtest opens with what changed.** The Buildmaster lists the changes since the last build he ran, losses included, and assembles the pending checks.
 - **After a result:**
-  - **Pass:** a PR removes the check, and the outcome goes on the feature's quest or PR.
+  - **Pass:** a PR deletes the check, and the result is committed to the feature's quest or posted on the feature PR.
   - **More to do:** a follow-up quest.
   - **Fail:** the check leaves the playtest set and a new `[unfail] <check title>` quest links the check, the build and the PR.
   - **Skip:** the check stays.
