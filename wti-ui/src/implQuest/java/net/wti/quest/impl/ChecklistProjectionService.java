@@ -195,8 +195,9 @@ public final class ChecklistProjectionService {
             QuestProgressKeys.definition(models, key);
             final String id = key.getId();
             if (key.getParent() != null || !definition.getKey().getNamespace().equals(key.getNamespace())
-                    || !id.matches("subquest-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-                    || !("member-" + id.substring(9)).equals(noteMemberId(edge))
+                    // A quest made at the top level keeps its own id when it is moved below another.
+                    || !id.matches("(sub)?quest-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+                    || !("member-" + id.substring(id.indexOf("quest-") + 6)).equals(noteMemberId(edge))
                     || edge.getRole() != ChildRole.PARALLEL
                     || edge.getStartPolicy() != ChildStartPolicy.AFTER_PARENT_START
                     || !Integer.valueOf(1).equals(edge.getQuantity()) || !ids.add(id)) {

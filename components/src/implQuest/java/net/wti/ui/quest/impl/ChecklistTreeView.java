@@ -1,5 +1,8 @@
 package net.wti.ui.quest.impl;
 
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.g2d.Batch;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.math.Vector2;
@@ -40,6 +43,13 @@ public final class ChecklistTreeView extends Table {
         /** Members by root key. Answers with the ones that have comments; a missing answer changes nothing. */
         void counts(Map<String, List<String>> members, Consumer<Map<String, Map<String, Integer>>> done);
     }
+    /** A host that can save a new place for a quest. Keys are definition keys; a null parent is the top level. */
+    public interface Arranger {
+        /** False where a drop could not be saved, so the drag never offers it. */
+        boolean allows(String quest, String parent, String newParent);
+        /** {@code before} is the new sibling after it, or null for last. The view changes with the next snapshots. */
+        void move(String quest, String parent, String newParent, String before);
+    }
     /** Host explicitly enrolled in machine-local draft I/O. Legacy Notes never touches the draft port. */
     public interface DurableNotes extends Notes {}
     /** Local, unpublished composer text; UUID version names one exact edit, not a server revision. */
@@ -73,6 +83,8 @@ public final class ChecklistTreeView extends Table {
     private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
     private ChecklistNoteRow anchorOwner;
+    private ChecklistDrag drag;
+    private Arranger arranger;
     private ScrollPane anchorPane;
     private float anchorDistance;
     private boolean countsWanted = true;
@@ -104,8 +116,67 @@ public final class ChecklistTreeView extends Table {
         for (final ChecklistGoalView goal : goals.values()) goal.setLoading(loading);
     }
 
+    /**
+     * Lets a quest be dragged by its title to another place on the board. Only for a pointer that does not
+     * also scroll by dragging; a touch host must not enable it.
+     */
+    public void setArranger(final Arranger host) {
+        if (drag != null) {
+            drag.cancel();
+            removeCaptureListener(drag);
+        }
+        arranger = host;
+        drag = host == null ? null : new ChecklistDrag(this, getSkin().has("white", TextureRegion.class)
+                ? getSkin().newDrawable("white", new Color(.55f, .75f, 1, 1)) : null);
+        if (drag != null) {
+            addCaptureListener(drag);
+        }
+    }
+
+    /** Displayed quests in order. Quests a host has filed under a header of its own keep their place. */
+    List<ChecklistDrag.Row> dragRows() {
+        final List<ChecklistDrag.Row> rows = new ArrayList<>();
+        for (final Map.Entry<String, ChecklistGoalView> goal : goals.entrySet()) {
+            if (!headers.containsKey(goal.getKey())) {
+                goal.getValue().dragRows(rows);
+            }
+        }
+        rows.removeIf(row -> !ChecklistDrag.within(row.actor, this));
+        return rows;
+    }
+
+    /** Moving a quest rebuilds its row, so nothing unsaved may be open and no save may be running. */
+    boolean mayDrag() {
+        for (final ChecklistGoalView goal : goals.values()) {
+            if (goal.isPending() || !goal.mayFold()) {
+                return false;
+            }
+        }
+        return !loading;
+    }
+
+    boolean allows(final String quest, final String parent, final String newParent) {
+        return arranger != null && arranger.allows(quest, parent, newParent);
+    }
+
+    void dropped(final String quest, final String parent, final String newParent, final String before) {
+        if (arranger != null && mayDrag()) {
+            arranger.move(quest, parent, newParent, before);
+        }
+    }
+
+    @Override public void draw(final Batch batch, final float parentAlpha) {
+        super.draw(batch, parentAlpha);
+        if (drag != null) {
+            drag.draw(batch, getX(), getY(), getWidth());
+        }
+    }
+
     @Override public void act(final float delta) {
         super.act(delta);
+        if (drag != null) {
+            drag.act(delta);
+        }
         // Once per finished load, or after new rows; never once per goal while a board is still arriving.
         if (countsWanted && !loading && notes instanceof CommentSummary) {
             countsWanted = false;
@@ -233,7 +304,7 @@ public final class ChecklistTreeView extends Table {
         return true;
     }
 
-    private static ScrollPane ancestorPane(final Actor actor) {
+    static ScrollPane ancestorPane(final Actor actor) {
         Group parent = actor.getParent();
         while (parent != null) {
             if (parent instanceof ScrollPane) {
