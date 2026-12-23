@@ -1,6 +1,7 @@
 package net.wti.ui.quest.impl;
 
 import com.badlogic.gdx.Input;
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
@@ -25,11 +26,12 @@ final class ChecklistNoteRow extends Table {
     private final Table detail;
     private Cell<Actor> childAdd, childDraft, about, titleCell, foldCell, progressCell;
     private Cell<Table> panel;
-    private Cell<?> header, bubbleCell, lowerCell;
+    private Cell<?> header, lowerCell;
+    private Cell<Actor> bubbleCell;
+    /** The heading above this row is unfolded, so the way into its comments stays in view. */
+    private boolean unfolded;
     /** Where text under the title starts: past the checkbox and the title's own margin. */
-    private static final float TITLE_INSET = 52, BUBBLE_WIDTH = 48, BUBBLE_HEIGHT = 34;
-    /** A title field has the title's own small side margin, so it starts right after the checkbox. */
-    static final float TITLE_FIELD = 48;
+    private static final float TITLE_INSET = 52, BUBBLE_WIDTH = 48;
     static final int FOLD_WIDTH = 24;
     private float inset = TITLE_INSET;
     private ImageButton comments, foldIcon;
@@ -78,11 +80,11 @@ final class ChecklistNoteRow extends Table {
             checkbox.setText("");
             foldCell = targets.add((Actor) null);
             targets.add(checkbox).minSize(48).fill();
-            title = button("", this::openEligibleItem);
+            title = button("", this::openFromTitle);
             ChecklistRowChrome.flattenTitle(title, skin);
             title.setName("open:" + checkbox.getName());
             title.setDisabled(!canOpen());
-            title.getLabel().setAlignment(com.badlogic.gdx.utils.Align.left);
+            title.getLabel().setAlignment(Align.left);
             titleCell = targets.<Actor>add(title).growX().minWidth(0).minHeight(48);
             progressCell = targets.add((Actor) null);
             if (overflowDetail != null) {
@@ -121,8 +123,8 @@ final class ChecklistNoteRow extends Table {
             // Under the checkbox: the comment bubble, level with the end of the description beside it.
             final Table lower = new Table(skin);
             final boolean commented = canOpen() && claimNotes != null;
-            bubbleCell = lower.add(commented ? commentButton() : null).width(commented ? BUBBLE_WIDTH : 0)
-                    .height(commented ? BUBBLE_HEIGHT : 0).top();
+            if (commented) commentButton();
+            bubbleCell = lower.add((Actor) null).width(commented ? BUBBLE_WIDTH : 0).height(0).top();
             about = lower.add((Actor) null).growX().minWidth(0).top().padLeft(commented ? TITLE_INSET - BUBBLE_WIDTH : TITLE_INSET);
             lowerCell = add(lower).growX().minWidth(0);
             row();
@@ -132,6 +134,7 @@ final class ChecklistNoteRow extends Table {
             panel = add(detail).growX().minWidth(0).padLeft(claimNotes == null ? 0 : inset);
             row();
             placeComments();
+            showCount();
             return;
         }
         title = null;
@@ -185,22 +188,15 @@ final class ChecklistNoteRow extends Table {
     }
 
     /** The same comments as a click on the title, with how many there are. Never used for completion. */
-    private Actor commentButton() {
+    private ImageButton commentButton() {
         comments = NoteToolbarIcon.create(getSkin(), NoteToolbarIcon.Kind.COMMENT, "comments:" + checkbox.getName(),
                 "Comments", this::openToWrite);
         commentCount = getSkin().has("small-white", Label.LabelStyle.class)
                 ? new Label("", getSkin(), "small-white") : new Label("", getSkin());
         commentCount.setName("comment-count:" + checkbox.getName());
-        commentCount.setFontScale(.7f);
-        commentCount.setAlignment(Align.center);
         commentCount.setTouchable(Touchable.disabled);
-        final Container<Label> number = new Container<>(commentCount);
-        // The bubble's tail takes the lower part of the picture, so its middle sits a little higher.
-        number.padBottom(5);
-        number.setTouchable(Touchable.disabled);
-        final Stack stack = new Stack(comments, number);
-        showCount();
-        return stack;
+        comments.add(commentCount).padLeft(3);
+        return comments;
     }
 
     /** For a goal whose heading is drawn elsewhere: only the bubble, the description and the comments. */
@@ -229,7 +225,26 @@ final class ChecklistNoteRow extends Table {
         }
         final Integer value = counts == null ? null : counts.get(member);
         commentCount.setText(value == null || value == 0 ? "" : Integer.toString(value));
-        comments.getImage().getColor().a = value == null || value == 0 ? .55f : 1f;
+        final boolean some = value != null && value > 0;
+        comments.getImage().getColor().a = some ? 1f : .55f;
+        // A closed quest without comments shows nothing here; its title opens them (James, history #32, 12:12Z).
+        final Actor shown = some || editorShown || unfolded ? comments : null;
+        if (bubbleCell.getActor() != shown) {
+            bubbleCell.setActor(shown).height(shown == null ? 0 : NotePanelChrome.BAR_HEIGHT);
+            invalidateHierarchy();
+        }
+    }
+
+    /** For the comments of a goal whose heading is drawn elsewhere. */
+    void unfolded(final boolean value) {
+        unfolded = value;
+        showCount();
+    }
+
+    /** Opening that heading selects the quest like a click on any other title; folding it puts the comments away. */
+    void headingOpened(final boolean open) {
+        if (open && !editorShown) openToWrite();
+        else if (!open && editorShown) dismissForSwitch();
     }
 
     private void counted(final int value) {
@@ -316,6 +331,15 @@ final class ChecklistNoteRow extends Table {
         openNote();
     }
 
+    /** Selecting a quest starts a comment, where the field is always there to take it. */
+    private void openFromTitle() {
+        openEligibleItem();
+        if (editorShown && currentComposer != null && currentComposer.chrome != null
+                && currentComposer.chrome.keepsFormOpen()) {
+            currentComposer.writeWhenReady();
+        }
+    }
+
     /** The word bubble is for commenting, so opening from it puts the cursor in the comment field. */
     private void openToWrite() {
         openEligibleItem();
@@ -348,6 +372,20 @@ final class ChecklistNoteRow extends Table {
     }
 
     boolean hasOpenNotePanel() { return editorShown; }
+
+    /** With comments open, their button is the first in the field's row, so it stands level with the others. */
+    @Override public void layout() {
+        super.layout();
+        final Actor bubble = bubbleCell == null ? null : bubbleCell.getActor();
+        if (bubble == null) return;
+        bubble.setY(bubbleCell.getActorY());
+        final Actor actions = editorShown ? detail.findActor("quest-note-actions") : null;
+        if (actions != null) {
+            final float middle = actions.localToActorCoordinates(bubble.getParent(),
+                    new Vector2(0, actions.getHeight() / 2)).y;
+            bubble.setY(Math.round(middle - bubble.getHeight() / 2));
+        }
+    }
 
     @Override public void act(float delta) {
         super.act(delta);
@@ -423,7 +461,7 @@ final class ChecklistNoteRow extends Table {
                 if(com.badlogic.gdx.Gdx.input!=null)com.badlogic.gdx.Gdx.input.setOnscreenKeyboardVisible(false);
             }
         }
-        detail.clearChildren(); invalidateHierarchy();
+        detail.clearChildren(); showCount(); invalidateHierarchy();
     }
 
     private void menu() {
@@ -500,12 +538,15 @@ final class ChecklistNoteRow extends Table {
         private final TextButton exit=button("Close",ChecklistNoteRow.this::close);
         private final TextButton reload=button("Reload notes",this::refresh);
         void mount(){
-            close();editorShown=true;request=generation;currentComposer=this;
+            close();editorShown=true;request=generation;currentComposer=this;showCount();
             body.setName("quest-note-text");body.setMaxLength(4096);body.setProgrammaticChangeEvents(false);
             status.setName("quest-note-status");
             if (claimNotes != null) {
                 chrome=new NotePanelChrome(detail,body,status,this::submit,()->{if(!loading&&active==null)refresh();},ChecklistNoteRow.this::closeFromTitle,
                         this::cancelDraft,this::controls);
+                if (notes instanceof ChecklistTreeView.QuestLinks) {
+                    chrome.share(() -> ((ChecklistTreeView.QuestLinks) notes).link(root, member));
+                }
                 detail.add(saved).growX().minWidth(0).row();
                 body.addCaptureListener(new InputListener() {
                     @Override public boolean keyDown(InputEvent event,int key) {

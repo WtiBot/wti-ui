@@ -35,8 +35,11 @@ class ChecklistRowEditingSpec extends Specification {
     Stage stage
     ChecklistTreeView view
     Notes notes = new Notes()
+    List<String> clipped = []
 
-    static class Notes implements ChecklistTreeView.Notes, ChecklistTreeView.CommentSummary {
+    static class Notes implements ChecklistTreeView.Notes, ChecklistTreeView.CommentSummary, ChecklistTreeView.QuestLinks {
+        String address = 'https://example.test/quest'
+        @Override String link(String root, String member) { address }
         Map<String, List<ChecklistTreeView.NoteItem>> saved = [:]
         List<Map> asked = []
         List<String> loads = []
@@ -63,7 +66,10 @@ class ChecklistRowEditingSpec extends Specification {
     }
 
     def setup() {
-        Gdx.app = Stub(Application) { getType() >> Application.ApplicationType.HeadlessDesktop }
+        Gdx.app = Stub(Application) {
+            getType() >> Application.ApplicationType.HeadlessDesktop
+            getClipboard() >> Stub(com.badlogic.gdx.utils.Clipboard) { setContents(_) >> { String text -> clipped << text } }
+        }
         Gdx.graphics = Stub(Graphics) { getWidth() >> 640; getHeight() >> 900 }
         skin = new Skin()
         def font = new BitmapFont(new BitmapFont.BitmapFontData(), new TextureRegion(), false)
@@ -208,7 +214,7 @@ class ChecklistRowEditingSpec extends Specification {
         settle()
 
         when:
-        press('comments:task:a')
+        press('open:task:a')
         settle()
         def frame = find('quest-note-frame')
 
@@ -219,6 +225,7 @@ class ChecklistRowEditingSpec extends Specification {
 
     def 'the bubble is under the checkbox, level with the end of the description, and comments open beside it'() {
         given:
+        notes.saved['m-a'] = [new ChecklistTreeView.NoteItem('n1', 1, 'First')]
         def a = new ChecklistSnapshot.Entry('a', 'live-a', 'Item a', text, 1, null, false, true, 'm-a', 0, false, null)
         view.setGoal('g', goal('Goal', [a, entry('b')]))
         settle()
@@ -230,6 +237,7 @@ class ChecklistRowEditingSpec extends Specification {
         at(bubble()).y + bubble().height <= at(find('task:a')).y + 1
 
         when:
+        def closed = at(bubble())
         press('comments:task:a')
         settle()
         def frame = find('quest-note-frame')
@@ -237,13 +245,166 @@ class ChecklistRowEditingSpec extends Specification {
         then:
         stage.keyboardFocus.is(find('quest-note-text'))
         at(frame).x >= at(bubble()).x + bubble().width
-        // Opening shows the whole description, which is now taller than the bubble.
-        !text || Math.abs(at(bubble()).y - at(find('description:a').parent).y) <= 1
-        text ? at(frame).y + frame.height <= at(bubble()).y + 1
-             : Math.abs(at(frame).y + frame.height - at(bubble()).y - bubble().height) <= 1
+        level(bubble(), find('Help'))
+        !text || at(frame).y + frame.height <= at(find('description:a').parent).y + 1
+
+        when: 'closing puts the bubble back with the end of the description'
+        press('comments:task:a')
+        settle()
+
+        then:
+        at(bubble()) == closed
 
         where:
         text << [null, 'First line\nsecond line\nthird line']
+    }
+
+    boolean level(one, other) {
+        Math.abs(at(one).y + one.height / 2 - at(other).y - other.height / 2) <= 1
+    }
+
+    void type(String text) {
+        find('quest-note-text').text = text
+        find('quest-note-text').fire(new com.badlogic.gdx.scenes.scene2d.utils.ChangeListener.ChangeEvent())
+        settle()
+    }
+
+    def 'the bubble, Share, Info, Save and Cancel are one row, and a posted comment leaves one line behind'() {
+        given:
+        view.setGoal('g', goal('Goal', [entry('a')]))
+        settle()
+        def bubble = { find('comments:task:a') }
+        def field = { find('quest-note-text') }
+
+        when:
+        press('open:task:a')
+        stage.keyboardFocus = null
+        stage.act(.1f)
+        settle()
+        def idle = find('quest-note-frame').height
+
+        then: 'the buttons are one row above a one-line field'
+        idle < 50
+        ['Share', 'Help'].every { level(bubble(), find(it)) && above(find(it), field()) }
+        at(find('Share')).x >= at(bubble()).x + bubble().width - 1
+        at(find('Help')).x >= at(find('Share')).x + find('Share').width - 1
+        !find('Save note') && !find('Cancel')
+
+        when:
+        stage.keyboardFocus = field()
+        stage.act(.1f)
+        type('Buy string')
+
+        then:
+        ['Share', 'Help', 'Save note', 'Cancel'].every { level(bubble(), find(it)) && above(find(it), field()) }
+        ['Share', 'Help', 'Save note', 'Cancel'].collect { at(find(it)).x }.with { it == it.toSorted() }
+        find('quest-note-frame').height > idle
+
+        when:
+        press('Save note')
+        stage.act(.1f)
+        settle()
+
+        then: 'the cursor stays for the next comment'
+        notes.saved['m-a']*.text == ['Buy string']
+        stage.keyboardFocus.is(field())
+        find('quest-note-frame').height == idle
+        find('quest-note-dot').color.a > 0
+        !find('Save note') && !find('Cancel')
+    }
+
+    boolean above(one, other) { at(one).y >= at(other.parent).y + other.parent.height - 1 }
+
+    def 'a closed quest shows its bubble and count only when it has comments, and selecting it starts one'() {
+        given:
+        if (count) notes.saved['m-a'] = (1..count).collect { new ChecklistTreeView.NoteItem("n$it", it, "Note $it") }
+        view.setGoal('g', goal('Goal', [entry('a'), entry('b')]))
+        settle()
+
+        expect:
+        (find('comments:task:a') != null) == (count > 0)
+        !find('comments:task:b')
+        !find('Share') && !find('Help')
+
+        when:
+        press('open:task:a')
+        settle()
+
+        then:
+        find('comments:task:a') && find('Share') && find('Help') && !find('Save note')
+        stage.keyboardFocus.is(find('quest-note-text'))
+        find('comment-count:task:a').text.toString() == (count ? "$count" : '')
+        !count || at(find('comment-count:task:a')).x >= at(find('comments:task:a').image).x + find('comments:task:a').image.width
+
+        when:
+        press('open:task:a')
+        settle()
+
+        then:
+        (find('comments:task:a') != null) == (count > 0)
+        !find('Share')
+
+        where:
+        count << [0, 3, 12]
+    }
+
+    def 'opening the heading of a quest with children selects it, and folding it puts its comments away'() {
+        given:
+        view.setGoal('g', goal('Goal', [entry('a')]))
+        settle()
+
+        expect: 'an unfolded quest keeps a way in'
+        find('comments:goal:g') && !find('Share')
+
+        when:
+        press('goal:g')
+        settle()
+
+        then:
+        !find('comments:goal:g') && !find('task:a')
+
+        when:
+        press('goal:g')
+        settle()
+
+        then:
+        find('task:a') && find('Share')
+        stage.keyboardFocus.is(find('quest-note-text'))
+        notes.loads == ['_root']
+
+        when:
+        press('goal:g')
+        settle()
+
+        then:
+        !find('Share') && !find('quest-note-text') && !find('comments:goal:g')
+    }
+
+    def 'Share copies the link and says so for a moment'() {
+        given:
+        notes.address = address
+        view.setGoal('g', goal('Goal', [entry('a')]))
+        settle()
+        press('open:task:a')
+        settle()
+
+        when:
+        press('Share')
+
+        then:
+        clipped == (address ? [address] : [])
+        (find('quest-note-copied') != null) == (address != null)
+        find('Share').disabled == (address == null)
+        hint('Share') == (address ? 'Copy link' : 'No link yet')
+
+        when:
+        stage.act(NotePanelChrome.COPIED_SECONDS + .1f as float)
+
+        then:
+        !find('quest-note-copied')
+
+        where:
+        address << ['https://example.test/quest', null]
     }
 
     def 'an undone check reopens the comments it closed, but never over other open comments'() {

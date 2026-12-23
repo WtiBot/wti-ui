@@ -381,14 +381,17 @@ final class ChecklistGoalView extends Table {
                 addDescription(this, snapshot.getRoot(), 12, 2);
             }
             if (authoringDraft != null && !renamesOnlyRow()) {
-                add(authoringDraft).colspan(2).growX().minWidth(0).padLeft(12 + titleField()).row();
+                add(authoringDraft).colspan(2).growX().minWidth(0).padLeft(12).row();
             }
         } else {
             toggle = button("", "goal:" + snapshot.getRoot().getDefinitionKey(), () -> {
                 if (expanded && !mayFold()) {
                     return;
                 }
+                final String own = snapshot.getRoot().getDefinitionKey();
+                if (expanded && actionRows.containsKey(own)) actionRows.get(own).headingOpened(false);
                 expanded = !expanded; rebuild();
+                if (expanded && actionRows.containsKey(own)) actionRows.get(own).headingOpened(true);
             });
             ChecklistRowChrome.flattenTitle(toggle, getSkin());
             final TextButton held = toggle;
@@ -416,6 +419,7 @@ final class ChecklistGoalView extends Table {
             }
             if (comments != null) {
                 comments.describe(expanded ? description(snapshot.getRoot()) : null);
+                comments.unfolded(expanded);
                 add(comments).colspan(2).growX().minWidth(0).padLeft(12).row();
             }
             if (expanded) add(members(retainedRows)).colspan(2).growX().minWidth(0).padLeft(12).row();
@@ -539,7 +543,7 @@ final class ChecklistGoalView extends Table {
             i = end;
         }
         if (authoringDraft != null && !rename) {
-            body.add(authoringDraft).growX().minWidth(0).padTop(4).padLeft(mark + titleField()).row();
+            body.add(authoringDraft).growX().minWidth(0).padTop(ROW_GAP).padLeft(mark).row();
         }
         return body;
     }
@@ -616,18 +620,13 @@ final class ChecklistGoalView extends Table {
         return ChecklistNoteRow.FOLD_WIDTH * Math.min(level, 6);
     }
 
-    /** Left edge of a title field, so its words start where the title of a row starts. */
-    private float titleField() {
-        return claimMenu == null ? 0 : ChecklistNoteRow.TITLE_FIELD;
-    }
-
-    /** The words being typed stand where the new quest's title will be. That quest makes its parent foldable. */
+    /** The draft stands where the new quest's row will be, and brings its own checkbox. That quest makes its parent foldable. */
     private void addChildDraft(final Table body, final ChecklistSnapshot.Entry parent) {
         final Actor draft = memberDrafts.get(parent.getDefinitionKey());
         if (appendsChild(draft)) {
-            body.add(draft).growX().minWidth(0).padTop(4)
+            body.add(draft).growX().minWidth(0).padTop(ROW_GAP)
                     .padLeft((claimMenu == null ? 0 : ChecklistNoteRow.FOLD_WIDTH)
-                            + indent(parent.getNestingLevel() + 1) + titleField()).row();
+                            + indent(parent.getNestingLevel() + 1)).row();
         }
     }
 

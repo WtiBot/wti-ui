@@ -47,6 +47,11 @@ public final class ChecklistTreeView extends Table {
         /** Members by root key. Answers with the ones that have comments; a missing answer changes nothing. */
         void counts(Map<String, List<String>> members, Consumer<Map<String, Map<String, Integer>>> done);
     }
+    /** A host that knows an address others can open for a quest. */
+    public interface QuestLinks {
+        /** Null when this quest has no address yet; the button then stays disabled. */
+        String link(String root, String member);
+    }
     /** A host that can turn a saved comment into a quest inside the quest it was written on. */
     public interface CommentPromotion {
         boolean canPromote(String root, String member);

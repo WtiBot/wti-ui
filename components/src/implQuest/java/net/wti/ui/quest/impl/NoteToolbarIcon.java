@@ -15,10 +15,8 @@ import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 
 /// Skin-owned note icons render independently of the selected font's glyph coverage.
 public final class NoteToolbarIcon {
-    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME, COMMENT, OPEN, CLOSED, DOT, QUEST }
+    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME, COMMENT, OPEN, CLOSED, DOT, QUEST, SHARE, INFO }
     private static final Color LIT = new Color(.45f, .75f, 1f, 1f);
-    /// Drawn one to one, with room for a number inside.
-    private static final int COMMENT_SIZE = 30;
     private NoteToolbarIcon() {}
 
     /// Create a focusable editor action using the shared skin on the render thread.
@@ -50,10 +48,12 @@ public final class NoteToolbarIcon {
         button.setName(description);
         if (kind == Kind.OPEN || kind == Kind.CLOSED) {
             NoteTooltip.attachInMargin(button, skin, tooltip);
+        } else if (kind == Kind.INFO) {
+            NoteTooltip.attachHelp(button, skin, tooltip);
         } else {
             NoteTooltip.attach(button, skin, tooltip, true, preferAbove);
         }
-        button.getImageCell().size(kind == Kind.COMMENT ? COMMENT_SIZE : 24);
+        button.getImageCell().size(24);
         button.addListener(new ChangeListener() {
             @Override public void changed(ChangeEvent event, Actor actor) {
                 if (!button.isDisabled()) {
@@ -101,7 +101,7 @@ public final class NoteToolbarIcon {
         final String key = key(kind);
         TextureRegionDrawable icon = skin.optional(key, TextureRegionDrawable.class);
         if (icon == null) {
-            final int size = kind == Kind.COMMENT ? COMMENT_SIZE : 18;
+            final int size = 18;
             final Pixmap shape = new Pixmap(size, size, Pixmap.Format.RGBA8888);
             try {
                 shape.setColor(1, 1, 1, 1);
@@ -144,16 +144,12 @@ public final class NoteToolbarIcon {
                         shape.fillRectangle(5, 14, 8, 2);
                         break;
                     case COMMENT:
-                        // An outlined speech bubble, hollow so a number can sit inside.
-                        shape.fillRectangle(4, 2, 22, 2);
-                        shape.fillRectangle(4, 21, 22, 2);
-                        shape.fillRectangle(2, 4, 2, 17);
-                        shape.fillRectangle(26, 4, 2, 17);
-                        shape.drawPixel(3, 3);
-                        shape.drawPixel(26, 3);
-                        shape.drawPixel(3, 21);
-                        shape.drawPixel(26, 21);
-                        shape.fillTriangle(7, 22, 14, 22, 7, 28);
+                        // An outlined speech bubble. The number of comments stands beside it.
+                        shape.fillRectangle(3, 2, 12, 2);
+                        shape.fillRectangle(3, 11, 12, 2);
+                        shape.fillRectangle(1, 4, 2, 7);
+                        shape.fillRectangle(15, 4, 2, 7);
+                        shape.fillTriangle(4, 12, 9, 12, 4, 16);
                         break;
                     case OPEN:
                         shape.drawLine(4, 6, 9, 11);
@@ -178,6 +174,19 @@ public final class NoteToolbarIcon {
                         shape.drawLine(6, 10, 8, 12);
                         shape.drawLine(8, 11, 12, 6);
                         shape.drawLine(8, 12, 12, 7);
+                        break;
+                    case SHARE:
+                        // Two links of a chain: for now sharing means copying a link.
+                        for (int thick = 0; thick < 2; thick++) {
+                            shape.drawRectangle(1 + thick, 6 + thick, 9 - 2 * thick, 6 - 2 * thick);
+                            shape.drawRectangle(8 + thick, 6 + thick, 9 - 2 * thick, 6 - 2 * thick);
+                        }
+                        break;
+                    case INFO:
+                        shape.drawCircle(9, 9, 7);
+                        shape.drawCircle(9, 9, 8);
+                        shape.fillRectangle(8, 5, 2, 2);
+                        shape.fillRectangle(8, 8, 2, 6);
                         break;
                     case TRASH:
                         shape.fillRectangle(3, 4, 12, 2);
