@@ -24,7 +24,7 @@ class ChecklistDurableNoteDraftSpec extends Specification {
     Skin skin
     Stage stage
     ChecklistTreeView view
-    ChecklistTreeView.Notes notes = Mock()
+    ChecklistTreeView.DurableNotes notes = Mock()
 
     def setup() {
         previousApp = Gdx.app; previousGraphics = Gdx.graphics; previousInput = Gdx.input

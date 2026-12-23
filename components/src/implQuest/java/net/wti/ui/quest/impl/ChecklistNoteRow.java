@@ -360,20 +360,24 @@ final class ChecklistNoteRow extends Table {
             invalidateHierarchy();
         }
 
+        private boolean durableDrafts() {
+            return notes instanceof ChecklistTreeView.DurableNotes && notes.supportsDurableDrafts();
+        }
+
         private boolean liveDraft() { return ownsRequest(request) && currentComposer == this; }
 
         private boolean durablyStored() { return draftVersion != null && draftVersion.equals(storedVersion); }
 
         private void escapeDraft() {
             if (loading || draftReadPending) return;
-            if (notes.supportsDurableDrafts() && !body.getText().isEmpty()) {
+            if (durableDrafts() && !body.getText().isEmpty()) {
                 if (durablyStored()) { chrome.showForm(false); chrome.focusAdd(); }
                 else setStatus("Draft is not saved on this device.");
             } else cancelDraft();
         }
 
         private void loadDraftThenNotes() {
-            if (!notes.supportsDurableDrafts()) { loadNotes(true); return; }
+            if (!durableDrafts()) { loadNotes(true); return; }
             draftReadPending = true;
             controls();
             notes.loadDraft(root, member, draft -> {
@@ -395,7 +399,7 @@ final class ChecklistNoteRow extends Table {
         }
 
         private void autosaveDraft() {
-            if (!notes.supportsDurableDrafts() || !liveDraft()) return;
+            if (!durableDrafts() || !liveDraft()) return;
             final ChecklistTreeView.NoteDraft snapshot = newDraftVersion();
             setStatus("Saving draft on this device...");
             notes.storeDraft(root, member, snapshot, saved -> {
@@ -411,7 +415,7 @@ final class ChecklistNoteRow extends Table {
         private void clearStoredDraft() {
             final String expected = draftVersion;
             draftVersion = storedVersion = null;
-            if (expected != null && notes.supportsDurableDrafts()) notes.clearDraft(root, member, expected, cleared -> {
+            if (expected != null && durableDrafts()) notes.clearDraft(root, member, expected, cleared -> {
                 if (liveDraft() && draftVersion == null && cleared.error != null) setStatus("Could not clear the local draft.");
             });
         }
@@ -527,7 +531,7 @@ final class ChecklistNoteRow extends Table {
             }
             final String id=attemptId;
             loading=true;controls();
-            if (notes.supportsDurableDrafts()) {
+            if (durableDrafts()) {
                 final ChecklistTreeView.NoteDraft submitted = newDraftVersion();
                 notes.storeDraft(root, member, submitted, saved -> {
                     if (!liveDraft() || !submitted.version.equals(draftVersion)) return;
