@@ -20,9 +20,12 @@ public final class QuestFieldStyle {
         return dark(skin, 8, 6);
     }
 
-    /** A quest title being edited: same font, colour and side margins as the title it stands in for. */
+    /** How far the box of a title editor reaches past the title's own place on each side, so its words stay where they were. */
+    public static final float TITLE_OVERHANG = 4;
+
+    /** A quest title being edited: same font and colour as the title, with some room around the words. */
     public static TextField.TextFieldStyle title(final Skin skin) {
-        return dark(skin, 4, 0);
+        return dark(skin, 4 + TITLE_OVERHANG, 4);
     }
 
     private static TextField.TextFieldStyle dark(final Skin skin, final float side, final float edge) {

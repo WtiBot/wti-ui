@@ -12,6 +12,8 @@ import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Timer;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -30,6 +32,9 @@ final class ChecklistNoteRow extends Table {
     private Cell<Actor> bubbleCell;
     /** The heading above this row is unfolded, so the way into its comments stays in view. */
     private boolean unfolded;
+    /** Quests folded away inside this one. Their comments count here until they are shown again. */
+    private List<String> inside = Collections.emptyList();
+    private Runnable showInside;
     /** Where text under the title starts: past the checkbox and the title's own margin. */
     private static final float TITLE_INSET = 52, BUBBLE_WIDTH = 48;
     static final int FOLD_WIDTH = 24;
@@ -223,9 +228,9 @@ final class ChecklistNoteRow extends Table {
         if (commentCount == null) {
             return;
         }
-        final Integer value = counts == null ? null : counts.get(member);
-        commentCount.setText(value == null || value == 0 ? "" : Integer.toString(value));
-        final boolean some = value != null && value > 0;
+        final int value = countOf(member) + countInside();
+        commentCount.setText(value == 0 ? "" : Integer.toString(value));
+        final boolean some = value > 0;
         comments.getImage().getColor().a = some ? 1f : .55f;
         // A closed quest without comments shows nothing here; its title opens them (James, history #32, 12:12Z).
         final Actor shown = some || editorShown || unfolded ? comments : null;
@@ -233,6 +238,24 @@ final class ChecklistNoteRow extends Table {
             bubbleCell.setActor(shown).height(shown == null ? 0 : NotePanelChrome.BAR_HEIGHT);
             invalidateHierarchy();
         }
+    }
+
+    private int countOf(final String id) {
+        final Integer value = counts == null ? null : counts.get(id);
+        return value == null ? 0 : value;
+    }
+
+    private int countInside() {
+        int sum = 0;
+        for (final String id : inside) sum += countOf(id);
+        return sum;
+    }
+
+    /** Members folded away under this quest, and what shows them and opens this quest. */
+    void inside(final List<String> members, final Runnable show) {
+        inside = members;
+        showInside = show;
+        showCount();
     }
 
     /** For the comments of a goal whose heading is drawn elsewhere. */
@@ -269,9 +292,6 @@ final class ChecklistNoteRow extends Table {
             foldIcon = open == null ? null : NoteToolbarIcon.create(getSkin(),
                     open ? NoteToolbarIcon.Kind.OPEN : NoteToolbarIcon.Kind.CLOSED, "fold:" + checkbox.getName(),
                     open ? "Close" : "Open", () -> foldAction.run());
-            if (foldIcon != null) {
-                foldIcon.getImageCell().size(18);
-            }
             foldCell.setActor(foldIcon);
         }
         final float width = reserve ? FOLD_WIDTH : 0;
@@ -301,6 +321,12 @@ final class ChecklistNoteRow extends Table {
             return false;
         }
         if (comments != null && description != null && about.getActor() == detail) panel.setActor(detail);
+        if (description instanceof ChecklistDescription && claimNotes != null && canOpen()) {
+            final ChecklistDescription text = (ChecklistDescription) description;
+            text.opens(this::openFromTitle);
+            // Also after a rebuild: the text is never open without the comments, nor the other way round.
+            text.showFull(editorShown);
+        }
         if (comments == null || description != null) about.setActor(description);
         else if (about.getActor() != detail) about.setActor(null);
         placeComments();
@@ -342,6 +368,11 @@ final class ChecklistNoteRow extends Table {
 
     /** The word bubble is for commenting, so opening from it puts the cursor in the comment field. */
     private void openToWrite() {
+        if (!editorShown && countInside() > 0) {
+            // Some of the counted comments are on quests inside, so show those too.
+            showInside.run();
+            return;
+        }
         openEligibleItem();
         if (editorShown && currentComposer != null) {
             currentComposer.writeWhenReady();
@@ -390,7 +421,10 @@ final class ChecklistNoteRow extends Table {
     @Override public void act(float delta) {
         super.act(delta);
         final Composer composer=currentComposer;
-        if (composer!=null) composer.tickDraft(delta);
+        if (composer!=null) {
+            composer.tickDraft(delta);
+            composer.leaveUnchangedEdit();
+        }
         if (composer==null || composer.chrome==null) return;
         if (composer.chrome.isAdding()) {
             composer.chrome.checkDraftResize();
@@ -423,6 +457,7 @@ final class ChecklistNoteRow extends Table {
         if (currentComposer != null) currentComposer.flushDraft();
         if (editorShown && (currentComposer == null || currentComposer.canClose())) {
             close();
+            openDescription(false);
             foldedByCompletion = true;
         }
     }
@@ -431,7 +466,10 @@ final class ChecklistNoteRow extends Table {
     void reopenAfterUncheck() {
         if (!foldedByCompletion) return;
         foldedByCompletion = false;
-        if (!editorShown && canOpen() && (claimNotes == null || claimNotes.test(this))) openNote();
+        if (!editorShown && canOpen() && (claimNotes == null || claimNotes.test(this))) {
+            openDescription(true);
+            openNote();
+        }
     }
 
     boolean dismissForSwitch() {
@@ -549,6 +587,14 @@ final class ChecklistNoteRow extends Table {
                 }
                 detail.add(saved).growX().minWidth(0).row();
                 body.addCaptureListener(new InputListener() {
+                    @Override public boolean touchDown(InputEvent event, float x, float y, int pointer, int button) {
+                        // An open edit locks this field. A click means the user is done there, or has something to settle.
+                        if (active != null && !loading) {
+                            if (active.hasUncommittedEdit()) active.revealBlockedEdit();
+                            else active.cancel();
+                        }
+                        return false;
+                    }
                     @Override public boolean keyDown(InputEvent event,int key) {
                         if(key==Input.Keys.ESCAPE) escapeDraft();
                         else if((key==Input.Keys.ENTER || key==Input.Keys.NUMPAD_ENTER)
@@ -587,6 +633,18 @@ final class ChecklistNoteRow extends Table {
             if (focus != null && !focus.isDescendantOf(ChecklistNoteRow.this)) return;
             chrome.focusDraft();
             body.setCursorPosition(body.getText().length());
+        }
+
+        /** A click elsewhere closes an edit that changed nothing, once the click is complete so nothing moves under it. */
+        void leaveUnchangedEdit() {
+            if (active == null || !active.clickedAway) return;
+            active.clickedAway = false;
+            if (loading || active.hasUncommittedEdit()) return;
+            final Stage stage = getStage();
+            final Actor focus = stage.getKeyboardFocus();
+            final boolean moved = focus != null && !focus.isDescendantOf(active.noteSlot.getTable());
+            active.cancel();
+            if (moved) stage.setKeyboardFocus(focus);
         }
 
         private boolean durableDrafts() {
@@ -877,6 +935,8 @@ final class ChecklistNoteRow extends Table {
             ImageButton trash, quest;
             boolean delete, retryOnly, conflict;
             NoteEditResume resumed;
+            ClickAway away;
+            boolean clickedAway;
             boolean hasUncommittedEdit() {
                 return delete || retryOnly || conflict || edit!=null && !item.text.equals(edit.getText());
             }
@@ -993,7 +1053,14 @@ final class ChecklistNoteRow extends Table {
                         edit.setDisabled(false);
                         getStage().setKeyboardFocus(edit);
                         edit.setCursorPosition(resumed!=null?resumed.cursor:edit.getText().length());
-                        if (chrome!=null) chrome.revealEditor(noteSlot.getTable());
+                        if (chrome!=null) {
+                            chrome.revealEditor(noteSlot.getTable());
+                            if (away == null) {
+                                away = new ClickAway(() -> active == this && currentComposer == Composer.this && away != null,
+                                        () -> clickedAway = true, noteSlot.getTable());
+                                getStage().addCaptureListener(away);
+                            }
+                        }
                     }
                 }
                 resumed=null;
@@ -1139,7 +1206,7 @@ final class ChecklistNoteRow extends Table {
                     noteSlot.getTable().invalidateHierarchy();
                 }
                 final boolean requiresReload=conflict||retryOnly;
-                edit=null;commit=cancel=null;trash=quest=null;id=pendingText=null;
+                edit=null;away=null;clickedAway=false;commit=cancel=null;trash=quest=null;id=pendingText=null;
                 delete=retryOnly=conflict=false;
                 active=null;panel.clearChildren();panel.invalidateHierarchy();controls();
                 if(chrome!=null && getStage()!=null) getStage().setKeyboardFocus(savedText);

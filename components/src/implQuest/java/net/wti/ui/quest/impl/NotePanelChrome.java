@@ -42,10 +42,11 @@ final class NotePanelChrome {
     private static final String HELP = "The disk or Ctrl+Enter posts your comment. Until then it is a draft, kept on this device. The dot is brown while you have changes and green once they are kept. Enter starts a new line. The cross discards the draft.";
     private static final Color EDGE = new Color(.45f, .55f, .72f, .75f);
     private static final float COLLAPSED_HEIGHT = 32;
+    private static final float DOT_SIZE = 18, DOT_STRIP = 12;
     /** Editor-first only: the box around the text. */
     private Table frame;
     private final Cell<?> bodyCell;
-    private boolean collapsed, waiting;
+    private boolean collapsed;
     private boolean editing;
     private final Cell<Table> formSlot;
     private final Cell<Label> statusSlot;
@@ -83,10 +84,18 @@ final class NotePanelChrome {
             bar.setName("quest-note-actions");
             bar.left();
             form.add(bar).growX().minWidth(0).height(BAR_HEIGHT).padBottom(2).row();
-            frame = new Table(skin);
+            dot = new DraftDot(skin);
+            // The dot floats over the bottom right corner of the box, in a strip the text leaves free.
+            frame = new Table(skin) {
+                @Override public void layout() {
+                    super.layout();
+                    dot.setBounds(getWidth() - DOT_SIZE - 3, 0, DOT_SIZE, DOT_SIZE);
+                }
+            };
             frame.setName("quest-note-frame");
             frame.setBackground(OutlineDrawable.of(skin, EDGE));
             bodyCell = frame.add(body.viewport()).growX().minWidth(0).pad(1);
+            frame.addActor(dot);
             form.add(frame).growX().minWidth(0).padBottom(2);
         } else {
             bodyCell = form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2);
@@ -107,8 +116,6 @@ final class NotePanelChrome {
             copiedCell = bar.add((Actor) null);
             compactSave = bar.add((Button) null);
             compactCancel = bar.add((Button) null);
-            dot = new DraftDot(skin);
-            bar.add(dot).size(18).padLeft(4);
             draftWarning = warning(bar);
             compactRecovery = new Table(skin);
             compactRecovery.left().add(reload).minSize(48);
@@ -132,11 +139,8 @@ final class NotePanelChrome {
     /** One short line while the draft is empty. The cursor may already wait in it; typing makes room. */
     private void updateCollapsed() {
         if (!editorFirst) return;
-        final Stage stage = body.getStage();
         final boolean empty = body.getText().isEmpty();
-        final boolean focused = stage != null && stage.getKeyboardFocus() == body;
-        if (empty != collapsed || focused != waiting) {
-            waiting = focused;
+        if (empty != collapsed) {
             collapse(empty);
         }
     }
@@ -144,9 +148,9 @@ final class NotePanelChrome {
     private void collapse(final boolean value) {
         collapsed = value;
         body.setCollapsed(value);
-        bodyCell.left().minHeight(value ? COLLAPSED_HEIGHT : 80);
-        // The idle line centers its prompt; typing starts at the left (James, history #58, 07:30Z).
-        body.setAlignment(value && !waiting ? Align.center : Align.left);
+        bodyCell.left().minHeight(value ? COLLAPSED_HEIGHT : 80).padBottom(value ? 1 : DOT_STRIP);
+        // The empty line centers its prompt, with or without the cursor; text starts at the left.
+        body.setAlignment(value ? Align.center : Align.left);
         detail.invalidateHierarchy();
     }
 

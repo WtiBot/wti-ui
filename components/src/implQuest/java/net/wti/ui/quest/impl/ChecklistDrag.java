@@ -16,7 +16,8 @@ import java.util.Objects;
 
 /**
  * Dragging a quest by its title. The upper part of a row drops before it, the lower part after it and the
- * middle inside it. Below the last row of a branch, moving left steps out of the branch. Nothing moves until
+ * middle inside it. Below the last row of a branch, moving left steps out of the branch, and so does the empty
+ * space under a goal, whose quests end above it. Nothing moves until
  * the host has saved the drop and the board is read again.
  */
 final class ChecklistDrag extends InputListener {
@@ -65,6 +66,8 @@ final class ChecklistDrag extends InputListener {
     // Less than the distance at which the surrounding scroll pane starts to pan.
     private static final float START = 8;
     private static final float EDGE = 40, SPEED = 370;
+    /** More than the gap between two rows of a goal, less than the space under one. */
+    private static final float UNDER = 12;
     private final ChecklistTreeView tree;
     private final Drawable mark;
     private final Vector2 start = new Vector2(), stage = new Vector2(), point = new Vector2();
@@ -245,10 +248,11 @@ final class ChecklistDrag extends InputListener {
         while (at + 1 < rows.size() && y < rows.get(at + 1).top) {
             at++;
         }
-        if (at >= from && at < end) {
+        final Row row = rows.get(at);
+        final boolean under = y < row.bottom - UNDER;
+        if (at >= from && at < end && !(under && at == end - 1)) {
             return null;
         }
-        final Row row = rows.get(at);
         final float share = (row.top - y) / Math.max(1, row.top - row.bottom);
         final Drop drop;
         if (share < .3f) {
@@ -257,7 +261,7 @@ final class ChecklistDrag extends InputListener {
             // Dropped on the title, so it stands right below it (James, playtest pt5).
             drop = new Drop(row.quest, row.first, row, true, row.left, row.bottom);
         } else {
-            drop = below(rows, at, from, end, x);
+            drop = below(rows, at, from, end, under ? Float.NEGATIVE_INFINITY : x);
         }
         final Row next = sibling(rows, from, -1, -1);
         final String stays = next == null ? null : next.quest;

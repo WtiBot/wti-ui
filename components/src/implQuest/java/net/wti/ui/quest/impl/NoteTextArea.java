@@ -151,7 +151,7 @@ final class NoteTextArea extends TextArea {
         super.sizeChanged();
     }
 
-    /** The one-line field keeps its prompt even while it waits, focused, for the next comment. */
+    /** The one-line field keeps its prompt, in the same place, while it waits, focused, for the next comment. */
     @Override public void draw(final Batch batch, final float parentAlpha) {
         super.draw(batch, parentAlpha);
         final String prompt = getMessageText();
