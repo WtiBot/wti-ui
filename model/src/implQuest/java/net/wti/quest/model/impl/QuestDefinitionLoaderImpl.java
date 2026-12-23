@@ -7,9 +7,11 @@ import net.wti.lang.parser.ast.expr.UiContainerExpr;
 import net.wti.lang.parser.ast.expr.Expression;
 import net.wti.lang.parser.ast.expr.JsonContainerExpr;
 import net.wti.lang.parser.ast.expr.TemplateLiteralExpr;
+import net.wti.lang.parser.ast.expr.StringLiteralExpr;
 import net.wti.lang.parser.ast.visitor.ComposableXapiVisitor;
 import net.wti.model.core.AbstractClasspathXapiLoader;
 import net.wti.quest.api.QuestDefinition;
+import net.wti.quest.api.QuestDocumentRevision;
 import net.wti.quest.api.ChildRef;
 import net.wti.quest.api.ChildRole;
 import net.wti.quest.api.ChildStartPolicy;
@@ -17,6 +19,9 @@ import net.wti.quest.api.CompletionPolicy;
 import xapi.fu.In2;
 import xapi.model.X_Model;
 import xapi.model.api.ModelManifest;
+import xapi.model.api.ModelKey;
+import java.util.HashMap;
+import java.util.Map;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -82,6 +87,7 @@ public class QuestDefinitionLoaderImpl extends AbstractClasspathXapiLoader<Quest
         def.setCompletionPolicy(CompletionPolicy.ALL_OF);
         final String[] id = new String[1];
         final Expression[] rules = new Expression[1];
+        final Expression[] attachments = new Expression[1];
 
         final ComposableXapiVisitor<QuestDefinitionLoaderImpl> visitor =
                 ComposableXapiVisitor.onMissingFail(QuestDefinitionLoaderImpl.class)
@@ -138,6 +144,12 @@ public class QuestDefinitionLoaderImpl extends AbstractClasspathXapiLoader<Quest
                                     }
                                     rules[0] = attr.getExpression();
                                     break;
+                                case "sharedAttachmentKeys":
+                                    if (attachments[0] != null) {
+                                        throw new IllegalArgumentException(resourceName + ": duplicate sharedAttachmentKeys");
+                                    }
+                                    attachments[0] = attr.getExpression();
+                                    break;
                                 default:
                                     break;
                             }
@@ -153,7 +165,39 @@ public class QuestDefinitionLoaderImpl extends AbstractClasspathXapiLoader<Quest
         if (rules[0] != null) {
             def.setRules(new QuestDefinitionRecurrenceReader(resourceName).read(rules[0], def.getKey()));
         }
+        if (attachments[0] != null) def.setSharedAttachmentKeys(readAttachmentKeys(attachments[0], resourceName));
         callback.in(resourceName, def);
+    }
+
+    private ModelKey[] readAttachmentKeys(final Expression expression, final String resourceName) {
+        if (!(expression instanceof JsonContainerExpr) || !((JsonContainerExpr) expression).isArray()) {
+            throw new IllegalArgumentException(resourceName + ": expected an array of document revision keys");
+        }
+        final List<ModelKey> keys = new ArrayList<>();
+        final Set<List<String>> seen = new HashSet<>();
+        for (final Expression item : ((JsonContainerExpr) expression).getValues()) {
+            if (keys.size() >= QuestDocumentReader.MAX_ATTACHMENTS
+                    || !(item instanceof UiContainerExpr)
+                    || !"QuestDocumentRevision".equals(((UiContainerExpr) item).getName())) {
+                throw new IllegalArgumentException(resourceName + ": invalid document revision key");
+            }
+            final Map<String, String> fields = new HashMap<>();
+            for (final UiAttrExpr field : ((UiContainerExpr) item).getAttributes()) {
+                final String name = field.getNameString();
+                if (!("namespace".equals(name) || "documentId".equals(name) || "revision".equals(name))
+                        || !(field.getExpression() instanceof StringLiteralExpr)
+                        || fields.put(name, ((StringLiteralExpr) field.getExpression()).getValue()) != null) {
+                    throw new IllegalArgumentException(resourceName + ": invalid document revision key");
+                }
+            }
+            final QuestDocumentRevision ref = new QuestDocumentRevision(
+                    fields.get("namespace"), fields.get("documentId"), fields.get("revision"));
+            if (((UiContainerExpr) item).getBody() != null || !seen.add(java.util.Arrays.asList(ref.namespace(), ref.documentId()))) {
+                throw new IllegalArgumentException(resourceName + ": invalid or duplicate document key");
+            }
+            keys.add(ref.toKey(X_Model.getService()));
+        }
+        return keys.toArray(new ModelKey[0]);
     }
 
     private void readChildren(final QuestDefinition definition, final Expression expression, final String resourceName) {
