@@ -4,22 +4,16 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
-import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.Cell;
 import com.badlogic.gdx.scenes.scene2d.ui.Button;
-import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
-import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
-import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
-import com.badlogic.gdx.scenes.scene2d.utils.FocusListener;
 import com.badlogic.gdx.utils.Align;
 
 /** Compact presentation only. The composer owns the draft, transport, and acknowledgement. */
@@ -34,13 +28,15 @@ final class NotePanelChrome {
     private final Cell<Table> draftActions, recoveryAction;
     private final Table compactDraft, compactRecovery;
     private Cell<Button> compactSave, compactCancel;
-    private Label savedState;
-    private static final String HELP = "Saved means on this device, not posted. Disk or Ctrl+Enter posts. Enter inserts a new line. Cross discards the draft.";
-    private static final float COLLAPSED_HEIGHT = 44;
-    /** Editor-first only: one box that draws around the text and its buttons (WTI-UI-02 note editor). */
+    private DraftDot dot;
+    static final String SAVING_DRAFT = "Saving draft on this device...";
+    static final String DRAFT_KEPT = "Draft saved on this device.";
+    private static final String HELP = "The disk or Ctrl+Enter posts your comment. Until then it is a draft, kept on this device. The dot is brown while you have changes and green once they are kept. Enter starts a new line. The cross discards the draft.";
+    private static final Color EDGE = new Color(.45f, .55f, .72f, .75f);
+    private static final float COLLAPSED_HEIGHT = 32;
+    /** Editor-first only: one box around the text and, once in use, its buttons. */
     private Table frame;
-    private Drawable frameBackground, frameFocused;
-    private final Cell<ScrollPane> bodyCell;
+    private final Cell<?> bodyCell;
     private boolean collapsed;
     private boolean editing;
     private final Cell<Table> formSlot;
@@ -74,29 +70,11 @@ final class NotePanelChrome {
         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
 
         if (editorFirst) {
+            // The bubble beside it says what this is, so the field needs an edge but no name.
             frame = new Table(skin);
             frame.setName("quest-note-frame");
-            // The field's own background moves to the frame, so its buttons sit inside the box.
-            final TextField.TextFieldStyle own = new TextField.TextFieldStyle(body.getStyle());
-            frameBackground = own.background;
-            frameFocused = own.focusedBackground != null ? own.focusedBackground : own.background;
-            own.background = own.focusedBackground = null;
-            body.setStyle(own);
-            frame.setBackground(frameBackground);
-            body.addListener(new FocusListener() {
-                @Override public void keyboardFocusChanged(FocusEvent event, Actor actor, boolean focused) {
-                    frame.setBackground(focused ? frameFocused : frameBackground);
-                }
-            });
-            // The legend: a comment icon on the box, its word only in the tooltip.
-            final Image legend = new Image(NoteToolbarIcon.drawable(skin, NoteToolbarIcon.Kind.COMMENT));
-            legend.setName("quest-note-legend");
-            NoteTooltip.attach(legend, skin, "Comments", true);
-            legend.addListener(new ClickListener() {
-                @Override public void clicked(InputEvent event, float x, float y) { focusDraft(); }
-            });
-            frame.add(legend).size(18).top().left().padLeft(6).padTop(12).padRight(2);
-            bodyCell = frame.add(body.viewport()).growX().minWidth(0).minHeight(80);
+            frame.setBackground(OutlineDrawable.of(skin, EDGE));
+            bodyCell = frame.add(body.viewport()).growX().minWidth(0).pad(1);
             frame.row();
             form.add(frame).growX().minWidth(0).padBottom(2);
         } else {
@@ -114,19 +92,17 @@ final class NotePanelChrome {
                 detail.invalidateHierarchy();
             });
             help.setName("Help");
+            help.setStyle(NoteToolbarIcon.flat(skin, (TextButton.TextButtonStyle) help.getStyle()));
             NoteTooltip.attachHelp(help, skin, HELP);
             compactDraft = new Table(skin);
             draftWarning = addInlineActions(compactDraft, help, save, cancel);
             final Table compactStrip = (Table) draftWarning.getParent();
             compactSave = compactStrip.getCell(save);
             compactCancel = compactStrip.getCell(cancel);
-            final Label.LabelStyle badgeStyle = new Label.LabelStyle(skin.get(Label.LabelStyle.class));
-            savedState = new Label("", badgeStyle);
-            savedState.setName("quest-note-saved");
-            savedState.setFontScale(.8f);
-            compactStrip.add(savedState).padLeft(4);
-            // Inside the box, below the typing area: the box's fat bottom pad.
-            draftActions = frame.add((Table) null).colspan(2).growX().minWidth(0); frame.row();
+            dot = new DraftDot(skin);
+            compactStrip.add(dot).size(18).padLeft(4);
+            // Inside the box, below the typing area: James's "fat bottom pad" (history #58, 07:28Z).
+            draftActions = frame.add((Table) null).growX().minWidth(0).padLeft(1).padRight(1).padBottom(1); frame.row();
             compactRecovery = new Table(skin);
             compactRecovery.left().add(reload).minSize(48);
             recoveryAction = form.add((Table) null).growX().minWidth(0); form.row();
@@ -168,8 +144,8 @@ final class NotePanelChrome {
     private void collapse(final boolean value) {
         collapsed = value;
         body.setCollapsed(value);
-        // Full width either way, so the box lines up with its row; the empty line centers its prompt.
-        bodyCell.minHeight(value ? COLLAPSED_HEIGHT : 80);
+        bodyCell.left().minHeight(value ? COLLAPSED_HEIGHT : 80);
+        // The idle line centers its prompt; typing starts at the left (James, history #58, 07:30Z).
         body.setAlignment(value ? Align.center : Align.left);
         placeDraftActions();
         detail.invalidateHierarchy();
@@ -329,17 +305,45 @@ final class NotePanelChrome {
 
     boolean keepsFormOpen() { return editorFirst; }
 
+    /** The field differs from what is kept on this device. */
+    void draftChanged() {
+        if (dot != null) dot.changed();
+    }
+
+    void draftDiscarded() {
+        if (dot != null) dot.hide();
+    }
+
+    /** The comment itself is saved, not just its draft. */
+    void posted() {
+        if (dot != null) {
+            dot.changed();
+            dot.kept();
+        }
+    }
+
     void status(final String text) {
         draftWarning.setText("");
-        if (savedState != null) {
-            final boolean saved = "Draft saved on this device.".equals(text);
-            final boolean waiting = "Loading notes...".equals(text) || "Reloading notes...".equals(text)
-                    || "Adding note...".equals(text);
-            savedState.setText(saved ? "Saved" : waiting ? "Wait" : "");
-            savedState.setColor(saved ? new Color(.50f, .85f, .60f, 1f) : Color.LIGHT_GRAY);
-            statusSlot.setActor(text.isEmpty() || saved || waiting ? null : status);
-        } else statusSlot.setActor(text.isEmpty() ? null : status);
-        detail.invalidateHierarchy();
+        final Label shown;
+        if (dot != null) {
+            final boolean saved = text.isEmpty() || DRAFT_KEPT.equals(text);
+            final boolean waiting = SAVING_DRAFT.equals(text) || "Loading notes...".equals(text)
+                    || "Reloading notes...".equals(text) || "Adding note...".equals(text);
+            if (DRAFT_KEPT.equals(text)) {
+                dot.kept();
+            } else if (text.isEmpty()) {
+                dot.settle();
+            } else if (!waiting) {
+                dot.hide();
+            }
+            shown = saved || waiting ? null : status;
+        } else {
+            shown = text.isEmpty() ? null : status;
+        }
+        if (statusSlot.getActor() != shown) {
+            statusSlot.setActor(shown);
+            detail.invalidateHierarchy();
+        }
     }
 
 }

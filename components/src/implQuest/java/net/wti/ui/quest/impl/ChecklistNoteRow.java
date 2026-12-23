@@ -5,10 +5,14 @@ import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.*;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
+import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Timer;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -19,7 +23,22 @@ final class ChecklistNoteRow extends Table {
     private final String root, member;
     private final ChecklistTreeView.Notes notes;
     private final Table detail;
-    private Cell<Actor> childAdd, childDraft, about;
+    private Cell<Actor> childAdd, childDraft, about, titleCell, foldCell, progressCell;
+    private Cell<Table> panel;
+    private Cell<?> header, bubbleCell, lowerCell;
+    /** Where text under the title starts: past the checkbox and the title's own margin. */
+    private static final float TITLE_INSET = 52, BUBBLE_WIDTH = 48, BUBBLE_HEIGHT = 34;
+    /** A title field has the title's own small side margin, so it starts right after the checkbox. */
+    static final float TITLE_FIELD = 48;
+    static final int FOLD_WIDTH = 24;
+    private float inset = TITLE_INSET;
+    private ImageButton comments, foldIcon;
+    private Label commentCount, progress;
+    private Boolean foldOpen;
+    private Runnable foldAction;
+    /** Shared with the goal, so a count survives a rebuilt row. */
+    private Map<String, Integer> counts;
+    private boolean foldedByCompletion;
     private final Table overflowDetail;
     private final TextButton title;
     private final Consumer<ChecklistNoteRow> claimMenu;
@@ -57,13 +76,15 @@ final class ChecklistNoteRow extends Table {
         if (claimMenu != null) {
             final Table targets = new Table(skin);
             checkbox.setText("");
+            foldCell = targets.add((Actor) null);
             targets.add(checkbox).minSize(48).fill();
             title = button("", this::openEligibleItem);
             ChecklistRowChrome.flattenTitle(title, skin);
             title.setName("open:" + checkbox.getName());
             title.setDisabled(!canOpen());
             title.getLabel().setAlignment(com.badlogic.gdx.utils.Align.left);
-            targets.add(title).growX().minWidth(0).minHeight(48);
+            titleCell = targets.<Actor>add(title).growX().minWidth(0).minHeight(48);
+            progressCell = targets.add((Actor) null);
             if (overflowDetail != null) {
                 final TextButton overflow = button("...", this::menu);
                 overflow.setName("actions:" + checkbox.getName());
@@ -95,14 +116,22 @@ final class ChecklistNoteRow extends Table {
                 });
             }
             childAdd = targets.add((Actor) null);
-            add(targets).growX().minWidth(0).row();
-            // Starts under the title text, past the checkbox, and stays above open notes.
-            about = add((Actor) null).growX().minWidth(0);
+            header = add(targets).growX().minWidth(0);
+            row();
+            // Under the checkbox: the comment bubble, level with the end of the description beside it.
+            final Table lower = new Table(skin);
+            final boolean commented = canOpen() && claimNotes != null;
+            bubbleCell = lower.add(commented ? commentButton() : null).width(commented ? BUBBLE_WIDTH : 0)
+                    .height(commented ? BUBBLE_HEIGHT : 0).top();
+            about = lower.add((Actor) null).growX().minWidth(0).top().padLeft(commented ? TITLE_INSET - BUBBLE_WIDTH : TITLE_INSET);
+            lowerCell = add(lower).growX().minWidth(0);
             row();
             childDraft = add((Actor) null).growX().minWidth(0);
             row();
             if(overflowDetail!=null)add(overflowDetail).growX().minWidth(0).row();
-            add(detail).growX().minWidth(0).row();
+            panel = add(detail).growX().minWidth(0).padLeft(claimNotes == null ? 0 : inset);
+            row();
+            placeComments();
             return;
         }
         title = null;
@@ -134,11 +163,120 @@ final class ChecklistNoteRow extends Table {
     }
     void authoring(final Actor add, final Actor draft) {
         if (childAdd == null) return;
-        if (childAdd.getActor() == add && childDraft.getActor() == draft) return;
-        final boolean reserved = add != null || draft != null;
+        // A rename happens in the title's own place; every other draft opens below the row.
+        final boolean renaming = renames(draft);
+        final Actor heading = renaming ? draft : title;
+        final Actor below = renaming ? null : draft;
+        if (childAdd.getActor() == add && childDraft.getActor() == below && titleCell.getActor() == heading) return;
+        titleCell.setActor(heading);
+        final boolean reserved = add != null || below != null;
         childAdd.setActor(add).width(reserved ? ChecklistRowChrome.ACTION_WIDTH : Value.zero)
                 .height(reserved ? 48 : 0).padRight(reserved ? 4 : 0);
-        childDraft.setActor(draft);
+        childDraft.setActor(below);
+        invalidateHierarchy();
+    }
+
+    void childProgress(final String value) {
+        if (progress != null) progress.setText(value);
+    }
+
+    static boolean renames(final Actor draft) {
+        return draft != null && "rename-quest-inline".equals(draft.getName());
+    }
+
+    /** The same comments as a click on the title, with how many there are. Never used for completion. */
+    private Actor commentButton() {
+        comments = NoteToolbarIcon.create(getSkin(), NoteToolbarIcon.Kind.COMMENT, "comments:" + checkbox.getName(),
+                "Comments", this::openToWrite);
+        commentCount = getSkin().has("small-white", Label.LabelStyle.class)
+                ? new Label("", getSkin(), "small-white") : new Label("", getSkin());
+        commentCount.setName("comment-count:" + checkbox.getName());
+        commentCount.setFontScale(.7f);
+        commentCount.setAlignment(Align.center);
+        commentCount.setTouchable(Touchable.disabled);
+        final Container<Label> number = new Container<>(commentCount);
+        // The bubble's tail takes the lower part of the picture, so its middle sits a little higher.
+        number.padBottom(5);
+        number.setTouchable(Touchable.disabled);
+        final Stack stack = new Stack(comments, number);
+        showCount();
+        return stack;
+    }
+
+    /** For a goal whose heading is drawn elsewhere: only the bubble, the description and the comments. */
+    void dropTitleLine() {
+        header.setActor(null);
+    }
+
+    /** Without a description the space beside the bubble is free, so open comments start there. */
+    private void placeComments() {
+        if (comments == null) return;
+        final boolean beside = about.getActor() == null || about.getActor() == detail;
+        // Adding the panel to its new place takes it out of the old one and keeps the cursor in it.
+        if (beside) about.setActor(detail);
+        else if (panel.getActor() != detail) panel.setActor(detail);
+        bubbleCell.align(beside ? Align.top : Align.bottom);
+    }
+
+    void commentCounts(final Map<String, Integer> shared) {
+        counts = shared;
+        showCount();
+    }
+
+    void showCount() {
+        if (commentCount == null) {
+            return;
+        }
+        final Integer value = counts == null ? null : counts.get(member);
+        commentCount.setText(value == null || value == 0 ? "" : Integer.toString(value));
+        comments.getImage().getColor().a = value == null || value == 0 ? .55f : 1f;
+    }
+
+    private void counted(final int value) {
+        if (counts != null) {
+            counts.put(member, value);
+            showCount();
+        }
+    }
+
+    String commentMember() {
+        return commentCount == null ? null : member;
+    }
+
+    /** Null hides the toggle but keeps its width when the list has parents, so checkboxes stay in one column. */
+    void children(final boolean reserve, final Boolean open, final String left, final Runnable toggle) {
+        if (foldCell == null) {
+            return;
+        }
+        foldAction = toggle;
+        if (!Objects.equals(foldOpen, open)) {
+            foldOpen = open;
+            foldIcon = open == null ? null : NoteToolbarIcon.create(getSkin(),
+                    open ? NoteToolbarIcon.Kind.OPEN : NoteToolbarIcon.Kind.CLOSED, "fold:" + checkbox.getName(),
+                    open ? "Close" : "Open", () -> foldAction.run());
+            if (foldIcon != null) {
+                foldIcon.getImageCell().size(18);
+            }
+            foldCell.setActor(foldIcon);
+        }
+        final float width = reserve ? FOLD_WIDTH : 0;
+        foldCell.width(width).height(reserve ? 48 : 0);
+        inset = TITLE_INSET + width;
+        lowerCell.padLeft(width);
+        if (claimNotes != null) {
+            panel.padLeft(inset);
+        }
+        if (left == null) {
+            progressCell.setActor(null).pad(0);
+            progress = null;
+        } else {
+            if (progress == null) {
+                progress = new Label("", getSkin());
+                progress.setName("children:" + checkbox.getName());
+                progressCell.setActor(progress).padLeft(6).padRight(6);
+            }
+            progress.setText(left);
+        }
         invalidateHierarchy();
     }
 
@@ -147,7 +285,10 @@ final class ChecklistNoteRow extends Table {
         if (about == null) {
             return false;
         }
-        about.setActor(description).padLeft(description == null ? 0 : 52);
+        if (comments != null && description != null && about.getActor() == detail) panel.setActor(detail);
+        if (comments == null || description != null) about.setActor(description);
+        else if (about.getActor() != detail) about.setActor(null);
+        placeComments();
         invalidateHierarchy();
         return true;
     }
@@ -167,11 +308,20 @@ final class ChecklistNoteRow extends Table {
 
     private void openEligibleItem() {
         if (!canOpen()) return;
+        foldedByCompletion = false;
         if (editorShown) {closeFromTitle();return;}
         if (claimNotes!=null && !claimNotes.test(this)) return;
         if (overflowDetail!=null) claimMenu.accept(this);
         openDescription(true);
         openNote();
+    }
+
+    /** The word bubble is for commenting, so opening from it puts the cursor in the comment field. */
+    private void openToWrite() {
+        openEligibleItem();
+        if (editorShown && currentComposer != null) {
+            currentComposer.writeWhenReady();
+        }
     }
 
     void dismissMenu() {
@@ -233,7 +383,17 @@ final class ChecklistNoteRow extends Table {
     // An asynchronous receipt is not a request to navigate away or move keyboard focus.
     void foldAfterCompletion() {
         if (currentComposer != null) currentComposer.flushDraft();
-        if (editorShown && (currentComposer == null || currentComposer.canClose())) close();
+        if (editorShown && (currentComposer == null || currentComposer.canClose())) {
+            close();
+            foldedByCompletion = true;
+        }
+    }
+
+    /** An undone check puts back the comments that checking closed. The caller knows nothing else is open. */
+    void reopenAfterUncheck() {
+        if (!foldedByCompletion) return;
+        foldedByCompletion = false;
+        if (!editorShown && canOpen() && (claimNotes == null || claimNotes.test(this))) openNote();
     }
 
     boolean dismissForSwitch() {
@@ -244,7 +404,8 @@ final class ChecklistNoteRow extends Table {
 
     private void closeFromTitle() {
         if (dismissForSwitch()) {
-            if(title!=null && getStage()!=null)getStage().setKeyboardFocus(title);
+            final Actor heading = title != null && title.getStage() != null ? title : comments;
+            if (heading != null && heading.getStage() != null) heading.getStage().setKeyboardFocus(heading);
         }
     }
 
@@ -329,6 +490,7 @@ final class ChecklistNoteRow extends Table {
         private Object readTicket;
         private boolean loading, readingNotes, needsReload, refreshPending;
         private int count, request;
+        private boolean writeNext;
         private EntryActions active;
         private final Table saved=new Table(getSkin());
         private final NoteTextArea body=new NoteTextArea("",getSkin());
@@ -368,6 +530,22 @@ final class ChecklistNoteRow extends Table {
                 @Override public void changed(ChangeEvent event,Actor actor){autosaveDraft();controls();}
             });
             invalidateHierarchy();
+        }
+
+        /** The field takes no typing until the draft and comments are read, so the cursor waits for that. */
+        void writeWhenReady() {
+            writeNext = chrome != null;
+            focusForWriting();
+        }
+
+        private void focusForWriting() {
+            if (!writeNext || body.isDisabled() || body.getStage() == null) return;
+            writeNext = false;
+            final Actor focus = getStage().getKeyboardFocus();
+            // Someone who has moved on to another quest keeps their place.
+            if (focus != null && !focus.isDescendantOf(ChecklistNoteRow.this)) return;
+            chrome.focusDraft();
+            body.setCursorPosition(body.getText().length());
         }
 
         private boolean durableDrafts() {
@@ -416,9 +594,10 @@ final class ChecklistNoteRow extends Table {
             if (!durableDrafts() || !liveDraft()) return;
             pendingDraft = newDraftVersion();
             draftQuiet = .35f;
-            // The compact strip keeps one steady "Saved" while typing; only a failure changes it.
+            if (chrome != null) chrome.draftChanged();
+            // The compact strip says nothing while typing; it blinks for the save and shows a failure.
             if ((chrome == null || !chrome.keepsFormOpen())
-                    && "Draft saved on this device.".contentEquals(status.getText())) setStatus("");
+                    && NotePanelChrome.DRAFT_KEPT.contentEquals(status.getText())) setStatus("");
         }
 
         private void tickDraft(float delta) {
@@ -430,11 +609,12 @@ final class ChecklistNoteRow extends Table {
             if (snapshot == null) return;
             pendingDraft = null;
             lastWriteVersion = snapshot.version;
+            if (chrome != null && chrome.keepsFormOpen()) setStatus(NotePanelChrome.SAVING_DRAFT);
             notes.storeDraft(root, member, snapshot, saved -> {
                 if (!liveDraft() || !snapshot.version.equals(draftVersion)) return;
                 if (saved.error == null && snapshot.version.equals(saved.version)) {
                     storedVersion = saved.version;
-                    setStatus("Draft saved on this device.");
+                    setStatus(NotePanelChrome.DRAFT_KEPT);
                 } else setStatus("Draft is not saved on this device.");
                 controls();
             });
@@ -479,7 +659,7 @@ final class ChecklistNoteRow extends Table {
             final boolean restoreFocus=chrome.ownsDraftFocus(focus);
             clearStoredDraft();
             body.setText("");attemptId=null;attemptText=null;
-            chrome.showForm(false);setStatus("");controls();
+            chrome.showForm(false);setStatus("");chrome.draftDiscarded();controls();
             if (restoreFocus && stage.getKeyboardFocus()==null) chrome.focusAdd();
         }
 
@@ -490,9 +670,9 @@ final class ChecklistNoteRow extends Table {
 
         void install(ChecklistTreeView.NoteResult result) {
             revision=result.revision;count=result.notes.size();
+            counted(count);
             saved.clearChildren();
             if (chrome==null) saved.add(label("Saved notes")).growX().minWidth(0).row();
-            // No empty-state line: the comment box itself shows there is nothing yet (James, Dec 23).
             boolean first = true;
             for(final ChecklistTreeView.NoteItem item:result.notes) {
                 if (chrome != null && !first) saved.add(new NoteDivider(getSkin())).growX().height(1).padTop(4).padBottom(4).row();
@@ -539,7 +719,7 @@ final class ChecklistNoteRow extends Table {
                 }
             }
             saved.invalidateHierarchy();
-            if(chrome!=null && getStage()!=null && getStage().getKeyboardFocus()==null && count>0)
+            if(chrome!=null && !writeNext && getStage()!=null && getStage().getKeyboardFocus()==null && count>0)
                 getStage().setKeyboardFocus(saved.findActor("quest-saved-note:"+result.notes.get(0).id));
         }
         void controls() {
@@ -549,6 +729,7 @@ final class ChecklistNoteRow extends Table {
             addNote.setDisabled(draftReadPending||loading||needsReload||active!=null||body.getText().trim().isEmpty()||count>=32);
             reload.setDisabled(loading||active!=null);
             if (chrome!=null) chrome.apply(loading||active!=null,!needsReload&&count<32,!addNote.isDisabled(),loading,active!=null);
+            focusForWriting();
         }
         void submit() {
             if(addNote.isDisabled())return;
@@ -588,6 +769,7 @@ final class ChecklistNoteRow extends Table {
                     setStatus(chrome==null ? "Note added" : "");
                     controls();
                     if (refocus) chrome.focusDraft();
+                    if (chrome != null) chrome.posted();
                 } else {
                     // Never clear the draft on a failure. Reload reconciles uncertain acknowledgment.
                     needsReload=result.revision==-409||result.revision==-2||result.error==null;
@@ -631,7 +813,7 @@ final class ChecklistNoteRow extends Table {
                     attemptId=null;attemptText=null;
                     if (!matched) autosaveDraft();
                     setStatus(body.getText().isEmpty()?"Note added":"Earlier note added. Draft kept.");
-                } else setStatus(body.getText().isEmpty()?"":durablyStored()?"Draft saved on this device.":"Draft kept.");
+                } else setStatus(body.getText().isEmpty()?"":durablyStored()?NotePanelChrome.DRAFT_KEPT:"Draft kept.");
                 controls();
             });
         }

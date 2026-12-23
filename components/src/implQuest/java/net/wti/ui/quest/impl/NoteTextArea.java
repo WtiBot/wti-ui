@@ -19,7 +19,7 @@ final class NoteTextArea extends TextArea {
     private int minRows = MIN_ROWS;
 
     NoteTextArea(String text, Skin skin) {
-        super(text, skin);
+        super(text, QuestFieldStyle.comment(skin));
         setPrefRows(MIN_ROWS);
         setHeight(getPrefHeight());
         viewport = new ScrollPane(this) {

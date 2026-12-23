@@ -42,6 +42,11 @@ class ChecklistTreeViewSpec extends Specification {
         skin.add('default', new TextButton.TextButtonStyle(null, null, null, font))
         skin.add('default', new CheckBox.CheckBoxStyle(null, null, font, null))
         skin.add('default', new ScrollPane.ScrollPaneStyle())
+        // No natives here, so no icon may be drawn on demand.
+        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(skin.get(Label.LabelStyle), null))
+        NoteToolbarIcon.Kind.values().each { kind ->
+            skin.add('lifequest-note-toolbar-' + kind.name(), new TextureRegionDrawable())
+        }
         view = new ChecklistTreeView(skin, { key -> intents << key })
     }
     def cleanup() { com.badlogic.gdx.Gdx.app = previousApp }
@@ -423,10 +428,6 @@ class ChecklistTreeViewSpec extends Specification {
         }
         def label = skin.get(Label.LabelStyle)
         skin.add('default', new TextField.TextFieldStyle(label.font, Color.WHITE, null, null, null))
-        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(label, null))
-        NoteToolbarIcon.Kind.values().each { kind ->
-            skin.add('lifequest-note-toolbar-' + kind.name(), new TextureRegionDrawable())
-        }
         new Stage(viewport, Stub(Batch)) {
             @Override Vector2 screenToStageCoordinates(Vector2 point) { point }
         }
@@ -503,9 +504,7 @@ class ChecklistTreeViewSpec extends Specification {
         1 * notes.load('packing', 'child-member', _) >> { root, member, done ->
             done.accept(new ChecklistTreeView.NoteResult(0L, [], null))
         }
-        // James, Dec 23: no empty-state line; the box's structure says it.
-        !actors(view).find { it instanceof Label && it.text.toString() == 'No notes yet.' }
-        view.findActor('note-pane-add')
+        !actors(view).any { it instanceof Label && it.text.toString() == 'No notes yet.' }
 
         when:
         view.findActor('Reload notes').fire(new ChangeListener.ChangeEvent())
@@ -520,7 +519,6 @@ class ChecklistTreeViewSpec extends Specification {
         }
         stage.keyboardFocus.text == 'Second'
         view.findActor('quest-saved-note:a') != null
-        !actors(view).find { it instanceof Label && it.text.toString() == 'No notes yet.' }
 
         when:
         f2('a')
@@ -1040,7 +1038,9 @@ class ChecklistTreeViewSpec extends Specification {
         then:
         pos(task(2)).y > pos(draft).y
         pos(draft).y > pos(task(3)).y
-        Math.abs(pos(draft).x - pos(task(2)).x) <= 1
+        // The words start where the new row's title will: right after its checkbox.
+        Math.abs(pos(draft).x - pos(task(2)).x - 48) <= 1
+        pos(task(2)).x - pos(task(1)).x == 24
 
         when:
         view.setGoalAuthoring('a', 'q1', add, rename)
@@ -1048,8 +1048,9 @@ class ChecklistTreeViewSpec extends Specification {
 
         then:
         !draft.isDescendantOf(view)
-        pos(task(1)).y > pos(rename).y
-        pos(rename).y > pos(task(2)).y
+        Math.abs(pos(rename).y + rename.height / 2 - pos(task(1)).y - task(1).height / 2) <= 1
+        pos(rename).x > pos(task(1)).x
+        !view.findActor('open:task:q1')
 
         when:
         view.setGoalAuthoring('a', 'q1', add, null)
@@ -1057,8 +1058,9 @@ class ChecklistTreeViewSpec extends Specification {
         view.validate()
 
         then:
-        pos(view.findActor('goal:a')).y > pos(rename).y
+        !view.findActor('goal:a')
         pos(rename).y > pos(task(0)).y
+        view.findActor('open:task:q1')
         intents.empty
 
         where:
@@ -1438,9 +1440,8 @@ class ChecklistTreeViewSpec extends Specification {
         pencil instanceof ImageButton
         pencil.style.imageUp.is(skin.get('lifequest-note-toolbar-PENCIL', TextureRegionDrawable))
         pencil.style.up == null
-        pencil.style.over.is(regular.over)
-        pencil.style.focused.is(regular.over)
-        pencil.style.down.is(regular.down)
+        pencil.style.over == null
+        pencil.style.down == null
 
         when:
         def fourthRow = find('quest-saved-note:R004').parent
@@ -1556,16 +1557,13 @@ class ChecklistTreeViewSpec extends Specification {
         !stage.keyboardFocus.is(editor)
         editor.messageText == 'Add comment'
         !view.findActor('Help')
-        // The legend and the field share one box, as wide as the row.
-        def frame = view.findActor('quest-note-frame')
-        editor.isDescendantOf(frame) && view.findActor('quest-note-legend').isDescendantOf(frame)
         ['note-pane-add', 'Close subquest', 'Reload notes', 'Save note', 'Cancel'].every { !view.findActor(it) }
 
         when:
         editor.text = 'Keep this unsaved text'
         editor.fire(new ChangeListener.ChangeEvent())
-        // With text, the help, save and discard buttons sit inside the box, below the typing area.
-        ['Help', 'Save note', 'Cancel'].every { view.findActor(it).isDescendantOf(frame) }
+        // With text, ?, save and discard sit inside the box, below the typing area (James, history #58).
+        ['Help', 'Save note', 'Cancel'].every { view.findActor(it).isDescendantOf(view.findActor('quest-note-frame')) }
         click('Save note')
 
         then:
