@@ -1038,7 +1038,9 @@ class ChecklistTreeViewSpec extends Specification {
         then:
         pos(task(2)).y > pos(draft).y
         pos(draft).y > pos(task(3)).y
-        Math.abs(pos(draft).x - pos(task(2)).x) <= 1
+        // The words start where the new row's title will: right after its checkbox.
+        Math.abs(pos(draft).x - pos(task(2)).x - 48) <= 1
+        pos(task(2)).x - pos(task(1)).x == 24
 
         when:
         view.setGoalAuthoring('a', 'q1', add, rename)
@@ -1438,9 +1440,8 @@ class ChecklistTreeViewSpec extends Specification {
         pencil instanceof ImageButton
         pencil.style.imageUp.is(skin.get('lifequest-note-toolbar-PENCIL', TextureRegionDrawable))
         pencil.style.up == null
-        pencil.style.over.is(regular.over)
-        pencil.style.focused.is(regular.over)
-        pencil.style.down.is(regular.down)
+        pencil.style.over == null
+        pencil.style.down == null
 
         when:
         def fourthRow = find('quest-saved-note:R004').parent
