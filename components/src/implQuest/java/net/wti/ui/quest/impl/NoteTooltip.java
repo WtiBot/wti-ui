@@ -24,7 +24,17 @@ final class NoteTooltip extends TextTooltip {
     }
 
     static void attach(Actor actor, Skin skin, String text, boolean instant, boolean preferAbove) {
-        final NoteTooltip hint = new NoteTooltip(text, skin, instant, preferAbove);
+        attach(actor, new NoteTooltip(text, style(skin), instant, preferAbove));
+    }
+
+    static void attachHelp(Actor actor, Skin skin, String text) {
+        final TextTooltipStyle help = new TextTooltipStyle(style(skin));
+        help.label.background = null;
+        help.wrapWidth = 280;
+        attach(actor, new NoteTooltip(text, help, true, true));
+    }
+
+    private static void attach(Actor actor, NoteTooltip hint) {
         actor.addListener(hint);
         actor.addListener(new FocusListener() {
             @Override public void keyboardFocusChanged(FocusEvent event, Actor current, boolean gained) {
@@ -39,8 +49,8 @@ final class NoteTooltip extends TextTooltip {
         });
     }
 
-    private NoteTooltip(String text, Skin skin, boolean instant, boolean preferAbove) {
-        super(text, style(skin));
+    private NoteTooltip(String text, TextTooltipStyle style, boolean instant, boolean preferAbove) {
+        super(text, style);
         this.preferAbove=preferAbove;
         setInstant(instant);
         getContainer().setTouchable(Touchable.disabled);
