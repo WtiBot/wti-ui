@@ -206,23 +206,31 @@ class ChecklistDurableNoteDraftSpec extends Specification {
 
         then:
         stage.keyboardFocus == null && !find('Save note') && !find('Help')
-        small[0] <= 260 && small[1] < 60
+        small[1] < 60
 
         when:
         stage.setKeyboardFocus(body()); settle()
 
         then:
-        body().parent.width > small[0] && body().parent.height > small[1]
+        body().parent.width == small[0] && body().parent.height > small[1]
         find('Help')
 
         when:
         type('first'); view.act(.4f)
-        def badge = find('quest-note-saved') as Label
-        def shown = badge.text.toString()
+        def dot = find('quest-note-busy') as BusyDot
+        def blinked = dot.shown
+        view.act(1f)
+
+        then: 'a kept draft blinks once, then says nothing that could look posted'
+        blinked && !dot.shown && dot.color.a == 0f
+        !find('quest-note-status')
+        !actors(view).any { it instanceof Label && it.text.toString() in ['Saved', 'Wait'] }
+
+        when:
         type('first note')
 
-        then: 'typing on never clears the steady badge, and no status row appears'
-        shown == 'Saved' && badge.text.toString() == 'Saved' && !find('quest-note-status')
+        then:
+        !find('quest-note-status')
 
         when:
         press('Save note'); settle()

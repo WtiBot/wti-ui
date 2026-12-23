@@ -27,10 +27,12 @@ final class NotePanelChrome {
     private final Cell<Table> draftActions, recoveryAction;
     private final Table compactDraft, compactRecovery;
     private Cell<Button> compactSave, compactCancel;
-    private Label savedState;
-    private static final String HELP = "Saved means on this device, not posted. Disk or Ctrl+Enter posts. Enter inserts a new line. Cross discards the draft.";
-    private static final float COLLAPSED_WIDTH = 260, COLLAPSED_HEIGHT = 44;
-    private final Cell<ScrollPane> bodyCell;
+    private BusyDot busy;
+    static final String SAVING_DRAFT = "Saving draft on this device...";
+    static final String DRAFT_KEPT = "Draft saved on this device.";
+    private static final String HELP = "The disk or Ctrl+Enter posts your comment. Until then it is a draft, kept on this device. The dot blinks while a draft is being kept. Enter starts a new line. The cross discards the draft.";
+    private static final float COLLAPSED_HEIGHT = 32;
+    private final Cell<?> bodyCell;
     private boolean collapsed;
     private boolean editing;
     private final Cell<Table> formSlot;
@@ -63,7 +65,13 @@ final class NotePanelChrome {
         formSlot=detail.add((Table)null).growX().minWidth(0);detail.row();
         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
 
-        bodyCell = form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2);
+        if (editorFirst) {
+            final LegendFrame frame = new LegendFrame(skin, "Comments", body.viewport());
+            form.add(frame).growX().minWidth(0).padBottom(2);
+            bodyCell = frame.body;
+        } else {
+            bodyCell = form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2);
+        }
         form.row();
         if (editorFirst) {
             body.setMessageText("Add note");
@@ -76,17 +84,17 @@ final class NotePanelChrome {
                 detail.invalidateHierarchy();
             });
             help.setName("Help");
+            // Flat like the icons beside it; only hover and focus draw a background.
+            help.setStyle(ChecklistRowChrome.titleStyle((TextButton.TextButtonStyle) help.getStyle(),
+                    skin.get(Label.LabelStyle.class)));
             NoteTooltip.attachHelp(help, skin, HELP);
             compactDraft = new Table(skin);
             draftWarning = addInlineActions(compactDraft, help, save, cancel);
             final Table compactStrip = (Table) draftWarning.getParent();
             compactSave = compactStrip.getCell(save);
             compactCancel = compactStrip.getCell(cancel);
-            final Label.LabelStyle badgeStyle = new Label.LabelStyle(skin.get(Label.LabelStyle.class));
-            savedState = new Label("", badgeStyle);
-            savedState.setName("quest-note-saved");
-            savedState.setFontScale(.8f);
-            compactStrip.add(savedState).padLeft(4);
+            busy = new BusyDot(skin);
+            compactStrip.add(busy).size(18).padLeft(4);
             draftActions = form.add((Table) null).growX().minWidth(0); form.row();
             compactRecovery = new Table(skin);
             compactRecovery.left().add(reload).minSize(48);
@@ -129,7 +137,7 @@ final class NotePanelChrome {
     private void collapse(final boolean value) {
         collapsed = value;
         body.setCollapsed(value);
-        bodyCell.left().minHeight(value ? COLLAPSED_HEIGHT : 80).maxWidth(value ? COLLAPSED_WIDTH : 0);
+        bodyCell.left().minHeight(value ? COLLAPSED_HEIGHT : 80);
         placeDraftActions();
         detail.invalidateHierarchy();
     }
@@ -290,15 +298,24 @@ final class NotePanelChrome {
 
     void status(final String text) {
         draftWarning.setText("");
-        if (savedState != null) {
-            final boolean saved = "Draft saved on this device.".equals(text);
-            final boolean waiting = "Loading notes...".equals(text) || "Reloading notes...".equals(text)
-                    || "Adding note...".equals(text);
-            savedState.setText(saved ? "Saved" : waiting ? "Wait" : "");
-            savedState.setColor(saved ? new Color(.50f, .85f, .60f, 1f) : Color.LIGHT_GRAY);
-            statusSlot.setActor(text.isEmpty() || saved || waiting ? null : status);
-        } else statusSlot.setActor(text.isEmpty() ? null : status);
-        detail.invalidateHierarchy();
+        final Label shown;
+        if (busy != null) {
+            final boolean saved = text.isEmpty() || DRAFT_KEPT.equals(text);
+            final boolean waiting = SAVING_DRAFT.equals(text) || "Loading notes...".equals(text)
+                    || "Reloading notes...".equals(text) || "Adding note...".equals(text);
+            if (saved || waiting) {
+                busy.busy(waiting);
+            } else {
+                busy.stop();
+            }
+            shown = saved || waiting ? null : status;
+        } else {
+            shown = text.isEmpty() ? null : status;
+        }
+        if (statusSlot.getActor() != shown) {
+            statusSlot.setActor(shown);
+            detail.invalidateHierarchy();
+        }
     }
 
 }

@@ -33,6 +33,13 @@ public final class ChecklistTreeView extends Table {
         void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
         void change(String rootKey,String memberId,long revision,String id,String target,String text,boolean delete,Consumer<NoteResult> done);
     }
+    /** A host that can keep comments on a top-level quest too, and count them without opening any. */
+    public interface CommentSummary {
+        /** The member a top-level quest's own comments are kept under. */
+        String rootMember();
+        /** Members by root key. Answers with the ones that have comments; a missing answer changes nothing. */
+        void counts(Map<String, List<String>> members, Consumer<Map<String, Map<String, Integer>>> done);
+    }
     /** Host explicitly enrolled in machine-local draft I/O. Legacy Notes never touches the draft port. */
     public interface DurableNotes extends Notes {}
     /** Local, unpublished composer text; UUID version names one exact edit, not a server revision. */
@@ -68,6 +75,7 @@ public final class ChecklistTreeView extends Table {
     private ChecklistNoteRow anchorOwner;
     private ScrollPane anchorPane;
     private float anchorDistance;
+    private boolean countsWanted = true;
     private final Map<String, Actor> headers = new LinkedHashMap<>();
     private final LinkedHashSet<String> folded = new LinkedHashSet<>();
 
@@ -91,8 +99,23 @@ public final class ChecklistTreeView extends Table {
 
     /** Initial/refresh reads must settle before the first visible goal can accept an intent. */
     public void setLoading(final boolean value) {
+        countsWanted |= loading && !value;
         loading = value;
         for (final ChecklistGoalView goal : goals.values()) goal.setLoading(loading);
+    }
+
+    @Override public void act(final float delta) {
+        super.act(delta);
+        // Once per finished load, or after new rows; never once per goal while a board is still arriving.
+        if (countsWanted && !loading && notes instanceof CommentSummary) {
+            countsWanted = false;
+            final Map<String, List<String>> wanted = new LinkedHashMap<>();
+            for (final ChecklistGoalView goal : goals.values()) goal.collectCommentMembers(wanted);
+            if (!wanted.isEmpty()) ((CommentSummary) notes).counts(wanted, found -> {
+                if (found == null) return;
+                for (final ChecklistGoalView goal : goals.values()) goal.setCommentCounts(wanted, found);
+            });
+        }
     }
 
     /** Reserve every configured row before async reads. Reapplying the same order is a no-op. */
@@ -183,6 +206,8 @@ public final class ChecklistTreeView extends Table {
                 separateRowActions ? this::claimMenu : null, separateRowActions ? this::claimNotes : null);
         goal.setTitleHold(() -> titleHold);
         goal.setUncheck(uncheck);
+        goal.setCommentHost(() -> countsWanted = true, row -> noteOwner == null || noteOwner == row
+                || noteOwner.getStage() == null || !noteOwner.hasOpenNotePanel());
         return goal;
     }
 
