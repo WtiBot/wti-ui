@@ -52,3 +52,21 @@ If workspace tools cannot list/read the needed xindex directories, ask the user 
 find build/xindex/path/_components/inventory -maxdepth 2 -type f -print
 for f in build/xindex/path/_components/inventory/*; do echo "### $f"; sed -n '1,80p' "$f"; done
 ```
+
+## Playtest checks travel with their features
+
+James, Dec 23: playtests were "~useless every time; I have to go re-read prompts and guess as what changed." The full rules are in the history repo's [`.lq/quests/playtest/PLAYTEST-RULES.md`](https://github.com/WtiBot/life-quest-history-fork/blob/jxn/main/.lq/quests/playtest/PLAYTEST-RULES.md). In short:
+
+- **The feature PR carries its check.** A PR with a user-visible change adds its playtest check in the same PR, in `.lq/playtest/<feature-id>.xapi`. Without one, the PR isn't ready for jxn/main.
+- **Each check states:**
+  - **Change:** what the user will notice;
+  - **Why:** what we learn from it;
+  - **Before:** what James saw on his previous build;
+  - **Now:** what he should see.
+  Also link the PR and the request it answers. Nothing that didn't change gets a check.
+- **Every playtest opens with what changed.** Whoever selects a build for James lists the changes since the last build he ran, losses included, and assembles the pending checks.
+- **After a result:**
+  - **Pass:** a PR removes the check, and the outcome goes on the feature's quest or PR.
+  - **More to do:** a follow-up quest.
+  - **Fail:** the check leaves the playtest set and a new `[unfail] <check title>` quest links the check, the build and the PR.
+  - **Skip:** the check stays.
