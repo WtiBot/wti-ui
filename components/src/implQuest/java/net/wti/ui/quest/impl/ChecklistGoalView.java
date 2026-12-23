@@ -389,15 +389,7 @@ final class ChecklistGoalView extends Table {
                 add(authoringDraft).colspan(2).growX().minWidth(0).padLeft(12).row();
             }
         } else {
-            toggle = button("", "goal:" + snapshot.getRoot().getDefinitionKey(), () -> {
-                if (expanded && !mayFold()) {
-                    return;
-                }
-                final String own = snapshot.getRoot().getDefinitionKey();
-                if (expanded && actionRows.containsKey(own)) actionRows.get(own).headingOpened(false);
-                expanded = !expanded; rebuild();
-                if (expanded && actionRows.containsKey(own)) actionRows.get(own).headingOpened(true);
-            });
+            toggle = button("", "goal:" + snapshot.getRoot().getDefinitionKey(), this::toggleGoal);
             ChecklistRowChrome.flattenTitle(toggle, getSkin());
             final TextButton held = toggle;
             TitleHold.attach(held, () -> held.getStage() != null, () -> {
@@ -425,6 +417,7 @@ final class ChecklistGoalView extends Table {
             if (comments != null) {
                 comments.describe(expanded ? description(snapshot.getRoot()) : null);
                 comments.unfolded(expanded);
+                comments.inside(expanded ? Collections.emptyList() : membersOf(snapshot.getChildren()), this::toggleGoal);
                 add(comments).colspan(2).growX().minWidth(0).padLeft(12).row();
             }
             if (expanded) add(members(retainedRows)).colspan(2).growX().minWidth(0).padLeft(12).row();
@@ -435,6 +428,22 @@ final class ChecklistGoalView extends Table {
             retryCell = add(retry).colspan(2).height(0).minWidth(48).left(); row();
         }
         add(status).colspan(2).growX().minWidth(0).minHeight(24).padLeft(12).row();
+    }
+
+    private void toggleGoal() {
+        if (expanded && !mayFold()) {
+            return;
+        }
+        final String own = snapshot.getRoot().getDefinitionKey();
+        if (expanded && actionRows.containsKey(own)) actionRows.get(own).headingOpened(false);
+        expanded = !expanded; rebuild();
+        if (expanded && actionRows.containsKey(own)) actionRows.get(own).headingOpened(true);
+    }
+
+    private static List<String> membersOf(final List<ChecklistSnapshot.Entry> entries) {
+        final List<String> members = new ArrayList<>();
+        for (final ChecklistSnapshot.Entry entry : entries) if (entry.getMemberId() != null) members.add(entry.getMemberId());
+        return members;
     }
 
     /** Comments of a goal that has children. Its heading is not a row, so this one goes under it. */
@@ -483,6 +492,8 @@ final class ChecklistGoalView extends Table {
                 if (row instanceof ChecklistNoteRow) {
                     ((ChecklistNoteRow) row).children(nestedParents, parent ? !folded : null,
                             parent ? progress(children, i, after) : null, () -> foldParent(first.getDefinitionKey()));
+                    ((ChecklistNoteRow) row).inside(folded ? membersOf(children.subList(i + 1, after))
+                            : Collections.emptyList(), () -> openInside(first.getDefinitionKey()));
                 }
                 final boolean described = describe(row, first);
                 body.add(row).growX().minWidth(0).minHeight(48)
@@ -572,6 +583,12 @@ final class ChecklistGoalView extends Table {
             }
         }
         return done + "/" + total;
+    }
+
+    private void openInside(final String key) {
+        foldParent(key);
+        final ChecklistNoteRow row = actionRows.get(key);
+        if (row != null) row.headingOpened(true);
     }
 
     private void foldParent(final String key) {

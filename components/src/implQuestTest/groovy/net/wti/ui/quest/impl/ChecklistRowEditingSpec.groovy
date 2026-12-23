@@ -30,6 +30,7 @@ class ChecklistRowEditingSpec extends Specification {
     static final String LONG = 'Carry every one of the blue boxes up to the attic and label them before the weekend starts'
     def previousApp = Gdx.app
     def previousGraphics = Gdx.graphics
+    def previousInput = Gdx.input
     def previousEditor = System.setProperty('lifequest.practice.noteEditorFirst', 'true')
     Skin skin
     Stage stage
@@ -70,6 +71,7 @@ class ChecklistRowEditingSpec extends Specification {
             getType() >> Application.ApplicationType.HeadlessDesktop
             getClipboard() >> Stub(com.badlogic.gdx.utils.Clipboard) { setContents(_) >> { String text -> clipped << text } }
         }
+        Gdx.input = Stub(com.badlogic.gdx.Input)
         Gdx.graphics = Stub(Graphics) { getWidth() >> 640; getHeight() >> 900 }
         skin = new Skin()
         def font = new BitmapFont(new BitmapFont.BitmapFontData(), new TextureRegion(), false)
@@ -89,7 +91,10 @@ class ChecklistRowEditingSpec extends Specification {
                 setWorldSize(width, height); setScreenBounds(0, 0, width, height)
             }
         }
-        stage = new Stage(viewport, Stub(Batch))
+        stage = new Stage(viewport, Stub(Batch)) {
+            // The camera needs native code, so the tests click in stage coordinates.
+            @Override Vector2 screenToStageCoordinates(Vector2 point) { point }
+        }
         view = new ChecklistTreeView(skin, {}, notes, true)
         view.setUncheck {}
         view.setSize(640, 900)
@@ -100,6 +105,7 @@ class ChecklistRowEditingSpec extends Specification {
         stage?.dispose()
         Gdx.app = previousApp
         Gdx.graphics = previousGraphics
+        Gdx.input = previousInput
         if (previousEditor == null) System.clearProperty('lifequest.practice.noteEditorFirst')
         else System.setProperty('lifequest.practice.noteEditorFirst', previousEditor)
     }
@@ -492,5 +498,241 @@ class ChecklistRowEditingSpec extends Specification {
 
         then:
         find('task:b') && find('task:d')
+    }
+
+    static described(String id, String text, QuestStatus status = null) {
+        new ChecklistSnapshot.Entry(id, "live-$id", "Item $id", text, 1, status, false, status == null,
+                "m-$id", 0, false, status == QuestStatus.FINISHED ? 5L : null)
+    }
+    void tap(String name) {
+        find(name).listeners.find { it instanceof com.badlogic.gdx.scenes.scene2d.utils.ClickListener }.clicked(null, 0f, 0f)
+        settle()
+    }
+    boolean open() { find('description-toggle:a').text.toString() == 'Less' && find('quest-note-text') != null }
+    boolean closed() { find('description-toggle:a').text.toString() == 'More' && !find('quest-note-text') }
+
+    def 'the description and the comments open and close together, whichever is pressed'() {
+        given:
+        view.setGoal('g', goal('Goal', [described('a', 'One\nTwo'), entry('b')]))
+        settle()
+
+        expect:
+        closed()
+
+        when:
+        tap('description-toggle:a')
+        then:
+        open() && stage.keyboardFocus.is(find('quest-note-text'))
+
+        when:
+        press('open:task:a')
+        settle()
+        then:
+        closed()
+
+        when:
+        press('open:task:a')
+        tap('description:a')
+        then:
+        closed()
+
+        when: 'opening another quest closes both here'
+        tap('description-toggle:a')
+        press('open:task:b')
+        settle()
+        then:
+        find('description-toggle:a').text.toString() == 'More'
+    }
+
+    def 'finishing an open quest closes all of it, so one click opens all of it again'() {
+        given:
+        view.setGoal('g', goal('Goal', [described('a', 'One\nTwo'), entry('b')]))
+        settle()
+        tap('description-toggle:a')
+
+        when:
+        press('task:a')
+        view.setGoal('g', goal('Goal', [described('a', 'One\nTwo', QuestStatus.FINISHED), entry('b')]))
+        view.setPending('g', false)
+        settle()
+        then:
+        closed()
+
+        when:
+        press(name)
+        if (name.startsWith('description')) tap(name)
+        settle()
+        then:
+        open()
+
+        where:
+        name << ['open:task:a', 'description-toggle:a']
+    }
+
+    def 'the hint of an empty field stays where it is when the cursor comes and goes'() {
+        given:
+        view.setGoal('g', goal('Goal', [entry('a')]))
+        settle()
+        press('open:task:a')
+        settle()
+        def field = find('quest-note-text')
+        def align = {
+            def set = com.badlogic.gdx.scenes.scene2d.ui.TextField.getDeclaredField('textHAlign')
+            set.accessible = true
+            set.getInt(field)
+        }
+
+        expect:
+        stage.keyboardFocus.is(field) && align() == com.badlogic.gdx.utils.Align.center
+
+        when:
+        stage.keyboardFocus = null
+        settle()
+        then:
+        align() == com.badlogic.gdx.utils.Align.center
+
+        when:
+        stage.keyboardFocus = field
+        type('x')
+        then:
+        align() == com.badlogic.gdx.utils.Align.left
+    }
+
+    def 'the draft dot floats in the bottom right corner of the box, clear of the text'() {
+        given:
+        view.setGoal('g', goal('Goal', [entry('a')]))
+        settle()
+        press('open:task:a')
+
+        when:
+        type('Buy string')
+        def dot = find('quest-note-dot'), frame = find('quest-note-frame'), text = find('quest-note-text').parent
+
+        then:
+        dot.parent.is(frame)
+        at(dot).x + dot.width <= at(frame).x + frame.width && at(dot).x > at(frame).x + frame.width - 30
+        at(dot).y >= at(frame).y
+        // The visible circle is ten pixels in the middle of the picture.
+        at(dot).y + dot.height / 2 + 5 <= at(text).y + 2
+    }
+
+    /** A whole click through the stage, as the mouse makes it. */
+    void click(actor) {
+        def p = at(actor).add(actor.width / 2 as float, actor.height / 2 as float)
+        stage.touchDown(p.x as int, p.y as int, 0, 0)
+        stage.touchUp(p.x as int, p.y as int, 0, 0)
+        stage.act(.01f)
+        settle()
+    }
+
+    def 'a click on the comment field leaves an unchanged edit, and says what to do about a changed one'() {
+        given:
+        notes.saved['m-a'] = [new ChecklistTreeView.NoteItem('n1', 1, 'First')]
+        view.setGoal('g', goal('Goal', [entry('a')]))
+        settle()
+        press('open:task:a')
+        press('quest-saved-note:n1')
+        settle()
+        assert find('quest-note-edit') && find('quest-note-text').disabled
+        if (changed) find('quest-note-edit').text = 'First and more'
+
+        when:
+        click(find('quest-note-text'))
+
+        then:
+        (find('quest-note-edit') != null) == changed
+        stage.keyboardFocus.is(find(changed ? 'quest-note-edit' : 'quest-note-text'))
+        !changed || find('quest-note-edit').text == 'First and more'
+        !changed || labels().contains('Save or cancel this edit first.')
+
+        where:
+        changed << [false, true]
+    }
+
+    List<String> labels() {
+        def found = []
+        def walk
+        walk = { actor ->
+            if (actor instanceof Label) found << actor.text.toString()
+            if (actor instanceof com.badlogic.gdx.scenes.scene2d.Group) actor.children.each { walk(it) }
+        }
+        walk(view)
+        found
+    }
+
+    def 'a click elsewhere closes an edit only when nothing changed, and still does what it was for'() {
+        given:
+        notes.saved['m-a'] = [new ChecklistTreeView.NoteItem('n1', 1, 'First'), new ChecklistTreeView.NoteItem('n2', 2, 'Second')]
+        view.setGoal('g', goal('Goal', [entry('a')]))
+        settle()
+        press('open:task:a')
+        press('quest-saved-note:n1')
+        settle()
+        if (changed) find('quest-note-edit').text = 'First and more'
+        // The empty end of the board.
+        def elsewhere = new com.badlogic.gdx.scenes.scene2d.Actor(name: 'note-elsewhere')
+        elsewhere.setBounds(300, 5, 10, 10)
+        view.addActor(elsewhere)
+
+        when: 'a click into the edit is not elsewhere'
+        click(find('quest-note-edit'))
+        then:
+        find('quest-note-edit')
+
+        when:
+        click(find('note-elsewhere'))
+        then:
+        (find('quest-note-edit') != null) == changed
+
+        when:
+        if (!changed) {
+            press('quest-saved-note:n1')
+            settle()
+            click(find('quest-saved-note:n2'))
+        }
+        then: 'a click on the other comment opens that one'
+        changed || find('quest-note-edit').text == 'Second'
+
+        where:
+        changed << [false, true]
+    }
+
+    def 'comments folded away count on what is still shown, and its bubble shows them'() {
+        given:
+        notes.saved['m-a'] = [new ChecklistTreeView.NoteItem('n1', 1, 'One')]
+        notes.saved['m-c'] = [new ChecklistTreeView.NoteItem('n2', 1, 'Two'), new ChecklistTreeView.NoteItem('n3', 2, 'Three')]
+        view.setGoal('g', goal('Goal', [entry('a'), entry('b', 1), entry('c', 2), entry('d')]))
+        settle()
+        def count = { String row -> find('comment-count:' + row)?.text?.toString() }
+
+        expect: 'an open parent counts its own'
+        count('task:a') == '1' && count('task:c') == '2'
+        !find('comments:task:b')
+
+        when:
+        press('fold:task:a')
+        settle()
+        then:
+        count('task:a') == '3' && !find('task:c')
+
+        when:
+        press('comments:task:a')
+        settle()
+        then: 'the bubble shows the quests inside and opens its own comments'
+        count('task:a') == '1' && count('task:c') == '2'
+        find('quest-note-text').isDescendantOf(find('open:task:a').parent.parent)
+
+        when:
+        press('comments:task:a')
+        press('goal:g')
+        settle()
+        then: 'a closed goal counts everything inside it'
+        count('goal:g') == '3' && !find('task:a')
+
+        when:
+        press('comments:goal:g')
+        settle()
+        then:
+        find('task:a') && find('quest-note-text') && count('goal:g') == ''
     }
 }

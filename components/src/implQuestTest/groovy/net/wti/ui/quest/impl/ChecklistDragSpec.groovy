@@ -61,4 +61,28 @@ class ChecklistDragSpec extends Specification {
         ChecklistDrag.target(rows, 'f', 0, 2000).before == 'a'
         ChecklistDrag.target(rows, 'f', 0, -2000).with { it.parent == null && it.before == null }
     }
+
+    @Unroll
+    def 'the space under a goal is outside of it: #quest goes to #place'() {
+        given: 'a(b, c) with 40 free below, then d'
+        def spaced = [['a', null, 0, 400, 350], ['b', 'a', 1, 340, 300], ['c', 'a', 1, 290, 250], ['d', null, 0, 210, 160]]
+                .collect { q, parent, depth, top, bottom -> new ChecklistDrag.Row(q, parent, depth, null).at((depth * 24) as float, top as float, bottom as float) }
+        spaced[0].first = 'b'
+
+        when:
+        def drop = ChecklistDrag.target(spaced, quest, 1000, y as float)
+
+        then:
+        (drop == null ? 'none' : "${drop.parent ?: 'top'}<${drop.before ?: 'end'}") == place
+
+        where:
+        quest | y   || place
+        'b'   | 255 || 'a<end'
+        'b'   | 230 || 'top<d'
+        'c'   | 255 || 'none'
+        'c'   | 230 || 'top<d'
+        'd'   | 230 || 'none'
+        'd'   | 245 || 'a<end'
+        'a'   | 230 || 'none'
+    }
 }

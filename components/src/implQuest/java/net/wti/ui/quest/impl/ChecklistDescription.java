@@ -22,6 +22,8 @@ final class ChecklistDescription extends Table {
     private final String full, firstLine, key;
     private final Set<String> expanded;
     private final float firstLineWidth;
+    /// Opens or closes the whole quest. Null when the row has nothing else to open.
+    private Runnable whole;
 
     /// `expanded` is owned by the goal view, so the choice survives a rebuild of this actor.
     ChecklistDescription(final Skin skin, final String definition, final String full, final String key,
@@ -47,7 +49,8 @@ final class ChecklistDescription extends Table {
         offerToggle(hidesLines());
         final ClickListener tap = new ClickListener() {
             @Override public void clicked(final InputEvent event, final float x, final float y) {
-                toggle();
+                if (whole == null) toggle();
+                else whole.run();
             }
         };
         text.addListener(tap);
@@ -61,6 +64,11 @@ final class ChecklistDescription extends Table {
 
     private boolean isOpen() {
         return expanded.contains(key);
+    }
+
+    /// The text and the comments of a quest open and close together, whichever of them is pressed.
+    void opens(final Runnable action) {
+        whole = action;
     }
 
     void showFull(final boolean full) {
