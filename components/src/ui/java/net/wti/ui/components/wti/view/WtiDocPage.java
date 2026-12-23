@@ -16,7 +16,7 @@ import net.wti.ui.components.wti.doc.WtiDocInline;
 import net.wti.ui.components.wti.doc.WtiDocLink;
 import net.wti.ui.components.wti.doc.WtiDocResult;
 import net.wti.ui.components.wti.doc.WtiDocRow;
-import net.wti.ui.components.wti.doc.WtiDocRun;
+import net.wti.ui.components.wti.doc.WtiDocPiece;
 import net.wti.ui.components.wti.doc.WtiDocSection;
 import net.wti.ui.components.wti.doc.WtiDocUnsupported;
 import net.wti.ui.components.wti.state.WtiDocViewState;
@@ -203,10 +203,10 @@ public class WtiDocPage extends Table {
             flow.addActor(piece(style.bullet, style.text, row.getAddress(), 1f, false));
         }
         for (WtiDocInline item : row.getItems()) {
-            if (item instanceof WtiDocRun) {
-                final WtiDocRun run = (WtiDocRun) item;
-                addWords(flow, run.getText(), styleFor(run.getFormat()), run.getAddress(), scaleFor(run.getFormat()),
-                    WtiDocFormat.has(run.getFormat(), WtiDocFormat.UNDERLINE), null);
+            if (item instanceof WtiDocPiece) {
+                final WtiDocPiece piece = (WtiDocPiece) item;
+                addWords(flow, piece.getText(), styleFor(piece.getFormat()), piece.getAddress(), scaleFor(piece.getFormat()),
+                    WtiDocFormat.has(piece.getFormat(), WtiDocFormat.UNDERLINE), null);
             } else if (item instanceof WtiDocCode) {
                 addWords(flow, ((WtiDocCode) item).getCode(), style.code, item.getAddress(), 1f, false, null);
             } else if (item instanceof WtiDocLink) {

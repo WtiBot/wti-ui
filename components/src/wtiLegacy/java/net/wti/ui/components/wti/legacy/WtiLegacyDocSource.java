@@ -27,7 +27,7 @@ import net.wti.ui.components.wti.doc.WtiDocInline;
 import net.wti.ui.components.wti.doc.WtiDocLink;
 import net.wti.ui.components.wti.doc.WtiDocResult;
 import net.wti.ui.components.wti.doc.WtiDocRow;
-import net.wti.ui.components.wti.doc.WtiDocRun;
+import net.wti.ui.components.wti.doc.WtiDocPiece;
 import net.wti.ui.components.wti.doc.WtiDocSection;
 import net.wti.ui.components.wti.doc.WtiDocSource;
 import net.wti.ui.components.wti.doc.WtiDocUnsupported;
@@ -126,7 +126,7 @@ public final class WtiLegacyDocSource implements WtiDocSource {
 
     private WtiDocInline inline(SimpleNode node, String address) {
         if (node instanceof WtiTextAst) {
-            return new WtiDocRun(address, ((WtiTextAst) node).getText(), format(node.getFormat()));
+            return new WtiDocPiece(address, ((WtiTextAst) node).getText(), format(node.getFormat()));
         }
         if (node instanceof WtiCodeAst) {
             return new WtiDocCode(address, ((WtiCodeAst) node).getCode());
@@ -143,7 +143,7 @@ public final class WtiLegacyDocSource implements WtiDocSource {
         if (node instanceof WtiFormatAst) {
             // Format marks carry the whitespace around them; keep it so words don't run together.
             final String marks = ((WtiFormatAst) node).render(null);
-            return new WtiDocRun(address, whitespaceOf(marks), WtiDocFormat.PLAIN);
+            return new WtiDocPiece(address, whitespaceOf(marks), WtiDocFormat.PLAIN);
         }
         if (node instanceof WtiCommandAst) {
             return new WtiDocUnsupported(address, "command", ((WtiCommandAst) node).toSource());
