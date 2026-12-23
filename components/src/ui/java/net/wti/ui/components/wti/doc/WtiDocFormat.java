@@ -1,6 +1,6 @@
 package net.wti.ui.components.wti.doc;
 
-/// Format flags on a {@link WtiDocRun}, combined with bitwise or.
+/// Format flags on a {@link WtiDocPiece}, combined with bitwise or.
 public final class WtiDocFormat {
 
     public static final int PLAIN = 0;

@@ -3,7 +3,7 @@ package net.wti.ui.components.wti
 import net.wti.ui.components.wti.doc.WtiDoc
 import net.wti.ui.components.wti.doc.WtiDocEmbed
 import net.wti.ui.components.wti.doc.WtiDocRow
-import net.wti.ui.components.wti.doc.WtiDocRun
+import net.wti.ui.components.wti.doc.WtiDocPiece
 import net.wti.ui.components.wti.doc.WtiDocSection
 import net.wti.ui.components.wti.state.WtiDocViewState
 import spock.lang.Specification
@@ -86,7 +86,7 @@ class WtiDocViewStateSpec extends Specification {
 
     def "two equal embeds stay separate because their addresses differ (X.1)"() {
         given:
-        def body = { String a -> [new WtiDocSection(a, [new WtiDocRow(a + ".0", [new WtiDocRun(a + ".0.0", "Same body.", 0)], 0)])] }
+        def body = { String a -> [new WtiDocSection(a, [new WtiDocRow(a + ".0", [new WtiDocPiece(a + ".0.0", "Same body.", 0)], 0)])] }
         def doc = new WtiDoc("r1", [new WtiDocSection("0.0", [new WtiDocRow("0.0.0", [
             new WtiDocEmbed("0.0.0.1", "same", true, true, body("0.0.0.1.body.0")),
             new WtiDocEmbed("0.0.0.3", "same", true, true, body("0.0.0.3.body.0")),
@@ -103,7 +103,7 @@ class WtiDocViewStateSpec extends Specification {
 
     def "a document refuses two nodes with one address"() {
         when:
-        new WtiDoc("r1", [new WtiDocSection("0.0", [new WtiDocRow("0.0.0", [new WtiDocRun("0.0.0", "clash", 0)], 0)])])
+        new WtiDoc("r1", [new WtiDocSection("0.0", [new WtiDocRow("0.0.0", [new WtiDocPiece("0.0.0", "clash", 0)], 0)])])
 
         then:
         thrown(IllegalArgumentException)
@@ -111,8 +111,8 @@ class WtiDocViewStateSpec extends Specification {
 
     def "document lists are read-only and keep source order"() {
         given:
-        def rows = [new WtiDocRow("0.0.0", [new WtiDocRun("0.0.0.0", "first", 0)], 0),
-                    new WtiDocRow("0.0.1", [new WtiDocRun("0.0.1.0", "second", 0)], 1)]
+        def rows = [new WtiDocRow("0.0.0", [new WtiDocPiece("0.0.0.0", "first", 0)], 0),
+                    new WtiDocRow("0.0.1", [new WtiDocPiece("0.0.1.0", "second", 0)], 1)]
         def section = new WtiDocSection("0.0", rows)
 
         when:
