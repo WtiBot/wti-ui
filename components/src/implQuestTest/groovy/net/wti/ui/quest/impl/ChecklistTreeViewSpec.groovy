@@ -1489,4 +1489,74 @@ class ChecklistTreeViewSpec extends Specification {
         width << [640, 400]
     }
 
+
+    def 'editor-first notes skip passive buttons and keep draft or recovery actions conditional'() {
+        given:
+        String option = 'lifequest.practice.noteEditorFirst'
+        String previous = System.setProperty(option, 'true')
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def notes = Mock(ChecklistTreeView.Notes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        stage.addActor(view)
+        def row = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null, 1, null, false, false, 'member')
+        view.setGoal('root', new ChecklistSnapshot(snapshot('root').root, [row], true))
+        def click = { String name -> view.findActor(name).fire(new ChangeListener.ChangeEvent()) }
+
+        when:
+        click('open:task:child')
+
+        then:
+        1 * notes.load('root', 'member', _) >> { String root, String member, java.util.function.Consumer done ->
+            done.accept(new ChecklistTreeView.NoteResult(1L, [], null))
+        }
+        def editor = view.findActor('quest-note-text')
+        stage.keyboardFocus.is(editor)
+        editor.messageText == 'Add note'
+        view.findActor('quest-note-key-help')
+        ['note-pane-add', 'Close subquest', 'Reload notes', 'Save note', 'Cancel'].every { !view.findActor(it) }
+
+        when:
+        editor.text = 'Keep this unsaved text'
+        editor.fire(new ChangeListener.ChangeEvent())
+        click('Save note')
+
+        then:
+        1 * notes.append('root', 'member', 1L, _, 'Keep this unsaved text', _) >>
+                { String root, String member, long revision, String operation, String text, java.util.function.Consumer done ->
+                    done.accept(new ChecklistTreeView.NoteResult(-409L, [], 'Synthetic conflict'))
+                }
+        editor.text == 'Keep this unsaved text'
+        editor.disabled
+        view.findActor('Reload notes')
+        view.findActor('Cancel')
+
+        when:
+        click('Reload notes')
+        stage.setKeyboardFocus(editor)
+        stage.keyDown(Input.Keys.ESCAPE)
+        stage.keyUp(Input.Keys.ESCAPE)
+
+        then:
+        1 * notes.load('root', 'member', _) >> { String root, String member, java.util.function.Consumer done ->
+            done.accept(new ChecklistTreeView.NoteResult(2L, [], null))
+        }
+        editor.text.empty
+        !view.findActor('Reload notes')
+        !view.findActor('Save note')
+        view.findActor('quest-note-text').is(editor)
+
+        when:
+        click('open:task:child')
+
+        then:
+        !view.findActor('quest-note-text')
+        0 * notes._
+
+        cleanup:
+        if (previous == null) System.clearProperty(option)
+        else System.setProperty(option, previous)
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
 }
