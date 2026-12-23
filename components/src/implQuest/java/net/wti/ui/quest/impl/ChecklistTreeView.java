@@ -2,7 +2,11 @@ package net.wti.ui.quest.impl;
 
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.scenes.scene2d.Group;
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
+import com.badlogic.gdx.scenes.scene2d.utils.Layout;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import net.wti.quest.api.ChecklistSnapshot;
 import java.util.LinkedHashMap;
@@ -12,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Stable goal cards with direct completion checkboxes. Expansion is local view state only.
  * Callers supply acknowledged snapshots; a click never optimistically checks a task. */
@@ -40,9 +45,13 @@ public final class ChecklistTreeView extends Table {
     }
     private final Consumer<String> complete;
     private final Notes notes;
+    private Predicate<String> titleHold;
     private final boolean separateRowActions;
     private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
+    private ChecklistNoteRow anchorOwner;
+    private ScrollPane anchorPane;
+    private float anchorDistance;
     private final Map<String, Actor> headers = new LinkedHashMap<>();
     private final LinkedHashSet<String> folded = new LinkedHashSet<>();
 
@@ -142,9 +151,16 @@ public final class ChecklistTreeView extends Table {
         }
     }
 
+    /** Holding a quest's title calls this with its definition key; true means the hold was handled. */
+    public void setTitleHold(final Predicate<String> action) {
+        titleHold = action;
+    }
+
     private ChecklistGoalView newGoal() {
-        return new ChecklistGoalView(getSkin(), complete, notes, separateRowActions ? this::claimMenu : null,
-                separateRowActions ? this::claimNotes : null);
+        final ChecklistGoalView goal = new ChecklistGoalView(getSkin(), complete, notes,
+                separateRowActions ? this::claimMenu : null, separateRowActions ? this::claimNotes : null);
+        goal.setTitleHold(() -> titleHold);
+        return goal;
     }
 
     private void claimMenu(final ChecklistNoteRow owner) {
@@ -153,10 +169,78 @@ public final class ChecklistTreeView extends Table {
     }
 
     private boolean claimNotes(final ChecklistNoteRow owner) {
-        if (noteOwner != null && noteOwner != owner && noteOwner.getStage() != null
-                && !noteOwner.dismissForSwitch()) return false;
+        if (noteOwner != null && noteOwner != owner && noteOwner.getStage() != null) {
+            final ScrollPane pane = ancestorPane(owner);
+            final float before = pane == null ? 0 : distanceFromTop(pane, owner);
+            if (!noteOwner.dismissForSwitch()) {
+                return false;
+            }
+            if (pane != null) {
+                anchorOwner = owner;
+                anchorPane = pane;
+                anchorDistance = before;
+            }
+        }
         noteOwner = owner;
         return true;
+    }
+
+    private static ScrollPane ancestorPane(final Actor actor) {
+        Group parent = actor.getParent();
+        while (parent != null) {
+            if (parent instanceof ScrollPane) {
+                return (ScrollPane) parent;
+            }
+            parent = parent.getParent();
+        }
+        return null;
+    }
+
+    private void settle(final Actor owner) {
+        final List<Layout> chain = new ArrayList<>();
+        for (Actor a = owner; a != null && a != this; a = a.getParent()) {
+            if (a instanceof Layout) {
+                chain.add(0, (Layout) a);
+            }
+        }
+        for (final Layout layout : chain) {
+            layout.validate();
+        }
+    }
+
+    /** Distance from the top of the pane's content to the top of the actor, in content units. */
+    private static float distanceFromTop(final ScrollPane pane, final Actor actor) {
+        final Actor content = pane.getActor();
+        if (content == null) {
+            return 0;
+        }
+        final Vector2 top = new Vector2(0, actor.getHeight());
+        actor.localToAscendantCoordinates(content, top);
+        return content.getHeight() - top.y;
+    }
+
+    /** Closing another row's notes shrinks the content above the clicked row; scroll to cancel the jump. */
+    @Override public void layout() {
+        super.layout();
+        // The first pass runs inside the pane's preferred-size query, before this view has its final
+        // height; positions are only trustworthy once height matches the preferred height.
+        if (anchorOwner != null && Math.abs(getHeight() - getPrefHeight()) < .5f) {
+            final ChecklistNoteRow owner = anchorOwner;
+            final ScrollPane pane = anchorPane;
+            final float before = anchorDistance;
+            anchorOwner = null;
+            anchorPane = null;
+            if (owner.getStage() != null && ancestorPane(owner) == pane) {
+                // Nested tables lay out lazily, so settle them before measuring the owner's new position.
+                settle(owner);
+                final float after = distanceFromTop(pane, owner);
+                final float target = Math.max(0, Math.min(pane.getMaxY(), pane.getScrollY() + (after - before)));
+                pane.setScrollY(target);
+                pane.updateVisualScroll();
+                // The pane positions its content before validating it, so lay it out again with the new scroll.
+                pane.invalidate();
+            }
+        }
     }
 
     public List<String> getGoalOrder() { return Collections.unmodifiableList(new ArrayList<>(goals.keySet())); }

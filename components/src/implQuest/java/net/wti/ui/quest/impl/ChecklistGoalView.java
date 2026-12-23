@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** One acknowledged goal and its display branches. Save states update existing actors;
  * only changed membership, branch boundaries or explicit expansion changes rebuild the layout. */
@@ -37,12 +38,15 @@ final class ChecklistGoalView extends Table {
     private final Map<String, ChecklistSnapshot.Entry> entries = new LinkedHashMap<>();
     private final Map<String, Boolean> branches = new LinkedHashMap<>();
     private final Set<String> nestedTitles = new HashSet<>();
+    /** Rows whose description is shown in full; keyed per displayed row so rebuilds keep the choice. */
+    private final Set<String> expandedDescriptions = new HashSet<>();
     private final Map<String, TextButton> branchHeaders = new LinkedHashMap<>();
     private final Label status;
     private final CheckBox.CheckBoxStyle normalStyle, waitingStyle;
     private ChecklistSnapshot snapshot;
     private List<String> shape;
     private TextButton toggle, retry;
+    private Supplier<Predicate<String>> titleHold = () -> null;
     private final Map<String, Actor> memberAdds = new LinkedHashMap<>(), memberDrafts = new LinkedHashMap<>();
     private Actor authoringAdd, authoringDraft;
     private Label count, placeholder;
@@ -197,6 +201,7 @@ final class ChecklistGoalView extends Table {
         shape.add(entry.getMemberId());
         shape.add(Integer.toString(entry.getNestingLevel()));
         shape.add(entry.getLiveKey());
+        shape.add(entry.getDescription());
     }
 
     private Map<String, ChecklistNoteRow> retainMatchingRows(final ChecklistSnapshot previous) {
@@ -286,12 +291,22 @@ final class ChecklistGoalView extends Table {
                 expanded = !expanded; rebuild();
             });
             ChecklistRowChrome.flattenTitle(toggle, getSkin());
+            final TextButton held = toggle;
+            TitleHold.attach(held, () -> held.getStage() != null, () -> {
+                final Predicate<String> current = titleHold.get();
+                if (current != null && current.test(snapshot.getRoot().getDefinitionKey())) {
+                    held.getClickListener().cancel();
+                }
+            });
             add(toggle).growX().minWidth(0).minHeight(48);
             count = new Label("", getSkin());
             final Table trailing = new Table(getSkin());
             trailing.add(count);
             addAuthoringSlot(trailing);
             add(trailing).padLeft(12).row();
+            if (expanded) {
+                addDescription(this, snapshot.getRoot(), 12, 2);
+            }
             if (expanded) add(members(retainedRows)).colspan(2).growX().minWidth(0).padLeft(12).row();
             retry = button("Finish goal", "finish:" + snapshot.getRoot().getDefinitionKey(), () -> {
                 pending = true; updateState(); complete.accept(snapshot.getRoot().getLiveKey());
@@ -321,8 +336,13 @@ final class ChecklistGoalView extends Table {
             final String prefix = prefix(first.getTitle());
             final int end=branchEnd(children,i);
             if (end == i + 1) {
-                body.add(task(first,false,retainedRows)).growX().minWidth(0).minHeight(48)
+                final Actor row = task(first,false,retainedRows);
+                final boolean described = describe(row, first);
+                body.add(row).growX().minWidth(0).minHeight(48)
                         .padLeft(16 * Math.min(first.getNestingLevel(), 6)).padTop(4).row();
+                if (!described) {
+                    addDescription(body, first, 16 * Math.min(first.getNestingLevel(), 6) + 4, 1);
+                }
                 if (appendsChild(memberDrafts.get(first.getDefinitionKey()))) {
                     openAdds.add(first);
                 }
@@ -358,8 +378,13 @@ final class ChecklistGoalView extends Table {
                     final Table nested = new Table(getSkin());
                     for (int j = i; j < end; j++) {
                         final ChecklistSnapshot.Entry entry = children.get(j);
-                        nested.add(task(entry,true,retainedRows))
+                        final Actor row = task(entry,true,retainedRows);
+                        final boolean described = describe(row, entry);
+                        nested.add(row)
                                 .growX().minWidth(0).minHeight(48).padTop(4).row();
+                        if (!described) {
+                            addDescription(nested, entry, 4, 1);
+                        }
                         addChildDraft(nested, entry);
                     }
                     body.add(nested).growX().minWidth(0).padLeft(20).row();
@@ -376,6 +401,40 @@ final class ChecklistGoalView extends Table {
             body.add(authoringDraft).growX().minWidth(0).padTop(4).row();
         }
         return body;
+    }
+
+    /** Stable per displayed row, so two rows sharing a definition expand separately. */
+    private static String descriptionKey(final ChecklistSnapshot.Entry entry) {
+        if (entry.getLiveKey() != null) {
+            return entry.getLiveKey();
+        }
+        if (entry.getMemberId() != null) {
+            return entry.getMemberId() + "|" + entry.getDefinitionKey();
+        }
+        return "root|" + entry.getDefinitionKey();
+    }
+
+    /** Returns null for a blank description, else a tappable line that says "More" when text is hidden. */
+    ChecklistDescription description(final ChecklistSnapshot.Entry entry) {
+        final String text = entry.getDescription();
+        if (text == null || text.trim().isEmpty()) {
+            return null;
+        }
+        return new ChecklistDescription(getSkin(), entry.getDefinitionKey(), text.trim(),
+                descriptionKey(entry), expandedDescriptions);
+    }
+
+    /** Puts the description between a row's title and its notes. False when the row has no place for it. */
+    private boolean describe(final Actor row, final ChecklistSnapshot.Entry entry) {
+        return row instanceof ChecklistNoteRow && ((ChecklistNoteRow) row).describe(description(entry));
+    }
+
+    private void addDescription(final Table into, final ChecklistSnapshot.Entry entry, final int padLeft,
+                                final int colspan) {
+        final Actor line = description(entry);
+        if (line != null) {
+            into.add(line).colspan(colspan).growX().minWidth(0).left().padLeft(padLeft).row();
+        }
     }
 
     private void addChildDraft(final Table body, final ChecklistSnapshot.Entry parent) {
@@ -422,6 +481,7 @@ final class ChecklistGoalView extends Table {
             final ChecklistNoteRow actions = new ChecklistNoteRow(getSkin(), checkbox,
                     snapshot.getRoot().getDefinitionKey(), entry.getMemberId(), notes, null, claimMenu, claimNotes);
             actions.authoring(memberAdds.get(key), inlineDraft(key));
+            actions.titleHold(key, () -> titleHold.get());
             actionRows.put(entry.getDefinitionKey(), actions);
             return actions;
         }
@@ -499,6 +559,11 @@ final class ChecklistGoalView extends Table {
             }
         }
         status.setText(error != null ? error : pending ? "Saving..." : loading && snapshot != null ? "Refreshing..." : "");
+    }
+
+    /** The action is read when a hold fires, because rows and headers outlive refreshes. */
+    void setTitleHold(final Supplier<Predicate<String>> action) {
+        titleHold = action == null ? () -> null : action;
     }
 
     private TextButton button(final String title, final String name, final Runnable action) {

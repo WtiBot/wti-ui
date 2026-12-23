@@ -40,9 +40,9 @@ final class NotePanelChrome {
         });
         unfold.setName("note-pane-add");
         reload=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.RELOAD,"Reload notes",refresh);
-        save=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,"Save",submit);
-        cancel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel",cancelDraft);
-        closePanel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Close subquest",close);
+        save=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,"Save","Save (Ctrl+Enter)",submit);
+        cancel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel","Cancel (Esc)",cancelDraft);
+        closePanel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Close subquest","Close subquest",true,close);
         strip.add(closePanel).minSize(48);
         strip.add(unfold).minSize(48);
         strip.add(reload).minSize(48);

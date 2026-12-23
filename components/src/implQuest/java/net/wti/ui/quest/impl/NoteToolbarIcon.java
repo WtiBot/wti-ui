@@ -15,11 +15,22 @@ import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 
 /// Skin-owned note icons render independently of the selected font's glyph coverage.
 public final class NoteToolbarIcon {
-    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD }
+    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME }
     private NoteToolbarIcon() {}
 
     /// Create a focusable editor action using the shared skin on the render thread.
     public static ImageButton create(Skin skin, Kind kind, String description, Runnable activate) {
+        return create(skin, kind, description, description, activate);
+    }
+
+    /// As above, but the tooltip may differ from the actor name, which tests and focus code look up.
+    public static ImageButton create(Skin skin, Kind kind, String description, String tooltip, Runnable activate) {
+        return create(skin, kind, description, tooltip, kind != Kind.SAVE && kind != Kind.CANCEL && kind != Kind.TRASH, activate);
+    }
+
+    /// As above, choosing whether the tooltip opens above the button (true) or below it.
+    public static ImageButton create(Skin skin, Kind kind, String description, String tooltip, boolean preferAbove,
+                                     Runnable activate) {
         final String key = "lifequest-note-toolbar-" + kind.name();
         final String disabledKey = key + "-disabled";
         TextureRegionDrawable icon = skin.optional(key, TextureRegionDrawable.class);
@@ -59,6 +70,12 @@ public final class NoteToolbarIcon {
                         }
                         shape.fillTriangle(10,7,16,7,16,1);
                         break;
+                    case RENAME:
+                        // Text-cursor I-beam: a 2px bar with serifs, distinct from the note pencil.
+                        shape.fillRectangle(8, 3, 2, 12);
+                        shape.fillRectangle(5, 2, 8, 2);
+                        shape.fillRectangle(5, 14, 8, 2);
+                        break;
                     case TRASH:
                         shape.fillRectangle(3, 4, 12, 2);
                         shape.fillRectangle(7, 2, 4, 2);
@@ -87,7 +104,7 @@ public final class NoteToolbarIcon {
         // Swapping the hover or focus background must not move the icon.
         button.pad(0);
         button.setName(description);
-        NoteTooltip.attachAbove(button,skin,description,true);
+        NoteTooltip.attach(button,skin,tooltip,true,preferAbove);
         button.getImageCell().size(24);
         button.addListener(new ChangeListener() {
             @Override public void changed(ChangeEvent event, Actor actor) {

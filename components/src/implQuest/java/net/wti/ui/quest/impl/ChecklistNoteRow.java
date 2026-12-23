@@ -13,6 +13,7 @@ import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Timer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** Independent actions around the acknowledged checkbox. Neither menu nor editor calls completion. */
 final class ChecklistNoteRow extends Table {
@@ -20,7 +21,7 @@ final class ChecklistNoteRow extends Table {
     private final String root, member;
     private final ChecklistTreeView.Notes notes;
     private final Table detail;
-    private Cell<Actor> childAdd, childDraft;
+    private Cell<Actor> childAdd, childDraft, about;
     private final Table overflowDetail;
     private final TextButton title;
     private final Consumer<ChecklistNoteRow> claimMenu;
@@ -97,6 +98,9 @@ final class ChecklistNoteRow extends Table {
             }
             childAdd = targets.add((Actor) null);
             add(targets).growX().minWidth(0).row();
+            // Starts under the title text, past the checkbox, and stays above open notes.
+            about = add((Actor) null).growX().minWidth(0);
+            row();
             childDraft = add((Actor) null).growX().minWidth(0);
             row();
             if(overflowDetail!=null)add(overflowDetail).growX().minWidth(0).row();
@@ -138,6 +142,16 @@ final class ChecklistNoteRow extends Table {
                 .height(reserved ? 48 : 0).padRight(reserved ? 4 : 0);
         childDraft.setActor(draft);
         invalidateHierarchy();
+    }
+
+    /** Shows a description directly under the title. False when this row has no title area. */
+    boolean describe(final Actor description) {
+        if (about == null) {
+            return false;
+        }
+        about.setActor(description).padLeft(description == null ? 0 : 52);
+        invalidateHierarchy();
+        return true;
     }
 
     void title(final String value) {
@@ -284,7 +298,7 @@ final class ChecklistNoteRow extends Table {
         }
         close(); editorShown=true;
         final int request=generation;
-        final Label loading=label("Loading notes…");
+        final Label loading=label("Loading notes...");
         detail.add(loading).growX().minWidth(0).row();
         detail.add(button("Close",this::close)).growX().minWidth(0).minHeight(48).row();
         notes.load(root,member,result->{
@@ -360,7 +374,7 @@ final class ChecklistNoteRow extends Table {
             } else if (restore && chrome.isAdding()) {
                 chrome.showBlockedDraft();
             } else {
-                setStatus(loading && !readingNotes ? "Waiting for save…" : "Save or discard this draft first.");
+                setStatus(loading && !readingNotes ? "Waiting for save..." : "Save or discard this draft first.");
                 if (restore) chrome.focusDraft();
             }
             return false;
@@ -453,7 +467,7 @@ final class ChecklistNoteRow extends Table {
                 attemptId=java.util.UUID.randomUUID().toString();attemptText=draft;
             }
             final String id=attemptId;
-            loading=true;controls();setStatus("Adding note…");
+            loading=true;controls();setStatus("Adding note...");
             notes.append(root,member,revision,id,draft,result->{
                 if(!ownsRequest(request)||currentComposer!=this||!loading||!id.equals(attemptId))return;
                 loading=false;
@@ -484,7 +498,7 @@ final class ChecklistNoteRow extends Table {
             if(loading)return;
             readingNotes=true;
             if(first)needsReload=true;
-            loading=true;controls();setStatus(first?"Loading notes…":"Reloading notes…");
+            loading=true;controls();setStatus(first?"Loading notes...":"Reloading notes...");
             final Object ticket=new Object();
             readTicket=ticket;
             notes.load(root,member,result->{
@@ -595,8 +609,8 @@ final class ChecklistNoteRow extends Table {
                 commit=button(delete?"Delete note":claimMenu==null?"Save":"Done",()->send());
                 cancel=button("Cancel",this::cancel);
                 if(chrome!=null && !delete) {
-                    commit=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.SAVE,"Save",()->send());
-                    cancel=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.CANCEL,"Cancel",this::cancel);
+                    commit=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.SAVE,"Save","Save (Ctrl+Enter)",()->send());
+                    cancel=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.CANCEL,"Cancel","Cancel (Esc)",this::cancel);
                     trash=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.TRASH,"Delete note",()->{
                         if(active==this && !loading && !retryOnly && !conflict) form(true);
                     });
@@ -686,12 +700,12 @@ final class ChecklistNoteRow extends Table {
                 commit.setDisabled(true);cancel.setDisabled(true);
                 if(trash!=null)trash.setDisabled(true);
                 if(edit!=null)edit.setDisabled(true);
-                feedback.setText(delete?"Deleting note…":"Saving edit…");
+                feedback.setText(delete?"Deleting note...":"Saving edit...");
                 notes.change(root,member,item.revision,operation,item.id,body,delete,result->{
                     if(!ownsRequest(request)||currentComposer!=Composer.this||active!=this
                             ||!loading||!operation.equals(id))return;
                     loading=false;
-                    if ("Waiting for save…".contentEquals(status.getText())) setStatus("");
+                    if ("Waiting for save...".contentEquals(status.getText())) setStatus("");
                     if(result.error==null&&operation.equals(result.operation)){
                         clearEditorFocus();
                         active=null;install(result);
@@ -750,29 +764,19 @@ final class ChecklistNoteRow extends Table {
     }
 
     private void holdSavedNote(Actor actor,Runnable open) {
-        actor.addListener(new InputListener(){
-            private int pointer=-1;
-            private float left,top;
-            private Timer.Task hold;
-            @Override public boolean touchDown(InputEvent e,float x,float y,int p,int b){
-                if(b!=Input.Buttons.LEFT&&b!=-1)return false;
-                if(pointer!=-1){stop();return false;}
-                pointer=p;left=x;top=y;
-                hold=Timer.schedule(new Timer.Task(){
-                    @Override public void run(){
-                        if(pointer==p&&actor.getStage()!=null&&attached.getAsBoolean())open.run();
-                        stop();
-                    }
-                },.52f);
-                return true;
+        TitleHold.attach(actor, attached, open);
+    }
+
+    /** Holding the title calls the host; when it handles the hold, the release must not open notes. */
+    void titleHold(final String key, final Supplier<Predicate<String>> action) {
+        if (title == null) {
+            return;
+        }
+        TitleHold.attach(title, attached, () -> {
+            final Predicate<String> current = action.get();
+            if (current != null && current.test(key)) {
+                title.getClickListener().cancel();
             }
-            @Override public void touchDragged(InputEvent e,float x,float y,int p){
-                if(p==pointer&&(Math.abs(x-left)>12||Math.abs(y-top)>12))stop();
-            }
-            @Override public void touchUp(InputEvent e,float x,float y,int p,int b){
-                if(p==pointer||e.isTouchFocusCancel())stop();
-            }
-            private void stop(){pointer=-1;if(hold!=null){hold.cancel();hold=null;}}
         });
     }
     private boolean ownsRequest(int value) {
