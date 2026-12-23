@@ -236,6 +236,29 @@ final class ChecklistGoalView extends Table {
 
     boolean isExpanded() { return expanded; }
 
+    /** Adds this goal and the quests it shows now, each parent before its children. */
+    void dragRows(final List<ChecklistDrag.Row> rows) {
+        if (snapshot == null) {
+            return;
+        }
+        final String goal = snapshot.getRoot().getDefinitionKey();
+        final boolean single = snapshot.getChildren().isEmpty();
+        rows.add(new ChecklistDrag.Row(goal, null, 0, single ? actionRows.get(goal)
+                : toggle != null && toggle.getStage() != null ? toggle : authoringDraft));
+        if (!expanded) {
+            return;
+        }
+        final List<String> path = new ArrayList<>();
+        path.add(goal);
+        for (final ChecklistSnapshot.Entry entry : snapshot.getChildren()) {
+            final int depth = entry.getNestingLevel() + 1;
+            while (path.size() > depth) path.remove(path.size() - 1);
+            rows.add(new ChecklistDrag.Row(entry.getDefinitionKey(), path.get(path.size() - 1), depth,
+                    actionRows.get(entry.getDefinitionKey())));
+            path.add(entry.getDefinitionKey());
+        }
+    }
+
     private void render() { render(null); }
 
     private void render(final ChecklistSnapshot previous) {
