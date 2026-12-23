@@ -1508,6 +1508,7 @@ class ChecklistTreeViewSpec extends Specification {
         def editor = new NoteTextArea('', skin)
         def chrome = new NotePanelChrome(panel, editor, new Label('', skin), {}, {}, {}, {}, {})
         chrome.apply(false, true, false, false, false)
+        chrome.focusDraft()
         panel.validate()
         def help = panel.findActor('Help')
         def tip = help.listeners.find { it instanceof NoteTooltip }
@@ -1554,9 +1555,9 @@ class ChecklistTreeViewSpec extends Specification {
             done.accept(new ChecklistTreeView.NoteResult(1L, [], null))
         }
         def editor = view.findActor('quest-note-text')
-        stage.keyboardFocus.is(editor)
+        !stage.keyboardFocus.is(editor)
         editor.messageText == 'Add note'
-        view.findActor('quest-note-key-help')
+        !view.findActor('Help')
         ['note-pane-add', 'Close subquest', 'Reload notes', 'Save note', 'Cancel'].every { !view.findActor(it) }
 
         when:

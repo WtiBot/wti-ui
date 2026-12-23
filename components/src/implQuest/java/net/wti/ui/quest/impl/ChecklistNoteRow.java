@@ -159,6 +159,12 @@ final class ChecklistNoteRow extends Table {
         else title.setText(value);
     }
 
+    /** Opening a quest shows its whole description. Less still folds it, and closing puts it back. */
+    private void openDescription(final boolean open) {
+        final Actor shown = about == null ? null : about.getActor();
+        if (shown instanceof ChecklistDescription) ((ChecklistDescription) shown).showFull(open);
+    }
+
     private boolean canOpen() { return notes != null && member != null; }
 
     private void openEligibleItem() {
@@ -166,6 +172,7 @@ final class ChecklistNoteRow extends Table {
         if (editorShown) {closeFromTitle();return;}
         if (claimNotes!=null && !claimNotes.test(this)) return;
         if (overflowDetail!=null) claimMenu.accept(this);
+        openDescription(true);
         openNote();
     }
 
@@ -233,7 +240,7 @@ final class ChecklistNoteRow extends Table {
 
     boolean dismissForSwitch() {
         if (!mayLeave()) return false;
-        if (editorShown) close();
+        if (editorShown) { close(); openDescription(false); }
         return true;
     }
 
@@ -379,6 +386,9 @@ final class ChecklistNoteRow extends Table {
                 flushDraft();
                 if (durablyStored()) { chrome.showForm(false); chrome.focusAdd(); }
                 else setStatus("Draft is not saved on this device.");
+            } else if (chrome.keepsFormOpen() && body.getText().isEmpty()) {
+                // Nothing to discard: Esc puts the idle field back to its small size.
+                if (getStage() != null) getStage().setKeyboardFocus(null);
             } else cancelDraft();
         }
 
@@ -408,7 +418,9 @@ final class ChecklistNoteRow extends Table {
             if (!durableDrafts() || !liveDraft()) return;
             pendingDraft = newDraftVersion();
             draftQuiet = .35f;
-            if ("Draft saved on this device.".contentEquals(status.getText())) setStatus("");
+            // The compact strip keeps one steady "Saved" while typing; only a failure changes it.
+            if ((chrome == null || !chrome.keepsFormOpen())
+                    && "Draft saved on this device.".contentEquals(status.getText())) setStatus("");
         }
 
         private void tickDraft(float delta) {
@@ -489,7 +501,10 @@ final class ChecklistNoteRow extends Table {
                 empty.getColor().a = .8f;
                 saved.add(empty).growX().minWidth(0).padBottom(4).row();
             }
+            boolean first = true;
             for(final ChecklistTreeView.NoteItem item:result.notes) {
+                if (chrome != null && !first) saved.add(new NoteDivider(getSkin())).growX().height(1).padTop(4).padBottom(4).row();
+                first = false;
                 final Actor value=chrome==null ? label(item.text) : new NoteSummaryButton(item.text,getSkin());
                 value.setName("quest-saved-note:"+item.id);
                 final Table line=new Table(getSkin());
@@ -572,9 +587,15 @@ final class ChecklistNoteRow extends Table {
                 if(!ownsRequest(request)||currentComposer!=this||!loading||!id.equals(attemptId))return;
                 loading=false;
                 if(result.error==null&&(id.equals(result.operation)||acknowledged(result,id,draft))){
+                    final Actor focus = getStage() == null ? null : getStage().getKeyboardFocus();
+                    // Ready for the next note, unless the user has already moved on to something else.
+                    final boolean refocus = chrome != null && chrome.keepsFormOpen()
+                            && (focus == null || chrome.ownsDraftFocus(focus));
                     install(result);clearStoredDraft();body.setText("");attemptId=null;attemptText=null;needsReload=false;
                     if (chrome!=null) chrome.showForm(false);
                     setStatus(chrome==null ? "Note added" : "");
+                    controls();
+                    if (refocus) chrome.focusDraft();
                 } else {
                     // Never clear the draft on a failure. Reload reconciles uncertain acknowledgment.
                     needsReload=result.revision==-409||result.revision==-2||result.error==null;

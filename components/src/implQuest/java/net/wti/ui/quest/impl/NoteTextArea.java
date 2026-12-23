@@ -16,6 +16,7 @@ final class NoteTextArea extends TextArea {
     private final ScrollPane viewport;
     private int rows = MIN_ROWS;
     private int lastCaret = -1;
+    private int minRows = MIN_ROWS;
 
     NoteTextArea(String text, Skin skin) {
         super(text, skin);
@@ -90,6 +91,14 @@ final class NoteTextArea extends TextArea {
         });
     }
 
+    /** An idle empty field is one line; it takes its usual height back once in use. */
+    void setCollapsed(final boolean collapsed) {
+        final int next = collapsed ? 1 : MIN_ROWS;
+        if (minRows == next) return;
+        minRows = next;
+        viewport.invalidateHierarchy();
+    }
+
     ScrollPane viewport() {
         return viewport;
     }
@@ -126,7 +135,7 @@ final class NoteTextArea extends TextArea {
         } finally {
             cursor = caret;
         }
-        final int needed = Math.max(MIN_ROWS, getLines());
+        final int needed = Math.max(minRows, getLines());
         if (rows != needed) {
             rows = needed;
             setPrefRows(rows);

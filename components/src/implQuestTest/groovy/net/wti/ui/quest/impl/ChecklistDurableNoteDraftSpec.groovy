@@ -190,4 +190,78 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         body().text == 'keep me'
         0 * notes.append(*_)
     }
+
+    @spock.util.environment.RestoreSystemProperties
+    def 'the compact field starts small, grows in use, and stays ready after a save'() {
+        given:
+        System.setProperty('lifequest.practice.noteEditorFirst', 'true')
+        def disk = [:]
+        local(disk)
+        view.setSize(320, 600)
+        def settle = { view.act(0f); view.validate(); body().parent.validate() }
+
+        when:
+        open('a', 'member-a'); settle()
+        def small = [body().parent.width, body().parent.height]
+
+        then:
+        stage.keyboardFocus == null && !find('Save note') && !find('Help')
+        small[0] <= 260 && small[1] < 60
+
+        when:
+        stage.setKeyboardFocus(body()); settle()
+
+        then:
+        body().parent.width > small[0] && body().parent.height > small[1]
+        find('Help')
+
+        when:
+        type('first'); view.act(.4f)
+        def badge = find('quest-note-saved') as Label
+        def shown = badge.text.toString()
+        type('first note')
+
+        then: 'typing on never clears the steady badge, and no status row appears'
+        shown == 'Saved' && badge.text.toString() == 'Saved' && !find('quest-note-status')
+
+        when:
+        press('Save note'); settle()
+
+        then:
+        1 * notes.append('trip', 'member-a', 0L, _, 'first note', _) >> {
+            String root, String member, long revision, String id, String text, Consumer done ->
+                done.accept(new ChecklistTreeView.NoteResult(1L, [new ChecklistTreeView.NoteItem('old', 1L, 'old'),
+                                                                  new ChecklistTreeView.NoteItem(id, 1L, text)], null, id))
+        }
+        body().text == '' && !body().disabled && stage.keyboardFocus.is(body())
+        actors(view).count { it.name == 'note-divider' } == 1
+
+        when:
+        escape(); settle()
+
+        then:
+        stage.keyboardFocus == null && body().parent.width == small[0]
+    }
+
+    @spock.util.environment.RestoreSystemProperties
+    def 'a save that finishes after the user moved on does not take focus back'() {
+        given:
+        System.setProperty('lifequest.practice.noteEditorFirst', 'true')
+        local([:])
+        Consumer reply = null
+        String attempt = null
+        open('a', 'member-a')
+        stage.setKeyboardFocus(body())
+        type('note')
+        def elsewhere = find('goal:trip')
+
+        when:
+        press('Save note')
+        stage.setKeyboardFocus(elsewhere)
+        reply.accept(new ChecklistTreeView.NoteResult(1L, [new ChecklistTreeView.NoteItem(attempt, 1L, 'note')], null, attempt))
+
+        then:
+        1 * notes.append(*_) >> { args -> reply = args[5] as Consumer; attempt = args[3] }
+        stage.keyboardFocus.is(elsewhere)
+    }
 }

@@ -55,6 +55,10 @@ final class ChecklistDescription extends Table {
         return expanded.contains(key);
     }
 
+    void showFull(final boolean full) {
+        if (full != isOpen()) toggle();
+    }
+
     private void toggle() {
         if (!expanded.remove(key)) {
             expanded.add(key);

@@ -29,7 +29,9 @@ final class NotePanelChrome {
     private Cell<Button> compactSave, compactCancel;
     private Label savedState;
     private static final String HELP = "Saved means on this device, not posted. Disk or Ctrl+Enter posts. Enter inserts a new line. Cross discards the draft.";
-    private boolean firstEditorFocus = true;
+    private static final float COLLAPSED_WIDTH = 260, COLLAPSED_HEIGHT = 44;
+    private final Cell<ScrollPane> bodyCell;
+    private boolean collapsed;
     private boolean editing;
     private final Cell<Table> formSlot;
     private final Cell<Label> statusSlot;
@@ -61,7 +63,8 @@ final class NotePanelChrome {
         formSlot=detail.add((Table)null).growX().minWidth(0);detail.row();
         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
 
-        form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2).row();
+        bodyCell = form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2);
+        form.row();
         if (editorFirst) {
             body.setMessageText("Add note");
             final Label hint = new Label(HELP, skin.get(Label.LabelStyle.class));
@@ -89,6 +92,7 @@ final class NotePanelChrome {
             compactRecovery.left().add(reload).minSize(48);
             recoveryAction = form.add((Table) null).growX().minWidth(0); form.row();
             formSlot.setActor(form);
+            collapse(true);
         } else {
             draftWarning = addInlineActions(form, save, cancel);
             draftActions = recoveryAction = null;
@@ -114,7 +118,32 @@ final class NotePanelChrome {
         return focus != null && focus.isDescendantOf(form);
     }
 
+    /** Small until used: one short line while the draft is empty and focus is elsewhere. */
+    private void updateCollapsed() {
+        if (!editorFirst) return;
+        final Stage stage = body.getStage();
+        final boolean idle = body.getText().isEmpty() && (stage == null || !ownsDraftFocus(stage.getKeyboardFocus()));
+        if (idle != collapsed) collapse(idle);
+    }
+
+    private void collapse(final boolean value) {
+        collapsed = value;
+        body.setCollapsed(value);
+        bodyCell.left().minHeight(value ? COLLAPSED_HEIGHT : 80).maxWidth(value ? COLLAPSED_WIDTH : 0);
+        placeDraftActions();
+        detail.invalidateHierarchy();
+    }
+
+    private void placeDraftActions() {
+        final Table draft = !editing && !collapsed ? compactDraft : null;
+        if (draftActions.getActor() != draft) {
+            draftActions.setActor(draft);
+            detail.invalidateHierarchy();
+        }
+    }
+
     void checkDraftResize() {
+        updateCollapsed();
         checkResize(form);
     }
 
@@ -138,6 +167,7 @@ final class NotePanelChrome {
         final Stage stage = body.getStage();
         if (stage == null || body.isDisabled()) return;
         stage.setKeyboardFocus(body);
+        updateCollapsed();
         revealEditor(form);
     }
 
@@ -174,21 +204,19 @@ final class NotePanelChrome {
                 compactCancel.setActor(hasText ? cancel : null).minSize(hasText ? 48 : 0);
                 detail.invalidateHierarchy();
             }
-            final Table draft = !editing ? compactDraft : null;
             final Table recovery = !editing && !canAdd && !pending ? compactRecovery : null;
-            if (draftActions.getActor() != draft || recoveryAction.getActor() != recovery) {
-                draftActions.setActor(draft);
+            if (recoveryAction.getActor() != recovery) {
                 recoveryAction.setActor(recovery);
                 detail.invalidateHierarchy();
-            }
-            if (firstEditorFocus && canAdd && !blocked && body.getStage() != null) {
-                firstEditorFocus = false;
-                focusDraft();
             }
         }
         if (this.editing!=editing) {
             this.editing=editing;
             refreshToolbar();
+        }
+        if (editorFirst) {
+            updateCollapsed();
+            placeDraftActions();
         }
     }
 
@@ -257,6 +285,8 @@ final class NotePanelChrome {
         row.add(strip).growX().minWidth(0).row();
         return warning;
     }
+
+    boolean keepsFormOpen() { return editorFirst; }
 
     void status(final String text) {
         draftWarning.setText("");
