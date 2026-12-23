@@ -15,7 +15,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 
 /// Skin-owned note icons render independently of the selected font's glyph coverage.
 public final class NoteToolbarIcon {
-    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME, COMMENT, OPEN, CLOSED, DOT }
+    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME, COMMENT, OPEN, CLOSED, DOT, QUEST }
     private static final Color LIT = new Color(.45f, .75f, 1f, 1f);
     /// Drawn one to one, with room for a number inside.
     private static final int COMMENT_SIZE = 30;
@@ -28,7 +28,8 @@ public final class NoteToolbarIcon {
 
     /// As above, but the tooltip may differ from the actor name, which tests and focus code look up.
     public static ImageButton create(Skin skin, Kind kind, String description, String tooltip, Runnable activate) {
-        return create(skin, kind, description, tooltip, kind != Kind.SAVE && kind != Kind.CANCEL && kind != Kind.TRASH, activate);
+        return create(skin, kind, description, tooltip, kind != Kind.SAVE && kind != Kind.CANCEL && kind != Kind.TRASH
+                && kind != Kind.QUEST, activate);
     }
 
     /// As above, choosing whether the tooltip opens above the button (true) or below it.
@@ -168,6 +169,15 @@ public final class NoteToolbarIcon {
                         break;
                     case DOT:
                         shape.fillCircle(9, 9, 5);
+                        break;
+                    case QUEST:
+                        // The checkbox a comment gets when it becomes a quest.
+                        shape.drawRectangle(2, 2, 14, 14);
+                        shape.drawRectangle(3, 3, 12, 12);
+                        shape.drawLine(6, 9, 8, 11);
+                        shape.drawLine(6, 10, 8, 12);
+                        shape.drawLine(8, 11, 12, 6);
+                        shape.drawLine(8, 12, 12, 7);
                         break;
                     case TRASH:
                         shape.fillRectangle(3, 4, 12, 2);

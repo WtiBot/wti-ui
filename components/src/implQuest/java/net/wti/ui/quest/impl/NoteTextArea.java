@@ -19,7 +19,10 @@ final class NoteTextArea extends TextArea {
     private int minRows = MIN_ROWS;
 
     NoteTextArea(String text, Skin skin) {
-        super(text, QuestFieldStyle.comment(skin));
+        super("", QuestFieldStyle.comment(skin));
+        // Source storage must not silently drop characters absent from the current font.
+        setOnlyFontChars(false);
+        setText(text);
         setPrefRows(MIN_ROWS);
         setHeight(getPrefHeight());
         viewport = new ScrollPane(this) {
