@@ -348,6 +348,28 @@ class ChecklistRowEditingSpec extends Specification {
         count << [0, 3, 12]
     }
 
+    def 'a press below an open field does not move what is under the pointer'() {
+        given:
+        notes.saved['m-b'] = [new ChecklistTreeView.NoteItem('n1', 1, 'First')]
+        view.setGoal('g', goal('Goal', [entry('a'), entry('b')]))
+        settle()
+        press('open:task:a')
+        if (text) type(text)
+        settle()
+        def before = at(find('comments:task:b'))
+
+        when: 'pressing elsewhere takes the cursor out of the field before the click is complete'
+        stage.keyboardFocus = null
+        stage.act(.1f)
+        settle()
+
+        then:
+        at(find('comments:task:b')) == before
+
+        where:
+        text << [null, 'Half a thought']
+    }
+
     def 'opening the heading of a quest with children selects it, and folding it puts its comments away'() {
         given:
         view.setGoal('g', goal('Goal', [entry('a')]))

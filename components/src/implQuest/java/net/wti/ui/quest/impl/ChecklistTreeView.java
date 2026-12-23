@@ -65,6 +65,8 @@ public final class ChecklistTreeView extends Table {
         boolean allows(String quest, String parent, String newParent);
         /** {@code before} is the new sibling after it, or null for last. The view changes with the next snapshots. */
         void move(String quest, String parent, String newParent, String before);
+        /** The quest was dropped where {@link #allows} said no, so the host can say why. */
+        default void refused(String quest, String parent, String newParent) {}
     }
     /** Host explicitly enrolled in machine-local draft I/O. Legacy Notes never touches the draft port. */
     public interface DurableNotes extends Notes {}
@@ -173,6 +175,12 @@ public final class ChecklistTreeView extends Table {
 
     boolean allows(final String quest, final String parent, final String newParent) {
         return arranger != null && arranger.allows(quest, parent, newParent);
+    }
+
+    void refused(final String quest, final String parent, final String newParent) {
+        if (arranger != null) {
+            arranger.refused(quest, parent, newParent);
+        }
     }
 
     void dropped(final String quest, final String parent, final String newParent, final String before) {

@@ -26,6 +26,8 @@ final class ChecklistDrag extends InputListener {
         final int depth;
         final Actor actor;
         float left, top, bottom;
+        /** The first quest inside, also while this one is folded; null when it has none. */
+        String first;
 
         Row(final String quest, final String parent, final int depth, final Actor actor) {
             this.quest = quest;
@@ -70,6 +72,8 @@ final class ChecklistDrag extends InputListener {
     private Actor faded;
     private boolean dragging;
     private Drop drop;
+    /** The place under the pointer when the host would not save a drop there. */
+    private Drop refused;
 
     ChecklistDrag(final ChecklistTreeView tree, final Drawable mark) {
         this.tree = tree;
@@ -138,10 +142,15 @@ final class ChecklistDrag extends InputListener {
             aim();
         }
         final Drop target = dropped ? drop : null;
+        final Drop blocked = dropped ? refused : null;
         final Row row = target == null ? null : find(tree.dragRows(), quest);
         cancel();
         if (row != null) {
             tree.dropped(quest, row.parent, target.parent, target.before);
+        }
+        final Row kept = blocked == null ? null : find(tree.dragRows(), quest);
+        if (kept != null) {
+            tree.refused(quest, kept.parent, blocked.parent);
         }
     }
 
@@ -152,21 +161,23 @@ final class ChecklistDrag extends InputListener {
         faded = null;
         pressed = null;
         dragging = false;
-        drop = null;
+        drop = refused = null;
     }
 
     private void aim() {
         final List<Row> rows = tree.dragRows();
         final Row row = find(rows, pressed);
         if (row == null) {
-            drop = null;
+            drop = refused = null;
             return;
         }
         measure(rows);
         tree.stageToLocalCoordinates(point.set(stage));
         // Compare levels from where the row itself starts, not from where its title was grabbed.
         final Drop found = target(rows, pressed, row.left + point.x - start.x, point.y);
-        drop = found != null && tree.allows(pressed, row.parent, found.parent) ? found : null;
+        final boolean allowed = found != null && tree.allows(pressed, row.parent, found.parent);
+        drop = allowed ? found : null;
+        refused = allowed ? null : found;
     }
 
     private void measure(final List<Row> rows) {
@@ -243,7 +254,8 @@ final class ChecklistDrag extends InputListener {
         if (share < .3f) {
             drop = new Drop(row.parent, row.quest, row, false, row.left, row.top);
         } else if (share <= .7f) {
-            drop = new Drop(row.quest, null, row, true, row.left, row.bottom);
+            // Dropped on the title, so it stands right below it (James, playtest pt5).
+            drop = new Drop(row.quest, row.first, row, true, row.left, row.bottom);
         } else {
             drop = below(rows, at, from, end, x);
         }

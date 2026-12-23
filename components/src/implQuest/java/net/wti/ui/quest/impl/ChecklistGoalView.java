@@ -243,19 +243,24 @@ final class ChecklistGoalView extends Table {
         }
         final String goal = snapshot.getRoot().getDefinitionKey();
         final boolean single = snapshot.getChildren().isEmpty();
-        rows.add(new ChecklistDrag.Row(goal, null, 0, single ? actionRows.get(goal)
-                : toggle != null && toggle.getStage() != null ? toggle : authoringDraft));
+        final ChecklistDrag.Row top = new ChecklistDrag.Row(goal, null, 0, single ? actionRows.get(goal)
+                : toggle != null && toggle.getStage() != null ? toggle : authoringDraft);
+        top.first = single ? null : snapshot.getChildren().get(0).getDefinitionKey();
+        rows.add(top);
         if (!expanded) {
             return;
         }
-        final List<String> path = new ArrayList<>();
-        path.add(goal);
+        final List<ChecklistDrag.Row> path = new ArrayList<>();
+        path.add(top);
         for (final ChecklistSnapshot.Entry entry : snapshot.getChildren()) {
             final int depth = entry.getNestingLevel() + 1;
             while (path.size() > depth) path.remove(path.size() - 1);
-            rows.add(new ChecklistDrag.Row(entry.getDefinitionKey(), path.get(path.size() - 1), depth,
-                    actionRows.get(entry.getDefinitionKey())));
-            path.add(entry.getDefinitionKey());
+            final ChecklistDrag.Row parent = path.get(path.size() - 1);
+            final ChecklistDrag.Row row = new ChecklistDrag.Row(entry.getDefinitionKey(), parent.quest, depth,
+                    actionRows.get(entry.getDefinitionKey()));
+            if (parent.first == null) parent.first = row.quest;
+            rows.add(row);
+            path.add(row);
         }
     }
 
