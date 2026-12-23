@@ -1,0 +1,8 @@
+// Buildmaster recovery check: wti-ui source of Blaze build 2db07aa9 (d833de4e), previously unpushed.
+<QuestDefinition
+    id = "playtest-compact-help-background"
+    title = "Check Help on one background"
+    description = "Change: compact note Help shows in a single tooltip background, hidden until requested. Why: the layered boxes were lost with 2db07aa9 and returned in c746225c. Before: Help showed layered boxes. Now: open a note, request Help, and the body appears on one clean background; closing the note leaves no passive toolbar chrome. Regression: yes, this was lost once."
+    active = true
+    auto = false
+/QuestDefinition>
