@@ -2,7 +2,7 @@ package net.wti.ui.components.wti.legacy
 
 import net.wti.ui.components.wti.doc.WtiDocEmbed
 import net.wti.ui.components.wti.doc.WtiDocLink
-import net.wti.ui.components.wti.doc.WtiDocRun
+import net.wti.ui.components.wti.doc.WtiDocPiece
 import net.wti.ui.components.wti.doc.WtiDocUnsupported
 import spock.lang.Specification
 
@@ -22,7 +22,7 @@ class WtiLegacyDocSourceSpec extends Specification {
         first.label == "a leading small note"
         first.inline
         first.small
-        first.body*.rows.flatten()*.items.flatten().findAll { it instanceof WtiDocRun }*.text.join("").contains("Hidden until opened.")
+        first.body*.rows.flatten()*.items.flatten().findAll { it instanceof WtiDocPiece }*.text.join("").contains("Hidden until opened.")
     }
 
     def "the four embed forms project as written"() {

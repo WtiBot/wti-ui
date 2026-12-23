@@ -26,6 +26,11 @@ public final class WtiDoc {
         }
     }
 
+    /// Styled text across the immediate rows in source order. Nested embeds are separate.
+    public List<WtiDocPiece> pieces() {
+        return WtiDocLists.pieces(sections);
+    }
+
     /// @return the id of the source text this document came from
     public String getRevision() {
         return revision;

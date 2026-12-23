@@ -10,6 +10,17 @@ final class WtiDocLists {
     private WtiDocLists() {
     }
 
+    /// Only the immediate body. A child note has its own pieces and may still be closed.
+    static List<WtiDocPiece> pieces(List<WtiDocSection> sections) {
+        final List<WtiDocPiece> pieces = new ArrayList<>();
+        for (WtiDocSection section : sections) {
+            for (WtiDocRow row : section.getRows()) {
+                row.collectPieces(pieces);
+            }
+        }
+        return Collections.unmodifiableList(pieces);
+    }
+
     static <T> List<T> freeze(List<T> items) {
         if (items == null || items.isEmpty()) {
             return Collections.emptyList();
