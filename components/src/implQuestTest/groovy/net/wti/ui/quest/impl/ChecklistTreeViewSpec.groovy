@@ -552,6 +552,82 @@ class ChecklistTreeViewSpec extends Specification {
         Gdx.graphics = previousGraphics
     }
 
+    def 'Esc keeps an edit to a saved note for this session, and Cancel or a changed note drops it (R022)'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def scope = new net.wti.ui.controls.focus.KeyboardFocusScope(stage)
+        def notes = Mock(ChecklistTreeView.Notes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        def child = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null,
+                1, null, false, false, 'child-member')
+        view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [child], true))
+        view.setSize(640, 480)
+        stage.addActor(view)
+        def f2 = { String id ->
+            view.validate()
+            stage.setKeyboardFocus(view.findActor('quest-saved-note:' + id))
+            stage.keyDown(Input.Keys.F2)
+            stage.keyUp(Input.Keys.F2)
+            view.findActor('quest-note-edit')
+        }
+        def esc = {
+            stage.keyDown(Input.Keys.ESCAPE)
+            stage.keyUp(Input.Keys.ESCAPE)
+        }
+        def notesAt = { long revisionA ->
+            new ChecklistTreeView.NoteResult(2L, [
+                    new ChecklistTreeView.NoteItem('a', revisionA, revisionA == 1L ? 'First' : 'First, changed elsewhere'),
+                    new ChecklistTreeView.NoteItem('b', 2L, 'Second')], null)
+        }
+
+        when:
+        view.findActor('open:task:child').fire(new ChangeListener.ChangeEvent())
+        def editor = f2('a')
+        editor.text = 'Unsent changes'
+        editor.setCursorPosition(3)
+        esc()
+
+        then:
+        1 * notes.load('packing', 'child-member', _) >> { root, member, done -> done.accept(notesAt(1L)) }
+        0 * notes.change(*_)
+        view.findActor('quest-note-edit') == null
+
+        when: 'another note opens with its own text, and Esc on an unchanged edit keeps nothing'
+        def other = f2('b')
+        def otherText = other.text
+        esc()
+        def back = f2('a')
+
+        then:
+        otherText == 'Second'
+        back.text == 'Unsent changes' && back.cursorPosition == 3
+        0 * notes.change(*_)
+
+        when: 'Cancel is an explicit discard'
+        view.findActor('quest-note-edit').parent.parent.findActor('Cancel').fire(new ChangeListener.ChangeEvent())
+        def fresh = f2('a')
+
+        then:
+        fresh.text == 'First'
+
+        when: 'a kept edit never lands on a note that changed since'
+        fresh.text = 'Kept against revision one'
+        esc()
+        view.reloadOpenNotes('packing', 'child-member')
+        def changed = f2('a')
+
+        then:
+        1 * notes.load('packing', 'child-member', _) >> { root, member, done -> done.accept(notesAt(5L)) }
+        changed.text == 'First, changed elsewhere'
+        intents.empty
+
+        cleanup:
+        scope?.dispose()
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
+
     def 'the disclosure retains the same row and a dirty editor stays open during a scoped refresh'() {
         given:
         def previousGraphics = Gdx.graphics
