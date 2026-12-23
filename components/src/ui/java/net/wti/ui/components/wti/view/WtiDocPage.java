@@ -290,9 +290,11 @@ public class WtiDocPage extends Table {
         for (Actor a = getParent(); a != null; a = a.getParent()) {
             if (a instanceof ScrollPane) {
                 final ScrollPane pane = (ScrollPane) a;
-                final com.badlogic.gdx.math.Vector2 pos = target.localToAscendantCoordinates(pane.getActor(),
-                    new com.badlogic.gdx.math.Vector2(0, 0));
-                pane.scrollTo(0, pos.y, target.getWidth(), pane.getScrollHeight() > 0 ? pane.getScrollHeight() : target.getHeight(), false, true);
+                pane.validate();
+                final com.badlogic.gdx.math.Vector2 top = target.localToAscendantCoordinates(pane.getActor(),
+                    new com.badlogic.gdx.math.Vector2(0, target.getHeight()));
+                // Scene2D positions are bottom-up, scroll offsets are measured from the top.
+                pane.setScrollY(pane.getActor().getHeight() - top.y);
                 return;
             }
         }
