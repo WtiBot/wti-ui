@@ -1555,13 +1555,15 @@ class ChecklistTreeViewSpec extends Specification {
         }
         def editor = view.findActor('quest-note-text')
         !stage.keyboardFocus.is(editor)
-        editor.messageText == 'Add note'
+        editor.messageText == 'Add comment'
         !view.findActor('Help')
         ['note-pane-add', 'Close subquest', 'Reload notes', 'Save note', 'Cancel'].every { !view.findActor(it) }
 
         when:
         editor.text = 'Keep this unsaved text'
         editor.fire(new ChangeListener.ChangeEvent())
+        // With text, ?, save and discard sit inside the box, below the typing area (James, history #58).
+        ['Help', 'Save note', 'Cancel'].every { view.findActor(it).isDescendantOf(view.findActor('quest-note-frame')) }
         click('Save note')
 
         then:

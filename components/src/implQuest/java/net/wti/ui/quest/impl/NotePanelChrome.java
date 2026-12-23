@@ -14,6 +14,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
+import com.badlogic.gdx.utils.Align;
 
 /** Compact presentation only. The composer owns the draft, transport, and acknowledgement. */
 final class NotePanelChrome {
@@ -33,6 +34,8 @@ final class NotePanelChrome {
     private static final String HELP = "The disk or Ctrl+Enter posts your comment. Until then it is a draft, kept on this device. The dot is brown while you have changes and green once they are kept. Enter starts a new line. The cross discards the draft.";
     private static final Color EDGE = new Color(.45f, .55f, .72f, .75f);
     private static final float COLLAPSED_HEIGHT = 32;
+    /** Editor-first only: one box around the text and, once in use, its buttons. */
+    private Table frame;
     private final Cell<?> bodyCell;
     private boolean collapsed;
     private boolean editing;
@@ -68,17 +71,18 @@ final class NotePanelChrome {
 
         if (editorFirst) {
             // The bubble beside it says what this is, so the field needs an edge but no name.
-            final Table frame = new Table(skin);
+            frame = new Table(skin);
             frame.setName("quest-note-frame");
             frame.setBackground(OutlineDrawable.of(skin, EDGE));
             bodyCell = frame.add(body.viewport()).growX().minWidth(0).pad(1);
+            frame.row();
             form.add(frame).growX().minWidth(0).padBottom(2);
         } else {
             bodyCell = form.add(body.viewport()).growX().minWidth(0).minHeight(80).padBottom(2);
         }
         form.row();
         if (editorFirst) {
-            body.setMessageText("Add note");
+            body.setMessageText("Add comment");
             final Label hint = new Label(HELP, skin.get(Label.LabelStyle.class));
             hint.setName("quest-note-key-help");
             hint.setWrap(true);
@@ -97,7 +101,8 @@ final class NotePanelChrome {
             compactCancel = compactStrip.getCell(cancel);
             dot = new DraftDot(skin);
             compactStrip.add(dot).size(18).padLeft(4);
-            draftActions = form.add((Table) null).growX().minWidth(0); form.row();
+            // Inside the box, below the typing area: James's "fat bottom pad" (history #58, 07:28Z).
+            draftActions = frame.add((Table) null).growX().minWidth(0).padLeft(1).padRight(1).padBottom(1); frame.row();
             compactRecovery = new Table(skin);
             compactRecovery.left().add(reload).minSize(48);
             recoveryAction = form.add((Table) null).growX().minWidth(0); form.row();
@@ -140,6 +145,8 @@ final class NotePanelChrome {
         collapsed = value;
         body.setCollapsed(value);
         bodyCell.left().minHeight(value ? COLLAPSED_HEIGHT : 80);
+        // The idle line centers its prompt; typing starts at the left (James, history #58, 07:30Z).
+        body.setAlignment(value ? Align.center : Align.left);
         placeDraftActions();
         detail.invalidateHierarchy();
     }
