@@ -4,7 +4,9 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /// Where a linkable item sits in one revision of a document, written with its labels
 /// (WTI-UI-02 doc-path, option A as James chose on history #41).
@@ -45,9 +47,13 @@ public final class WtiDocPath {
             if (label == null) {
                 throw new IllegalArgumentException("A step needs a label; use \"\" for none");
             }
-            if (ordinal < 0 || (label.isEmpty() && ordinal == 0)) {
+            if (ordinal < 0 || ordinal > MAX_ORDINAL) {
+                throw new IllegalArgumentException("A step number is at most " + MAX_ORDINAL);
+            }
+            if (label.isEmpty() && ordinal == 0) {
                 throw new IllegalArgumentException("An empty label needs a number (~1, ~2, ...)");
             }
+            requireWellFormed(label);
             this.label = label;
             this.ordinal = ordinal;
         }
@@ -89,6 +95,7 @@ public final class WtiDocPath {
         if (documentKey == null || documentKey.isEmpty()) {
             throw new IllegalArgumentException("A path needs a document key");
         }
+        requireWellFormed(documentKey);
         this.documentKey = documentKey;
         this.steps = Collections.unmodifiableList(new ArrayList<>(steps == null ? Collections.<Step>emptyList() : steps));
         this.citedId = citedId;
@@ -126,21 +133,20 @@ public final class WtiDocPath {
     /// @param labels the siblings' labels in document order
     /// @return one step per label, in the same order
     public static List<Step> stepsFor(List<String> labels) {
+        final Map<String, Integer> totals = new HashMap<>();
+        for (String raw : labels) {
+            final String label = raw == null ? "" : raw;
+            final Integer seen = totals.get(label);
+            totals.put(label, seen == null ? 1 : seen + 1);
+        }
+        final Map<String, Integer> counts = new HashMap<>();
         final List<Step> out = new ArrayList<>(labels.size());
-        for (int i = 0; i < labels.size(); i++) {
-            final String label = labels.get(i) == null ? "" : labels.get(i);
-            int count = 0;
-            int ordinal = 0;
-            for (int j = 0; j < labels.size(); j++) {
-                final String other = labels.get(j) == null ? "" : labels.get(j);
-                if (other.equals(label)) {
-                    count++;
-                    if (j == i) {
-                        ordinal = count;
-                    }
-                }
-            }
-            out.add(new Step(label, count == 1 && !label.isEmpty() ? 0 : ordinal));
+        for (String raw : labels) {
+            final String label = raw == null ? "" : raw;
+            final Integer seen = counts.get(label);
+            final int ordinal = seen == null ? 1 : seen + 1;
+            counts.put(label, ordinal);
+            out.add(new Step(label, totals.get(label) == 1 && !label.isEmpty() ? 0 : ordinal));
         }
         return out;
     }
@@ -177,8 +183,16 @@ public final class WtiDocPath {
     /// Finds the item this path names. A step without a number must match exactly one sibling;
     /// a numbered step must name an existing position among equal labels. Never guesses.
     ///
-    /// @throws IllegalArgumentException when a step matches no item or more than one
-    public <N> N resolve(N root, Tree<N> tree) {
+    /// The caller passes the key of the document it verified `root` to be; a path written for
+    /// another document is refused before any lookup. The exact revision stays the host's check.
+    ///
+    /// @param rootKey the verified document key of `root`
+    /// @throws IllegalArgumentException when the key differs, or a step matches no item or more than one
+    public <N> N resolve(String rootKey, N root, Tree<N> tree) {
+        if (!documentKey.equals(rootKey)) {
+            throw new IllegalArgumentException("Path is for document " + encode(documentKey)
+                + ", not " + (rootKey == null ? "null" : encode(rootKey)));
+        }
         N node = root;
         final StringBuilder walked = new StringBuilder(encode(documentKey));
         for (Step step : steps) {
@@ -227,7 +241,8 @@ public final class WtiDocPath {
                 continue;
             }
             final String digits = part.substring(tilde + 1);
-            if (digits.isEmpty() || digits.charAt(0) == '0' || !allDigits(digits) || digits.length() > 9) {
+            if (digits.isEmpty() || digits.charAt(0) == '0' || !allDigits(digits) || digits.length() > 10
+                || Long.parseLong(digits) > MAX_ORDINAL) {
                 throw new IllegalArgumentException("Bad number after ~ in " + text);
             }
             steps.add(new Step(decode(part.substring(0, tilde)), Integer.parseInt(digits)));
@@ -257,7 +272,10 @@ public final class WtiDocPath {
 
     /// Percent-encodes everything outside A-Z, a-z, 0-9, `-`, `.` and `_`, as UTF-8.
     /// `~` and `/` are always encoded because they separate numbers and steps.
+    ///
+    /// @throws IllegalArgumentException for text with an unpaired surrogate
     public static String encode(String raw) {
+        requireWellFormed(raw);
         final StringBuilder b = new StringBuilder(raw.length());
         for (byte octet : raw.getBytes(StandardCharsets.UTF_8)) {
             final int c = octet & 0xff;
@@ -301,6 +319,19 @@ public final class WtiDocPath {
         return text;
     }
 
+    /// Refuses text with an unpaired UTF-16 surrogate, which UTF-8 can't carry and would
+    /// otherwise encode the same as a literal question mark.
+    private static void requireWellFormed(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
+                i++;
+            } else if (Character.isSurrogate(c)) {
+                throw new IllegalArgumentException("Unpaired surrogate at index " + i);
+            }
+        }
+    }
+
     private static boolean allDigits(String s) {
         for (int i = 0; i < s.length(); i++) {
             if (s.charAt(i) < '0' || s.charAt(i) > '9') {
@@ -309,6 +340,9 @@ public final class WtiDocPath {
         }
         return true;
     }
+
+    /// The largest step number a path writes or reads.
+    public static final int MAX_ORDINAL = 999_999_999;
 
     private static final char[] HEX = "0123456789ABCDEF".toCharArray();
 }

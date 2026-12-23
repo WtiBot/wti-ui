@@ -40,7 +40,7 @@ class WtiDocPathSpec extends Specification {
     def "an empty label always gets a number"() {
         expect:
         WtiDocPath.of("doc1", root, blank, TREE).toString() == "doc1/~1"
-        WtiDocPath.parse("doc1/~1").resolve(root, TREE).is(blank)
+        WtiDocPath.parse("doc1/~1").resolve("doc1", root, TREE).is(blank)
     }
 
     def "slash, percent and tilde inside a label are encoded and come back"() {
@@ -49,7 +49,7 @@ class WtiDocPathSpec extends Specification {
 
         expect:
         path.toString() == "doc1/50%25%20%2F%20half"
-        WtiDocPath.parse(path.toString()).resolve(root, TREE).is(slashed)
+        WtiDocPath.parse(path.toString()).resolve("doc1", root, TREE).is(slashed)
         WtiDocPath.encode("Open~2") == "Open%7E2"
         WtiDocPath.decode(WtiDocPath.encode("café — “ok”")) == "café — “ok”"
     }
@@ -57,13 +57,13 @@ class WtiDocPathSpec extends Specification {
     def "every written path reads back to the same item"() {
         expect:
         [friday, firstOpen, secondOpen, blank, slashed].every { item ->
-            WtiDocPath.parse(WtiDocPath.of("doc1", root, item, TREE).toString()).resolve(root, TREE).is(item)
+            WtiDocPath.parse(WtiDocPath.of("doc1", root, item, TREE).toString()).resolve("doc1", root, TREE).is(item)
         }
     }
 
     def "a lookup that matches two items fails instead of guessing"() {
         when:
-        WtiDocPath.parse("doc1/Objections/Open").resolve(root, TREE)
+        WtiDocPath.parse("doc1/Objections/Open").resolve("doc1", root, TREE)
 
         then:
         def e = thrown(IllegalArgumentException)
@@ -72,7 +72,7 @@ class WtiDocPathSpec extends Specification {
 
     def "a missing item or a number past the last twin fails"() {
         when:
-        WtiDocPath.parse(text).resolve(root, TREE)
+        WtiDocPath.parse(text).resolve("doc1", root, TREE)
 
         then:
         thrown(IllegalArgumentException)
@@ -83,7 +83,7 @@ class WtiDocPathSpec extends Specification {
 
     def "a unique label also accepts ~1, but is written without it"() {
         expect:
-        WtiDocPath.parse("doc1/Packing%20list/Friday~1").resolve(root, TREE).is(friday)
+        WtiDocPath.parse("doc1/Packing%20list/Friday~1").resolve("doc1", root, TREE).is(friday)
         WtiDocPath.of("doc1", root, friday, TREE).toString() == "doc1/Packing%20list/Friday"
     }
 
@@ -111,5 +111,61 @@ class WtiDocPathSpec extends Specification {
         path.citedId == "c7"
         path.toString() == "doc1/Objections/Open~2"
         path == WtiDocPath.parse("doc1/Objections/Open~2")
+    }
+
+    def "a path for another document is refused before any lookup"() {
+        given:
+        def otherFriday = new Item("Friday")
+        def rootB = new Item("B", otherFriday)
+
+        when:
+        WtiDocPath.parse(text).resolve("B", rootB, TREE)
+
+        then:
+        def e = thrown(IllegalArgumentException)
+        e.message.contains("not B")
+
+        where:
+        text << ["A", "A/Friday"]
+    }
+
+    def "the largest step number round-trips and the next one is refused everywhere"() {
+        given:
+        def step = new WtiDocPath.Step("Open", WtiDocPath.MAX_ORDINAL)
+        def path = new WtiDocPath("doc1", [step])
+
+        expect:
+        WtiDocPath.parse(path.toString()) == path
+
+        when:
+        new WtiDocPath.Step("Open", WtiDocPath.MAX_ORDINAL + 1)
+        then:
+        thrown(IllegalArgumentException)
+
+        when:
+        WtiDocPath.parse("doc1/Open~1000000000")
+        then:
+        thrown(IllegalArgumentException)
+    }
+
+    def "an unpaired surrogate is refused, and real supplementary characters round-trip"() {
+        when:
+        WtiDocPath.encode("a\uD83D")
+        then:
+        thrown(IllegalArgumentException)
+
+        when:
+        new WtiDocPath.Step("\uDE00b", 0)
+        then:
+        thrown(IllegalArgumentException)
+
+        when:
+        new WtiDocPath("\uD83Dkey", [])
+        then:
+        thrown(IllegalArgumentException)
+
+        expect:
+        WtiDocPath.decode(WtiDocPath.encode("tomb \uD83E\uDEA6 ?")) == "tomb \uD83E\uDEA6 ?"
+        WtiDocPath.encode("\uD83E\uDEA6") != WtiDocPath.encode("?")
     }
 }

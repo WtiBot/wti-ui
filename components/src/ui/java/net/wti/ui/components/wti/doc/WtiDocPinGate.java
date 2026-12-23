@@ -18,13 +18,14 @@ public final class WtiDocPinGate {
     private WtiDocPinGate() {
     }
 
-    /// Someone's explicit decision to promote despite broken required pins.
+    /// Someone's explicit decision to promote despite broken required pins. The host
+    /// authenticates who decided; this only refuses a blank actor or reason.
     public static final class Override {
         private final String who;
         private final String reason;
 
         public Override(String who, String reason) {
-            if (who == null || who.isEmpty() || reason == null || reason.isEmpty()) {
+            if (who == null || who.trim().isEmpty() || reason == null || reason.trim().isEmpty()) {
                 throw new IllegalArgumentException("An override names who decided and why");
             }
             this.who = who;

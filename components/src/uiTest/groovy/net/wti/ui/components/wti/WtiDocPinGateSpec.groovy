@@ -68,6 +68,14 @@ class WtiDocPinGateSpec extends Specification {
         WtiDocPinGate.check([pin("doc1/a", OPEN)], new WtiDocPinGate.Override("James", "just in case")).override == null
     }
 
+    def "a blank override can't let a broken required pin through"() {
+        when:
+        WtiDocPinGate.check([pin("doc1/Friday", BROKEN, true, true)], new WtiDocPinGate.Override(" ", "\t"))
+
+        then:
+        thrown(IllegalArgumentException)
+    }
+
     def "an override must say who and why"() {
         when:
         new WtiDocPinGate.Override(who, why)
@@ -79,5 +87,8 @@ class WtiDocPinGateSpec extends Specification {
         who     | why
         null    | "x"
         "James" | ""
+        " "     | "x"
+        "James" | "\t"
+        "James" | null
     }
 }
