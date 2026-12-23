@@ -1490,6 +1490,75 @@ class ChecklistTreeViewSpec extends Specification {
     }
 
 
+    interface PromotingNotes extends ChecklistTreeView.Notes, ChecklistTreeView.CommentPromotion {}
+
+    def 'a comment becomes a quest with one button, unless its edit is unsaved or the host refuses'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def notes = Mock(PromotingNotes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        stage.addActor(view)
+        def row = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null,
+                1, null, false, false, 'child-member')
+        view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [row], true))
+        def find = { String name -> actors(view).find { it.name == name } }
+        def fire = { String name -> find(name).fire(new ChangeListener.ChangeEvent()) }
+        def saved = ['R001', 'R002'].collect { new ChecklistTreeView.NoteItem(it, 1L, 'Note ' + it) }
+        def answer
+        notes.load(*_) >> { args -> args[2].accept(new ChecklistTreeView.NoteResult(1L, saved, null)) }
+
+        when:
+        fire('open:task:child')
+        fire('quest-saved-note:R001')
+
+        then:
+        (1.._) * notes.canPromote('packing', 'child-member') >> false
+        find('Delete note') != null
+        find('Make it a quest') == null
+
+        when:
+        fire('Cancel')
+        fire('quest-saved-note:R001')
+        find('quest-note-edit').text = 'changed'
+        fire('Make it a quest')
+
+        then:
+        (1.._) * notes.canPromote('packing', 'child-member') >> true
+        0 * notes.promote(*_)
+        find('quest-note-edit').text == 'changed'
+
+        when:
+        find('quest-note-edit').text = 'Note R001'
+        fire('Make it a quest')
+
+        then:
+        1 * notes.promote('packing', 'child-member', saved[0], _) >> { args -> answer = args[3] }
+        find('Make it a quest').disabled
+        find('quest-note-edit').disabled
+
+        when:
+        answer.accept(new ChecklistTreeView.NoteResult(-1L, [], 'No room'))
+
+        then:
+        !find('Make it a quest').disabled
+        actors(view).any { it instanceof Label && it.text.toString() == 'No room' }
+
+        when:
+        fire('Make it a quest')
+        answer.accept(new ChecklistTreeView.NoteResult(2L, [saved[1]], null, 'R001'))
+
+        then:
+        1 * notes.promote('packing', 'child-member', saved[0], _) >> { args -> answer = args[3] }
+        find('quest-note-edit') == null
+        find('quest-saved-note:R001') == null
+        find('quest-saved-note:R002') != null
+
+        cleanup:
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
+
     def 'compact help wraps inside one background and keeps its button focused'() {
         given:
         String option = 'lifequest.practice.noteEditorFirst'

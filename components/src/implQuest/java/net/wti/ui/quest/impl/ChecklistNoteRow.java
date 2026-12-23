@@ -827,7 +827,7 @@ final class ChecklistNoteRow extends Table {
             String id, pendingText;
             NoteTextArea edit;
             Button commit,cancel;
-            ImageButton trash;
+            ImageButton trash, quest;
             boolean delete, retryOnly, conflict;
             boolean hasUncommittedEdit() {
                 return delete || retryOnly || conflict || edit!=null && !item.text.equals(edit.getText());
@@ -911,7 +911,13 @@ final class ChecklistNoteRow extends Table {
                     trash=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.TRASH,"Delete note",()->{
                         if(active==this && !loading && !retryOnly && !conflict) form(true);
                     });
-                    editWarning = NotePanelChrome.addInlineActions(panel, commit, cancel, trash);
+                    if (notes instanceof ChecklistTreeView.CommentPromotion
+                            && ((ChecklistTreeView.CommentPromotion) notes).canPromote(root, member)) {
+                        quest=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.QUEST,"Make it a quest",this::promote);
+                        editWarning = NotePanelChrome.addInlineActions(panel, commit, cancel, trash, quest);
+                    } else {
+                        editWarning = NotePanelChrome.addInlineActions(panel, commit, cancel, trash);
+                    }
                     panel.add(feedback).growX().minWidth(0).row();
                 } else {
                     if(chrome!=null) {
@@ -980,6 +986,41 @@ final class ChecklistNoteRow extends Table {
             boolean controlDown() {
                 return controlKeyDown();
             }
+            void promote() {
+                if (active != this || loading || retryOnly || conflict || recoveryBlocksNewMutation()) return;
+                if (!item.text.equals(edit.getText())) {
+                    revealBlockedEdit();
+                    return;
+                }
+                loading = true;
+                controls();
+                feedback.setText("Adding quest...");
+                lockEditor(true);
+                ((ChecklistTreeView.CommentPromotion) notes).promote(root, member, item, result -> {
+                    if (!ownsRequest(request) || currentComposer != Composer.this || active != this || !loading) return;
+                    loading = false;
+                    if (result.error == null && item.id.equals(result.operation)) {
+                        clearEditorFocus();
+                        active = null;
+                        install(result);
+                        setStatus("");
+                    } else {
+                        conflict = result.revision == -409 || result.revision == -2;
+                        feedback.setText(result.error);
+                        lockEditor(conflict);
+                        cancel.setDisabled(false);
+                    }
+                    controls();
+                    refreshWhenReady();
+                });
+            }
+            private void lockEditor(final boolean locked) {
+                commit.setDisabled(locked);
+                cancel.setDisabled(locked);
+                trash.setDisabled(locked);
+                quest.setDisabled(locked);
+                edit.setDisabled(locked);
+            }
             void send(){
                 if(active!=this||loading||conflict||(!retryOnly&&recoveryBlocksNewMutation()))return;
                 final String value=delete?"":edit.getText();
@@ -996,6 +1037,7 @@ final class ChecklistNoteRow extends Table {
                 loading=true;controls();
                 commit.setDisabled(true);cancel.setDisabled(true);
                 if(trash!=null)trash.setDisabled(true);
+                if(quest!=null)quest.setDisabled(true);
                 if(edit!=null)edit.setDisabled(true);
                 feedback.setText(delete?"Deleting note...":"Saving edit...");
                 notes.change(root,member,item.revision,operation,item.id,body,delete,result->{
@@ -1014,6 +1056,7 @@ final class ChecklistNoteRow extends Table {
                                 :retryOnly?"Couldn't confirm the change. Retry to verify.":result.error);
                         cancel.setDisabled(false);commit.setDisabled(conflict);
                         if(trash!=null)trash.setDisabled(conflict||retryOnly);
+                        if(quest!=null)quest.setDisabled(conflict||retryOnly);
                         if(edit!=null)edit.setDisabled(delete||retryOnly);
                     }
                     controls();
@@ -1028,7 +1071,7 @@ final class ChecklistNoteRow extends Table {
                     noteSlot.getTable().invalidateHierarchy();
                 }
                 final boolean requiresReload=conflict||retryOnly;
-                edit=null;commit=cancel=null;trash=null;id=pendingText=null;
+                edit=null;commit=cancel=null;trash=quest=null;id=pendingText=null;
                 delete=retryOnly=conflict=false;
                 active=null;panel.clearChildren();panel.invalidateHierarchy();controls();
                 if(chrome!=null && getStage()!=null) getStage().setKeyboardFocus(savedText);

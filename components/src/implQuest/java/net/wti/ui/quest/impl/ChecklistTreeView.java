@@ -43,6 +43,13 @@ public final class ChecklistTreeView extends Table {
         /** Members by root key. Answers with the ones that have comments; a missing answer changes nothing. */
         void counts(Map<String, List<String>> members, Consumer<Map<String, Map<String, Integer>>> done);
     }
+    /** A host that can turn a saved comment into a quest inside the quest it was written on. */
+    public interface CommentPromotion {
+        boolean canPromote(String root, String member);
+        /** Answers with the comments left and the comment's id as the operation, or with an error. The comment
+         * goes only after its text is safe in the new quest. Revision -409 or -2 means the list must be read again. */
+        void promote(String root, String member, NoteItem comment, Consumer<NoteResult> done);
+    }
     /** A host that can save a new place for a quest. Keys are definition keys; a null parent is the top level. */
     public interface Arranger {
         /** False where a drop could not be saved, so the drag never offers it. */
