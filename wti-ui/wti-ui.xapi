@@ -83,6 +83,15 @@
                 ],
             }
             modules = [
+                <form
+                    requires = {
+                        @transitive("test")
+                        external : [
+                            ( libs.gdx.backend.headless ),
+                            "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop",
+                        ],
+                    }
+                /form>,
                 <quest
                     requires = {
                         @transitive

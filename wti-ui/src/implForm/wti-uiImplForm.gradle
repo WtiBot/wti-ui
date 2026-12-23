@@ -27,6 +27,8 @@ dependencies {
     implementation project(path: ":wti-ui-event")
     testImplementation libs.spock
     testImplementation libs.xapi.model.jre
+    testImplementation libs.gdx.backend.headless
+    testImplementation "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
     api project(path: ":wti-ui-form")
     api project(path: ":wti-ui-implStyle")
     api project(path: ":wti-ui-implControls")
