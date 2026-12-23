@@ -157,4 +157,89 @@ class NoteTextAreaSpec extends Specification {
         field.text == saved
         stage.keyboardFocus.is(field)
     }
+
+    def 'raw selection context receives exact text and range without moving focus, caret or scroll'() {
+        given:
+        def requests = []
+        def field = mount('First\nSecond')
+        field.setSelection(2, 9)
+        def cursor = field.cursorPosition
+        def point = field.localToStageCoordinates(new Vector2(12f, (field.height - 10f) as float))
+        stage.scrollFocus = field.viewport()
+        field.setSelectionContext { requests << it }
+
+        when:
+        stage.touchDown(point.x as int, point.y as int, 0, Input.Buttons.RIGHT)
+
+        then:
+        requests.empty
+        field.cursorPosition == cursor
+        field.selection == 'rst\nSec'
+
+        when:
+        stage.touchUp(point.x as int, point.y as int, 0, Input.Buttons.RIGHT)
+        stage.keyDown(Input.Keys.MENU)
+
+        then:
+        requests.size() == 2
+        requests.every {
+            it.source == 'First\nSecond' && it.start == 2 && it.end == 9 && it.text() == 'rst\nSec'
+        }
+        field.cursorPosition == cursor
+        field.selection == 'rst\nSec'
+        stage.keyboardFocus.is(field)
+        stage.scrollFocus.is(field.viewport())
+    }
+
+    def 'selection drift, drag, cancellation, disabled and default editors never request the action'() {
+        given:
+        def requests = []
+        def field = mount('First\nSecond')
+        def point = field.localToStageCoordinates(new Vector2(12f, (field.height - 10f) as float))
+        int x = point.x as int, y = point.y as int
+        field.setSelection(0, 3)
+
+        when: 'no callback is registered, then no text is selected'
+        stage.keyDown(Input.Keys.MENU)
+        field.setSelectionContext { requests << it }
+        field.clearSelection()
+        stage.keyDown(Input.Keys.MENU)
+
+        and: 'a gesture drags away and returns, or its selection changes before release'
+        field.setSelection(0, 3)
+        stage.touchDown(x, y, 0, Input.Buttons.RIGHT)
+        stage.touchDragged(x + 20, y, 0)
+        stage.touchUp(x, y, 0, Input.Buttons.RIGHT)
+        stage.touchDown(x, y, 0, Input.Buttons.RIGHT)
+        field.setSelection(1, 4)
+        stage.touchUp(x, y, 0, Input.Buttons.RIGHT)
+
+        and: 'a captured gesture is cancelled, or the editor is disabled'
+        stage.touchDown(x, y, 0, Input.Buttons.RIGHT)
+        stage.cancelTouchFocus()
+        stage.touchUp(x, y, 0, Input.Buttons.RIGHT)
+        field.disabled = true
+        stage.keyDown(Input.Keys.MENU)
+
+        then:
+        requests.empty
+        field.text == 'First\nSecond'
+    }
+
+    def 'the snapshot uses UTF-16 without splitting surrogate pairs or CRLF'() {
+        given:
+        def raw = 'A🚀\r\nB'
+
+        when:
+        def snapshot = NoteTextArea.snapshotSelection(raw, 5, 1)
+
+        then:
+        snapshot.source.is(raw)
+        snapshot.start == 1
+        snapshot.end == 5
+        snapshot.text() == '🚀\r\n'
+        NoteTextArea.snapshotSelection(raw, 1, 2) == null
+        NoteTextArea.snapshotSelection(raw, 1, 4) == null
+        NoteTextArea.snapshotSelection(raw, 0, 0) == null
+    }
 }
