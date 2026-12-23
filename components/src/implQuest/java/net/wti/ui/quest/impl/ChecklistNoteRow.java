@@ -717,6 +717,12 @@ final class ChecklistNoteRow extends Table {
                         }
                     });
                 }
+                if (chrome != null) {
+                    final Actor preview = notes.savedNotePreview(root, member, item, getSkin());
+                    if (preview != null) {
+                        saved.add(preview).growX().minWidth(0).row();
+                    }
+                }
             }
             saved.invalidateHierarchy();
             if(chrome!=null && !writeNext && getStage()!=null && getStage().getKeyboardFocus()==null && count>0)

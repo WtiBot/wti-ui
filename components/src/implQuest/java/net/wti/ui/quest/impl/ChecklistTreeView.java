@@ -29,6 +29,10 @@ public final class ChecklistTreeView extends Table {
         default void clearDraft(String root, String member, String exactVersion, Consumer<NoteDraft> done) { done.accept(NoteDraft.unavailable()); }
         /** A switch was refused to protect unsaved input. Never passes note contents or IDs. */
         default void switchBlocked() {}
+        /** Optional local preview beside the raw saved note. Return null to keep the usual row. */
+        default Actor savedNotePreview(String rootKey, String memberId, NoteItem item, Skin skin) {
+            return null;
+        }
         void load(String rootKey, String memberId, Consumer<NoteResult> done);
         void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
         void change(String rootKey,String memberId,long revision,String id,String target,String text,boolean delete,Consumer<NoteResult> done);
