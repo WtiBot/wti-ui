@@ -516,4 +516,86 @@ class ChecklistTreeViewSpec extends Specification {
         scroll.getScrollY() == before
         view.isExpanded('g8')
     }
+
+    def 'compact save and cancel follow the fourth note rather than the list header at width #width'() {
+        given:
+        def labelStyle = skin.get(Label.LabelStyle)
+        skin.add('default', new TextField.TextFieldStyle(labelStyle.font,
+                com.badlogic.gdx.graphics.Color.WHITE, null, null, null))
+        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(labelStyle, null))
+        ['SAVE', 'CANCEL', 'TRASH', 'RELOAD'].each {
+            skin.add('lifequest-note-toolbar-' + it, new com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable())
+        }
+        def oldGraphics = com.badlogic.gdx.Gdx.graphics
+        com.badlogic.gdx.Gdx.graphics = Stub(com.badlogic.gdx.Graphics) { getWidth() >> 800; getHeight() >> 600 }
+        def viewport = new com.badlogic.gdx.utils.viewport.ScreenViewport() {
+            @Override void update(int w, int h, boolean center) {
+                setWorldSize(w, h)
+                setScreenBounds(0, 0, w, h)
+            }
+        }
+        def stage = new com.badlogic.gdx.scenes.scene2d.Stage(viewport, Stub(com.badlogic.gdx.graphics.g2d.Batch))
+        def notes = Mock(ChecklistTreeView.Notes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        stage.addActor(view)
+        def row = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null,
+                1, null, false, false, 'child-member')
+        view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [row], true))
+        def find = { String name -> actors(view).find { it.name == name } }
+        def fire = { String name -> find(name).fire(new ChangeListener.ChangeEvent()) }
+        def savedNotes = (1..5).collect { new ChecklistTreeView.NoteItem("R00${it}".toString(), 1L, "Note ${it}".toString()) }
+
+        when:
+        fire('open:task:child')
+
+        then:
+        1 * notes.load('packing', 'child-member', _) >> { String root, String member, java.util.function.Consumer done ->
+            done.accept(new ChecklistTreeView.NoteResult(1L, savedNotes, null))
+        }
+        find('Save') == null
+        def header = find('Reload notes').parent
+
+        when:
+        def fourthRow = find('quest-saved-note:R004').parent
+        fire('quest-saved-note:R004')
+        def editor = find('quest-note-edit')
+        editor.text = 'Unsaved R004 text'
+        def actionStrip = find('Save').parent
+        view.setSize(800f, view.prefHeight)
+        view.validate()
+        view.setSize(width as float, view.prefHeight)
+        view.validate()
+
+        then:
+        editor.parent.is(fourthRow)
+        actionStrip.isDescendantOf(fourthRow)
+        find('Cancel').parent.is(actionStrip)
+        find('Delete note').parent.is(actionStrip)
+        !actionStrip.isDescendantOf(header)
+        find('Reload notes').parent.is(header)
+        editor.text == 'Unsaved R004 text'
+        stage.keyboardFocus.is(editor)
+        actors(view).count { it.name == 'Save' } == 1
+
+        when:
+        fire('Cancel')
+        fire('note-pane-add')
+
+        then:
+        0 * notes._
+        find('quest-saved-note:R004').parent.is(fourthRow)
+        find('quest-note-edit') == null
+        def body = find('quest-note-text')
+        find('Save').parent.parent.is(body.parent)
+        find('Cancel').parent.parent.is(body.parent)
+        !find('Save').isDescendantOf(header)
+
+        cleanup:
+        stage?.dispose()
+        com.badlogic.gdx.Gdx.graphics = oldGraphics
+
+        where:
+        width << [640, 400]
+    }
+
 }

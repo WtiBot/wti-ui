@@ -21,8 +21,6 @@ final class NotePanelChrome {
     private final Button reload;
     private final Button save, cancel, closePanel;
     private boolean editing;
-    private final Cell<Button> saveSlot, cancelSlot, trashSlot;
-    private Button editSave, editCancel, editTrash;
     private final Cell<Table> formSlot;
     private final Cell<Label> statusSlot;
 
@@ -42,14 +40,15 @@ final class NotePanelChrome {
         save=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,"Save",submit);
         cancel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel",cancelDraft);
         closePanel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Close subquest",close);
-        saveSlot=strip.add((Button)null);cancelSlot=strip.add((Button)null);trashSlot=strip.add((Button)null);
+        strip.add(closePanel).minSize(48);
         strip.add(unfold).minSize(48);
         strip.add(reload).minSize(48);
         detail.add(strip).growX().minWidth(0).row();
         formSlot=detail.add((Table)null).growX().minWidth(0);detail.row();
         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
 
-        form.add(body).growX().minWidth(0).minHeight(80).row();
+        form.add(body).growX().minWidth(0).minHeight(80).padBottom(4).row();
+        addInlineActions(form, save, cancel);
         refreshToolbar();
     }
 
@@ -80,22 +79,20 @@ final class NotePanelChrome {
         }
     }
 
-    void editButtons(Button save, Button cancel, Button trash) {
-        editSave=save;editCancel=cancel;editTrash=trash;
-        refreshToolbar();
-    }
-
     private void refreshToolbar() {
-        final boolean adding = formSlot.getActor()!=null;
-        setControl(saveSlot, adding ? save : editSave);
-        setControl(cancelSlot, adding ? cancel : editing ? editCancel : closePanel);
-        setControl(trashSlot, adding ? null : editTrash);
-        detail.invalidateHierarchy();
+        final boolean canClose = !isAdding() && !editing;
+        closePanel.setVisible(canClose);
+        closePanel.setDisabled(!canClose);
     }
 
-    private static void setControl(Cell<Button> slot, Button actor) {
-        if(slot.getActor()==actor) return;
-        slot.setActor(actor).minSize(actor==null ? 0 : 48);
+    /** Keep textbox actions inside its scrolling row, not in the notes header. */
+    static void addInlineActions(final Table row, final Button... actions) {
+        final Table strip = new Table(row.getSkin());
+        strip.left();
+        for (final Button action : actions) {
+            strip.add(action).minSize(48);
+        }
+        row.add(strip).growX().minWidth(0).row();
     }
 
     void status(final String text) {

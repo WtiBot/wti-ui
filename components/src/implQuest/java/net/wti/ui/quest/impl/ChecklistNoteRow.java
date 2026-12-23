@@ -347,9 +347,15 @@ final class ChecklistNoteRow extends Table {
                 final EntryActions actions=new EntryActions(item, noteSlot, value);
                 final TextButton overflow=button("...",actions::openMenu);
                 overflow.setName("note-actions:"+item.id);
-                if (chrome==null) line.add(overflow).minSize(48);
-                saved.add(line).growX().minWidth(0).row();
-                saved.add(actions.panel).growX().minWidth(0).row();
+                if (chrome==null) {
+                    line.add(overflow).minSize(48);
+                    saved.add(line).growX().minWidth(0).row();
+                    saved.add(actions.panel).growX().minWidth(0).row();
+                } else {
+                    line.row();
+                    line.add(actions.panel).growX().minWidth(0).row();
+                    saved.add(line).growX().minWidth(0).row();
+                }
                 if (chrome==null) holdSavedNote(value,actions::openMenu);
                 else {
                     value.addListener(new ChangeListener() {
@@ -494,7 +500,8 @@ final class ChecklistNoteRow extends Table {
                         installEditorKeys();
                     }
                 }
-                feedback.setText("");panel.add(feedback).growX().minWidth(0).row();
+                feedback.setText("");
+                if (chrome==null || delete) panel.add(feedback).growX().minWidth(0).row();
                 commit=button(delete?"Delete note":claimMenu==null?"Save":"Done",()->send());
                 cancel=button("Cancel",this::cancel);
                 if(chrome!=null && !delete) {
@@ -503,11 +510,11 @@ final class ChecklistNoteRow extends Table {
                     trash=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.TRASH,"Delete note",()->{
                         if(active==this && !loading && !retryOnly && !conflict) form(true);
                     });
-                    chrome.editButtons(commit,cancel,trash);
+                    NotePanelChrome.addInlineActions(panel, commit, cancel, trash);
+                    panel.add(feedback).growX().minWidth(0).row();
                 } else {
                     if(chrome!=null) {
                         cancel=button("Cancel",this::cancelDelete);
-                        chrome.editButtons(null,null,null);
                         commit.addListener(new InputListener() {
                             @Override public boolean keyDown(InputEvent event,int key) {
                                 if (key==Input.Keys.ESCAPE) cancelDelete();
@@ -586,7 +593,6 @@ final class ChecklistNoteRow extends Table {
                     if ("Waiting for save…".contentEquals(status.getText())) setStatus("");
                     if(result.error==null&&operation.equals(result.operation)){
                         clearEditorFocus();
-                        if(chrome!=null) chrome.editButtons(null,null,null);
                         active=null;install(result);
                         setStatus(chrome!=null?"":delete?"Note deleted":"Note updated");
                     }else{
@@ -608,7 +614,6 @@ final class ChecklistNoteRow extends Table {
                     noteSlot.setActor(savedText).minHeight(Value.minHeight);
                     noteSlot.getTable().invalidateHierarchy();
                 }
-                if(chrome!=null)chrome.editButtons(null,null,null);
                 final boolean requiresReload=conflict||retryOnly;
                 edit=null;commit=cancel=null;trash=null;id=pendingText=null;
                 delete=retryOnly=conflict=false;

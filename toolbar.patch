@@ -1,0 +1,219 @@
+diff --git a/components/src/implQuest/java/net/wti/ui/quest/impl/ChecklistNoteRow.java b/components/src/implQuest/java/net/wti/ui/quest/impl/ChecklistNoteRow.java
+index c842a80..76ebe04 100644
+--- a/components/src/implQuest/java/net/wti/ui/quest/impl/ChecklistNoteRow.java
++++ b/components/src/implQuest/java/net/wti/ui/quest/impl/ChecklistNoteRow.java
+@@ -347,9 +347,15 @@ final class ChecklistNoteRow extends Table {
+                 final EntryActions actions=new EntryActions(item, noteSlot, value);
+                 final TextButton overflow=button("...",actions::openMenu);
+                 overflow.setName("note-actions:"+item.id);
+-                if (chrome==null) line.add(overflow).minSize(48);
+-                saved.add(line).growX().minWidth(0).row();
+-                saved.add(actions.panel).growX().minWidth(0).row();
++                if (chrome==null) {
++                    line.add(overflow).minSize(48);
++                    saved.add(line).growX().minWidth(0).row();
++                    saved.add(actions.panel).growX().minWidth(0).row();
++                } else {
++                    line.row();
++                    line.add(actions.panel).growX().minWidth(0).row();
++                    saved.add(line).growX().minWidth(0).row();
++                }
+                 if (chrome==null) holdSavedNote(value,actions::openMenu);
+                 else {
+                     value.addListener(new ChangeListener() {
+@@ -494,7 +500,8 @@ final class ChecklistNoteRow extends Table {
+                         installEditorKeys();
+                     }
+                 }
+-                feedback.setText("");panel.add(feedback).growX().minWidth(0).row();
++                feedback.setText("");
++                if (chrome==null || delete) panel.add(feedback).growX().minWidth(0).row();
+                 commit=button(delete?"Delete note":claimMenu==null?"Save":"Done",()->send());
+                 cancel=button("Cancel",this::cancel);
+                 if(chrome!=null && !delete) {
+@@ -503,11 +510,11 @@ final class ChecklistNoteRow extends Table {
+                     trash=NoteToolbarIcon.create(getSkin(),NoteToolbarIcon.Kind.TRASH,"Delete note",()->{
+                         if(active==this && !loading && !retryOnly && !conflict) form(true);
+                     });
+-                    chrome.editButtons(commit,cancel,trash);
++                    NotePanelChrome.addInlineActions(panel, commit, cancel, trash);
++                    panel.add(feedback).growX().minWidth(0).row();
+                 } else {
+                     if(chrome!=null) {
+                         cancel=button("Cancel",this::cancelDelete);
+-                        chrome.editButtons(null,null,null);
+                         commit.addListener(new InputListener() {
+                             @Override public boolean keyDown(InputEvent event,int key) {
+                                 if (key==Input.Keys.ESCAPE) cancelDelete();
+@@ -586,7 +593,6 @@ final class ChecklistNoteRow extends Table {
+                     if ("Waiting for save…".contentEquals(status.getText())) setStatus("");
+                     if(result.error==null&&operation.equals(result.operation)){
+                         clearEditorFocus();
+-                        if(chrome!=null) chrome.editButtons(null,null,null);
+                         active=null;install(result);
+                         setStatus(chrome!=null?"":delete?"Note deleted":"Note updated");
+                     }else{
+@@ -608,7 +614,6 @@ final class ChecklistNoteRow extends Table {
+                     noteSlot.setActor(savedText).minHeight(Value.minHeight);
+                     noteSlot.getTable().invalidateHierarchy();
+                 }
+-                if(chrome!=null)chrome.editButtons(null,null,null);
+                 final boolean requiresReload=conflict||retryOnly;
+                 edit=null;commit=cancel=null;trash=null;id=pendingText=null;
+                 delete=retryOnly=conflict=false;
+diff --git a/components/src/implQuest/java/net/wti/ui/quest/impl/NotePanelChrome.java b/components/src/implQuest/java/net/wti/ui/quest/impl/NotePanelChrome.java
+index ebfd228..27fb9e2 100644
+--- a/components/src/implQuest/java/net/wti/ui/quest/impl/NotePanelChrome.java
++++ b/components/src/implQuest/java/net/wti/ui/quest/impl/NotePanelChrome.java
+@@ -21,8 +21,6 @@ final class NotePanelChrome {
+     private final Button reload;
+     private final Button save, cancel, closePanel;
+     private boolean editing;
+-    private final Cell<Button> saveSlot, cancelSlot, trashSlot;
+-    private Button editSave, editCancel, editTrash;
+     private final Cell<Table> formSlot;
+     private final Cell<Label> statusSlot;
+ 
+@@ -42,14 +40,15 @@ final class NotePanelChrome {
+         save=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.SAVE,"Save",submit);
+         cancel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Cancel",cancelDraft);
+         closePanel=NoteToolbarIcon.create(skin,NoteToolbarIcon.Kind.CANCEL,"Close subquest",close);
+-        saveSlot=strip.add((Button)null);cancelSlot=strip.add((Button)null);trashSlot=strip.add((Button)null);
++        strip.add(closePanel).minSize(48);
+         strip.add(unfold).minSize(48);
+         strip.add(reload).minSize(48);
+         detail.add(strip).growX().minWidth(0).row();
+         formSlot=detail.add((Table)null).growX().minWidth(0);detail.row();
+         statusSlot=detail.add((Label)null).growX().minWidth(0);detail.row();
+ 
+-        form.add(body).growX().minWidth(0).minHeight(80).row();
++        form.add(body).growX().minWidth(0).minHeight(80).padBottom(4).row();
++        addInlineActions(form, save, cancel);
+         refreshToolbar();
+     }
+ 
+@@ -80,22 +79,20 @@ final class NotePanelChrome {
+         }
+     }
+ 
+-    void editButtons(Button save, Button cancel, Button trash) {
+-        editSave=save;editCancel=cancel;editTrash=trash;
+-        refreshToolbar();
+-    }
+-
+     private void refreshToolbar() {
+-        final boolean adding = formSlot.getActor()!=null;
+-        setControl(saveSlot, adding ? save : editSave);
+-        setControl(cancelSlot, adding ? cancel : editing ? editCancel : closePanel);
+-        setControl(trashSlot, adding ? null : editTrash);
+-        detail.invalidateHierarchy();
++        final boolean canClose = !isAdding() && !editing;
++        closePanel.setVisible(canClose);
++        closePanel.setDisabled(!canClose);
+     }
+ 
+-    private static void setControl(Cell<Button> slot, Button actor) {
+-        if(slot.getActor()==actor) return;
+-        slot.setActor(actor).minSize(actor==null ? 0 : 48);
++    /** Keep textbox actions inside its scrolling row, not in the notes header. */
++    static void addInlineActions(final Table row, final Button... actions) {
++        final Table strip = new Table(row.getSkin());
++        strip.left();
++        for (final Button action : actions) {
++            strip.add(action).minSize(48);
++        }
++        row.add(strip).growX().minWidth(0).row();
+     }
+ 
+     void status(final String text) {
+diff --git a/components/src/implQuestTest/groovy/net/wti/ui/quest/impl/ChecklistTreeViewSpec.groovy b/components/src/implQuestTest/groovy/net/wti/ui/quest/impl/ChecklistTreeViewSpec.groovy
+index fc4e6da..4a41590 100644
+--- a/components/src/implQuestTest/groovy/net/wti/ui/quest/impl/ChecklistTreeViewSpec.groovy
++++ b/components/src/implQuestTest/groovy/net/wti/ui/quest/impl/ChecklistTreeViewSpec.groovy
+@@ -516,4 +516,86 @@ class ChecklistTreeViewSpec extends Specification {
+         scroll.getScrollY() == before
+         view.isExpanded('g8')
+     }
++
++    def 'compact save and cancel follow the fourth note rather than the list header at width #width'() {
++        given:
++        def labelStyle = skin.get(Label.LabelStyle)
++        skin.add('default', new TextField.TextFieldStyle(labelStyle.font,
++                com.badlogic.gdx.graphics.Color.WHITE, null, null, null))
++        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(labelStyle, null))
++        ['SAVE', 'CANCEL', 'TRASH', 'RELOAD'].each {
++            skin.add('lifequest-note-toolbar-' + it, new com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable())
++        }
++        def oldGraphics = com.badlogic.gdx.Gdx.graphics
++        com.badlogic.gdx.Gdx.graphics = Stub(com.badlogic.gdx.Graphics) { getWidth() >> 800; getHeight() >> 600 }
++        def viewport = new com.badlogic.gdx.utils.viewport.ScreenViewport() {
++            @Override void update(int w, int h, boolean center) {
++                setWorldSize(w, h)
++                setScreenBounds(0, 0, w, h)
++            }
++        }
++        def stage = new com.badlogic.gdx.scenes.scene2d.Stage(viewport, Stub(com.badlogic.gdx.graphics.g2d.Batch))
++        def notes = Mock(ChecklistTreeView.Notes)
++        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
++        stage.addActor(view)
++        def row = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null,
++                1, null, false, false, 'child-member')
++        view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [row], true))
++        def find = { String name -> actors(view).find { it.name == name } }
++        def fire = { String name -> find(name).fire(new ChangeListener.ChangeEvent()) }
++        def savedNotes = (1..5).collect { new ChecklistTreeView.NoteItem("R00${it}".toString(), 1L, "Note ${it}".toString()) }
++
++        when:
++        fire('open:task:child')
++
++        then:
++        1 * notes.load('packing', 'child-member', _) >> { String root, String member, java.util.function.Consumer done ->
++            done.accept(new ChecklistTreeView.NoteResult(1L, savedNotes, null))
++        }
++        find('Save') == null
++        def header = find('Reload notes').parent
++
++        when:
++        def fourthRow = find('quest-saved-note:R004').parent
++        fire('quest-saved-note:R004')
++        def editor = find('quest-note-edit')
++        editor.text = 'Unsaved R004 text'
++        def actionStrip = find('Save').parent
++        view.setSize(800f, view.prefHeight)
++        view.validate()
++        view.setSize(width as float, view.prefHeight)
++        view.validate()
++
++        then:
++        editor.parent.is(fourthRow)
++        actionStrip.isDescendantOf(fourthRow)
++        find('Cancel').parent.is(actionStrip)
++        find('Delete note').parent.is(actionStrip)
++        !actionStrip.isDescendantOf(header)
++        find('Reload notes').parent.is(header)
++        editor.text == 'Unsaved R004 text'
++        stage.keyboardFocus.is(editor)
++        actors(view).count { it.name == 'Save' } == 1
++
++        when:
++        fire('Cancel')
++        fire('note-pane-add')
++
++        then:
++        0 * notes._
++        find('quest-saved-note:R004').parent.is(fourthRow)
++        find('quest-note-edit') == null
++        def body = find('quest-note-text')
++        find('Save').parent.parent.is(body.parent)
++        find('Cancel').parent.parent.is(body.parent)
++        !find('Save').isDescendantOf(header)
++
++        cleanup:
++        stage?.dispose()
++        com.badlogic.gdx.Gdx.graphics = oldGraphics
++
++        where:
++        width << [640, 400]
++    }
++
+ }
