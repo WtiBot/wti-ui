@@ -829,6 +829,7 @@ final class ChecklistNoteRow extends Table {
             Button commit,cancel;
             ImageButton trash;
             boolean delete, retryOnly, conflict;
+            NoteEditResume resumed;
             boolean hasUncommittedEdit() {
                 return delete || retryOnly || conflict || edit!=null && !item.text.equals(edit.getText());
             }
@@ -890,7 +891,9 @@ final class ChecklistNoteRow extends Table {
                     if(edit!=null) edit.setDisabled(true);
                     panel.add(label("Delete this note? This cannot be undone.")).growX().minWidth(0).row();
                 }else if(edit==null){
-                    edit=new NoteTextArea(item.text,getSkin());
+                    // R022: Esc kept this edit earlier in the session; reopen it where it was.
+                    resumed=NoteEditResume.take(notes,root,member,item.id,item.revision);
+                    edit=new NoteTextArea(resumed!=null?resumed.text:item.text,getSkin());
                     edit.setName("quest-note-edit");edit.setMaxLength(4096);
                     if (claimMenu == null) {
                         panel.add(edit.viewport()).growX().minWidth(0).minHeight(80).row();
@@ -936,10 +939,11 @@ final class ChecklistNoteRow extends Table {
                     if(getStage()!=null) {
                         edit.setDisabled(false);
                         getStage().setKeyboardFocus(edit);
-                        edit.setCursorPosition(edit.getText().length());
+                        edit.setCursorPosition(resumed!=null?resumed.cursor:edit.getText().length());
                         if (chrome!=null) chrome.revealEditor(noteSlot.getTable());
                     }
                 }
+                resumed=null;
                 panel.invalidateHierarchy();
             }
             void cancelDelete() {
@@ -960,7 +964,7 @@ final class ChecklistNoteRow extends Table {
                 edit.addCaptureListener(new InputListener() {
                     @Override public boolean keyDown(InputEvent event, int key) {
                         if (key == Input.Keys.ESCAPE) {
-                            if(delete && chrome!=null)cancelDelete();else cancel();
+                            if(delete && chrome!=null)cancelDelete();else escapeEdit();
                         } else if (key==Input.Keys.F8 && chrome!=null && !loading && !retryOnly && !conflict) {
                             if(!delete)form(true);
                         } else if ((key == Input.Keys.ENTER || key == Input.Keys.NUMPAD_ENTER)
@@ -1004,6 +1008,7 @@ final class ChecklistNoteRow extends Table {
                     loading=false;
                     if ("Waiting for save...".contentEquals(status.getText())) setStatus("");
                     if(result.error==null&&operation.equals(result.operation)){
+                        NoteEditResume.forget(notes,root,member,item.id);
                         clearEditorFocus();
                         active=null;install(result);
                         setStatus(chrome!=null?"":delete?"Note deleted":"Note updated");
@@ -1020,8 +1025,24 @@ final class ChecklistNoteRow extends Table {
                     refreshWhenReady();
                 });
             }
+            /// Esc closes the edit but keeps changed text for this session (R022). Cancel discards.
+            void escapeEdit(){
+                if(loading||active!=this)return;
+                if(edit!=null&&!delete&&!retryOnly&&!conflict&&!item.text.equals(edit.getText())){
+                    final String text=edit.getText();
+                    final int cursor=edit.getCursorPosition();
+                    closeEdit();
+                    NoteEditResume.keep(notes,root,member,item.id,item.revision,text,cursor);
+                    return;
+                }
+                cancel();
+            }
             void cancel(){
                 if(loading||active!=this)return;
+                NoteEditResume.forget(notes,root,member,item.id);
+                closeEdit();
+            }
+            private void closeEdit(){
                 clearEditorFocus();
                 if(edit!=null&&claimMenu!=null) {
                     noteSlot.setActor(savedText).minHeight(Value.minHeight);
