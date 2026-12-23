@@ -70,10 +70,6 @@ public interface LiveQuest extends ModelQuest<LiveQuest> {
         return computePath(getKey());
     }
 
-    /// Ordered exact document revisions for this occurrence only; never copied from its definition.
-    ModelKey[] getRunAttachmentKeys();
-    LiveQuest setRunAttachmentKeys(ModelKey[] keys);
-
     /// Source definition and rule keys (nullable for manual/live-only quests).
     ModelKey getSourceDefinitionKey();
     LiveQuest setSourceDefinitionKey(ModelKey key);

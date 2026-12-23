@@ -74,9 +74,9 @@
                 <quest
                     requires = {
                         @transitive(test)
-                        internal : "main:testTools",
+                        internal : testTools,
                         @transitive
-                        internal : [ "main:main", "main:time" ],
+                        internal : [ main, time ],
 
                         external : ( libs.xapi.lang.core )
                     }
