@@ -1,5 +1,6 @@
 package net.wti.ui.quest.impl;
 
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
@@ -16,8 +17,10 @@ import net.wti.quest.api.QuestStatus;
 import net.wti.ui.controls.focus.KeyboardFocusScope;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +45,7 @@ final class ChecklistGoalView extends Table {
     /** Rows whose description is shown in full; keyed per displayed row so rebuilds keep the choice. */
     private final Set<String> expandedDescriptions = new HashSet<>();
     private final Map<String, TextButton> branchHeaders = new LinkedHashMap<>();
+    private static final float ROW_GAP = 10;
     private final Label status;
     private final CheckBox.CheckBoxStyle normalStyle, waitingStyle;
     private ChecklistSnapshot snapshot;
@@ -49,13 +53,18 @@ final class ChecklistGoalView extends Table {
     private TextButton toggle, retry;
     private Supplier<Predicate<String>> titleHold = () -> null;
     private final Map<String, Actor> memberAdds = new LinkedHashMap<>(), memberDrafts = new LinkedHashMap<>();
-    private Actor authoringAdd, authoringDraft;
+    private Actor authoringAdd, authoringDraft, rootCommentButton;
     private Label count, placeholder;
     private Cell<?> retryCell;
     private boolean expanded = true, pending, loading, retryShown;
     private String error;
     private String requestedDefinition, requestedLive;
     private ChecklistNoteRow requestedRow;
+    /** Parents whose children are folded away. View state only, like the goal's own toggle. */
+    private final Set<String> foldedParents = new HashSet<>();
+    private final Map<String, Integer> commentCounts = new HashMap<>();
+    private Runnable rowsChanged = () -> {};
+    private Predicate<ChecklistNoteRow> commentsFree = row -> true;
 
     ChecklistGoalView(final Skin skin, final Consumer<String> complete) {
         this(skin, complete, null);
@@ -86,6 +95,7 @@ final class ChecklistGoalView extends Table {
         final ChecklistSnapshot previous = snapshot;
         snapshot = value;
         render(previous);
+        if (previous != null && value != null) reopenUnchecked(previous);
         if (value == null || requestedRow == null) return;
         final ChecklistSnapshot.Entry acknowledged = entries.get(requestedDefinition);
         if (acknowledged != null && acknowledged.isComplete()
@@ -99,13 +109,64 @@ final class ChecklistGoalView extends Table {
         }
     }
 
+    private void reopenUnchecked(final ChecklistSnapshot previous) {
+        for (final ChecklistSnapshot.Entry before : previous.getChildren()) {
+            final ChecklistSnapshot.Entry now = entries.get(before.getDefinitionKey());
+            final ChecklistNoteRow row = actionRows.get(before.getDefinitionKey());
+            if (row != null && now != null && before.isComplete() && !now.isComplete() && commentsFree.test(row)) {
+                row.reopenAfterUncheck();
+            }
+        }
+    }
+
+    void setCommentHost(final Runnable changed, final Predicate<ChecklistNoteRow> free) {
+        rowsChanged = changed;
+        commentsFree = free;
+    }
+
+    private ChecklistTreeView.CommentSummary summary() {
+        return notes instanceof ChecklistTreeView.CommentSummary ? (ChecklistTreeView.CommentSummary) notes : null;
+    }
+
+    /** A top-level quest has no member of its own, so its host names one. */
+    private String noteMember(final ChecklistSnapshot.Entry entry) {
+        return entry.getMemberId() == null && entry == snapshot.getRoot() && summary() != null
+                ? summary().rootMember() : entry.getMemberId();
+    }
+
+    void collectCommentMembers(final Map<String, List<String>> wanted) {
+        if (snapshot == null || summary() == null) {
+            return;
+        }
+        final Set<String> members = new LinkedHashSet<>();
+        members.add(noteMember(snapshot.getRoot()));
+        for (final ChecklistSnapshot.Entry entry : snapshot.getChildren()) members.add(entry.getMemberId());
+        members.remove(null);
+        if (!members.isEmpty()) wanted.put(snapshot.getRoot().getDefinitionKey(), new ArrayList<>(members));
+    }
+
+    void setCommentCounts(final Map<String, List<String>> asked, final Map<String, Map<String, Integer>> found) {
+        final String root = snapshot == null ? null : snapshot.getRoot().getDefinitionKey();
+        if (root == null || !asked.containsKey(root)) {
+            return;
+        }
+        final Map<String, Integer> values = found.getOrDefault(root, Collections.emptyMap());
+        final Set<String> open = new HashSet<>();
+        // An open panel has read its own list since, so it knows better.
+        for (final ChecklistNoteRow row : actionRows.values()) if (row.hasOpenNotePanel()) open.add(row.commentMember());
+        for (final String member : asked.get(root)) {
+            if (!open.contains(member)) commentCounts.put(member, values.getOrDefault(member, 0));
+        }
+        for (final ChecklistNoteRow row : actionRows.values()) row.showCount();
+    }
+
     void setAuthoring(final Actor add, final Actor draft) {
         if (authoringAdd == add && authoringDraft == draft) {
             return;
         }
         authoringAdd = add;
         authoringDraft = draft;
-        if (draft != null) {
+        if (draft != null && !ChecklistNoteRow.renames(draft)) {
             expanded = true;
         }
         layoutPreservingFocus(retainMatchingRows(snapshot));
@@ -117,6 +178,7 @@ final class ChecklistGoalView extends Table {
         if (add == null) memberAdds.remove(key); else memberAdds.put(key, add);
         final Actor previousDraft = draft == null ? memberDrafts.remove(key) : memberDrafts.put(key, draft);
         if (previousDraft != draft && (appendsChild(previousDraft) || appendsChild(draft))) {
+            if (appendsChild(draft)) foldedParents.remove(key);
             // The insertion point belongs to the parent subtree, not the title row.
             layoutPreservingFocus(new LinkedHashMap<>(actionRows));
             updateState();
@@ -133,7 +195,14 @@ final class ChecklistGoalView extends Table {
         return draft != null && "new-subquest-inline".equals(draft.getName());
     }
 
+    /** A goal without children is one row, and its rename belongs in that row's title. */
+    private boolean renamesOnlyRow() {
+        return claimMenu != null && ChecklistNoteRow.renames(authoringDraft);
+    }
+
     private Actor inlineDraft(final String key) {
+        if (snapshot != null && snapshot.getChildren().isEmpty() && renamesOnlyRow()
+                && key.equals(snapshot.getRoot().getDefinitionKey())) return authoringDraft;
         final Actor draft = memberDrafts.get(key);
         return appendsChild(draft) ? null : draft;
     }
@@ -193,6 +262,7 @@ final class ChecklistGoalView extends Table {
                     ? Collections.emptyMap() : retainMatchingRows(previous);
             shape = next;
             layoutPreservingFocus(retained);
+            rowsChanged.run();
         }
         updateState();
     }
@@ -209,10 +279,10 @@ final class ChecklistGoalView extends Table {
         if (previous == null || snapshot == null || previous.getRoot().getLiveKey() == null
                 || !sameIdentity(previous.getRoot(), snapshot.getRoot())) return Collections.emptyMap();
         final Map<String, ChecklistNoteRow> retained = new LinkedHashMap<>();
-        if (previous.getChildren().isEmpty() && snapshot.getChildren().isEmpty()) {
+        if (previous.getChildren().isEmpty() == snapshot.getChildren().isEmpty()) {
             final String key = snapshot.getRoot().getDefinitionKey();
             if (actionRows.containsKey(key)) retained.put(key, actionRows.get(key));
-            return retained;
+            if (snapshot.getChildren().isEmpty()) return retained;
         }
         final Map<String, ChecklistSnapshot.Entry> before = uniqueMembers(previous.getChildren());
         final Map<String, ChecklistSnapshot.Entry> after = uniqueMembers(snapshot.getChildren());
@@ -278,10 +348,16 @@ final class ChecklistGoalView extends Table {
             placeholder = new Label("", getSkin()); placeholder.setWrap(true);
             add(placeholder).growX().minWidth(0).minHeight(48).row();
         } else if (snapshot.getChildren().isEmpty()) {
-            add(task(snapshot.getRoot(),false,retainedRows)).growX().minWidth(0).minHeight(48);
+            final Actor only = task(snapshot.getRoot(),false,retainedRows);
+            final boolean described = describe(only, snapshot.getRoot());
+            // With a description or open comments below, the actions stay beside the title.
+            add(only).growX().minWidth(0).minHeight(48);
             addAuthoringSlot(this);
             row();
-            if (authoringDraft != null) {
+            if (!described) {
+                addDescription(this, snapshot.getRoot(), 12, 2);
+            }
+            if (authoringDraft != null && !renamesOnlyRow()) {
                 add(authoringDraft).colspan(2).growX().minWidth(0).padLeft(12).row();
             }
         } else {
@@ -299,14 +375,27 @@ final class ChecklistGoalView extends Table {
                     held.getClickListener().cancel();
                 }
             });
-            add(toggle).growX().minWidth(0).minHeight(48);
+            if (ChecklistNoteRow.renames(authoringDraft)) {
+                // Start the editor where the words of the title start, after the fold mark.
+                final float mark = new GlyphLayout(toggle.getStyle().font, "-  ").width;
+                add(authoringDraft).growX().minWidth(0).minHeight(48).padLeft(mark);
+            } else {
+                add(toggle).growX().minWidth(0).minHeight(48);
+            }
             count = new Label("", getSkin());
             final Table trailing = new Table(getSkin());
             trailing.add(count);
+            final ChecklistNoteRow comments = rootComments(retainedRows);
+            if (comments != null) {
+                trailing.add(rootCommentButton).size(48).padLeft(6);
+            }
             addAuthoringSlot(trailing);
             add(trailing).padLeft(12).row();
             if (expanded) {
                 addDescription(this, snapshot.getRoot(), 12, 2);
+            }
+            if (comments != null) {
+                add(comments).colspan(2).growX().minWidth(0).padLeft(12).row();
             }
             if (expanded) add(members(retainedRows)).colspan(2).growX().minWidth(0).padLeft(12).row();
             retry = button("Finish goal", "finish:" + snapshot.getRoot().getDefinitionKey(), () -> {
@@ -318,6 +407,25 @@ final class ChecklistGoalView extends Table {
         add(status).colspan(2).growX().minWidth(0).minHeight(24).padLeft(12).row();
     }
 
+    /** Comments of a goal that has children: the button sits in its heading and the list opens below it. */
+    private ChecklistNoteRow rootComments(final Map<String, ChecklistNoteRow> retainedRows) {
+        final String key = snapshot.getRoot().getDefinitionKey();
+        final String member = noteMember(snapshot.getRoot());
+        if (member == null || claimNotes == null) {
+            return null;
+        }
+        ChecklistNoteRow row = retainedRows.get(key);
+        if (row == null) {
+            final CheckBox unused = new CheckBox("", getSkin());
+            unused.setName("goal:" + key);
+            row = new ChecklistNoteRow(getSkin(), unused, key, member, notes, null, claimMenu, claimNotes);
+            row.commentCounts(commentCounts);
+            rootCommentButton = row.detachCommentButton();
+        }
+        actionRows.put(key, row);
+        return row;
+    }
+
     private void addAuthoringSlot(final Table row) {
         if (authoringAdd != null || authoringDraft != null) {
             row.add(authoringAdd).width(ChecklistRowChrome.ACTION_WIDTH).height(48).padRight(4).top();
@@ -327,25 +435,36 @@ final class ChecklistGoalView extends Table {
     private Table members(final Map<String, ChecklistNoteRow> retainedRows) {
         final Table body = new Table(getSkin());
         final List<ChecklistSnapshot.Entry> children = snapshot.getChildren();
-        final boolean rename = authoringDraft != null && "rename-quest-inline".equals(authoringDraft.getName());
-        if (rename) {
-            body.add(authoringDraft).growX().minWidth(0).padTop(4).row();
-        }
+        final boolean rename = ChecklistNoteRow.renames(authoringDraft);
         final List<ChecklistSnapshot.Entry> openAdds = new ArrayList<>();
+        boolean nestedParents = false;
+        for (final ChecklistSnapshot.Entry entry : children) nestedParents |= entry.getNestingLevel() > 0;
+        final float mark = nestedParents && claimMenu != null ? ChecklistNoteRow.FOLD_WIDTH : 0;
         for (int i = 0; i < children.size();) {
             final ChecklistSnapshot.Entry first = children.get(i);
             final String prefix = prefix(first.getTitle());
-            final int end=branchEnd(children,i);
+            int end=branchEnd(children,i);
             if (end == i + 1) {
                 final Actor row = task(first,false,retainedRows);
+                final int after = subtreeEnd(children, i);
+                final boolean parent = after > i + 1;
+                final boolean folded = parent && claimMenu != null
+                        && foldedParents.contains(first.getDefinitionKey());
+                if (row instanceof ChecklistNoteRow) {
+                    ((ChecklistNoteRow) row).children(nestedParents, parent ? !folded : null,
+                            parent ? progress(children, i, after) : null, () -> foldParent(first.getDefinitionKey()));
+                }
                 final boolean described = describe(row, first);
                 body.add(row).growX().minWidth(0).minHeight(48)
-                        .padLeft(16 * Math.min(first.getNestingLevel(), 6)).padTop(4).row();
+                        .padLeft(16 * Math.min(first.getNestingLevel(), 6)).padTop(ROW_GAP).row();
                 if (!described) {
                     addDescription(body, first, 16 * Math.min(first.getNestingLevel(), 6) + 4, 1);
                 }
                 if (appendsChild(memberDrafts.get(first.getDefinitionKey()))) {
                     openAdds.add(first);
+                }
+                if (folded) {
+                    end = after;
                 }
             } else {
                 // Contiguous legacy "Parent: item" labels become display branches in source order.
@@ -374,7 +493,7 @@ final class ChecklistGoalView extends Table {
                         });
                 branchHeaders.put(branch,header);
                 ChecklistRowChrome.flattenTitle(header, getSkin());
-                body.add(header).growX().minWidth(0).minHeight(48).padTop(4).row();
+                body.add(header).growX().minWidth(0).minHeight(48).padTop(ROW_GAP).row();
                 if (open) {
                     final Table nested = new Table(getSkin());
                     for (int j = i; j < end; j++) {
@@ -382,11 +501,11 @@ final class ChecklistGoalView extends Table {
                         final Actor row = task(entry,true,retainedRows);
                         final boolean described = describe(row, entry);
                         nested.add(row)
-                                .growX().minWidth(0).minHeight(48).padTop(4).row();
+                                .growX().minWidth(0).minHeight(48).padTop(ROW_GAP).row();
                         if (!described) {
                             addDescription(nested, entry, 4, 1);
                         }
-                        addChildDraft(nested, entry);
+                        addChildDraft(nested, entry, mark);
                     }
                     body.add(nested).growX().minWidth(0).padLeft(20).row();
                 }
@@ -394,14 +513,47 @@ final class ChecklistGoalView extends Table {
             // Entries are in preorder. Emit child editors just before leaving each subtree.
             final int nextLevel = end < children.size() ? children.get(end).getNestingLevel() : -1;
             while (!openAdds.isEmpty() && openAdds.get(openAdds.size() - 1).getNestingLevel() >= nextLevel) {
-                addChildDraft(body, openAdds.remove(openAdds.size() - 1));
+                addChildDraft(body, openAdds.remove(openAdds.size() - 1), mark);
             }
             i = end;
         }
         if (authoringDraft != null && !rename) {
-            body.add(authoringDraft).growX().minWidth(0).padTop(4).row();
+            body.add(authoringDraft).growX().minWidth(0).padTop(4).padLeft(mark).row();
         }
         return body;
+    }
+
+    /** The index after the last descendant of one row. Entries are in preorder. */
+    private static int subtreeEnd(final List<ChecklistSnapshot.Entry> children, final int index) {
+        int end = index + 1;
+        while (end < children.size() && children.get(end).getNestingLevel() > children.get(index).getNestingLevel()) {
+            end++;
+        }
+        return end;
+    }
+
+    /** Finished and total direct children, in the same form as the goal's own count. */
+    private static String progress(final List<ChecklistSnapshot.Entry> children, final int index, final int end) {
+        int done = 0, total = 0;
+        for (int i = index + 1; i < end; i++) {
+            if (children.get(i).getNestingLevel() == children.get(index).getNestingLevel() + 1) {
+                total++;
+                if (children.get(i).isComplete()) done++;
+            }
+        }
+        return done + "/" + total;
+    }
+
+    private void foldParent(final String key) {
+        if (!foldedParents.contains(key)) {
+            // Folding takes rows off screen, so nothing unsaved may be open in this goal.
+            if (!mayFold()) return;
+            foldedParents.add(key);
+        } else {
+            foldedParents.remove(key);
+        }
+        layoutPreservingFocus(retainMatchingRows(snapshot));
+        updateState();
     }
 
     /** Stable per displayed row, so two rows sharing a definition expand separately. */
@@ -438,11 +590,12 @@ final class ChecklistGoalView extends Table {
         }
     }
 
-    private void addChildDraft(final Table body, final ChecklistSnapshot.Entry parent) {
+    /** The editor lines up with the checkbox its new quest will get. */
+    private void addChildDraft(final Table body, final ChecklistSnapshot.Entry parent, final float mark) {
         final Actor draft = memberDrafts.get(parent.getDefinitionKey());
         if (appendsChild(draft)) {
             body.add(draft).growX().minWidth(0).padTop(4)
-                    .padLeft(16 * Math.min(parent.getNestingLevel() + 1, 6)).row();
+                    .padLeft(mark + 16 * Math.min(parent.getNestingLevel() + 1, 6)).row();
         }
     }
 
@@ -480,7 +633,8 @@ final class ChecklistGoalView extends Table {
         final CheckBox checkbox = check(entry);
         if (claimMenu != null) {
             final ChecklistNoteRow actions = new ChecklistNoteRow(getSkin(), checkbox,
-                    snapshot.getRoot().getDefinitionKey(), entry.getMemberId(), notes, null, claimMenu, claimNotes);
+                    snapshot.getRoot().getDefinitionKey(), noteMember(entry), notes, null, claimMenu, claimNotes);
+            actions.commentCounts(commentCounts);
             actions.authoring(memberAdds.get(key), inlineDraft(key));
             actions.titleHold(key, () -> titleHold.get());
             actionRows.put(entry.getDefinitionKey(), actions);
@@ -539,6 +693,12 @@ final class ChecklistGoalView extends Table {
                 final String key=branch.getKey();
                 branch.getValue().setText((branches.getOrDefault(key,true) ? "-  " : "+  ")
                         + prefix(entries.get(key).getTitle()));
+            }
+            final List<ChecklistSnapshot.Entry> children = snapshot.getChildren();
+            for (int i = 0; i < children.size(); i++) {
+                final ChecklistNoteRow row = actionRows.get(children.get(i).getDefinitionKey());
+                final int after = subtreeEnd(children, i);
+                if (row != null && after > i + 1) row.childProgress(progress(children, i, after));
             }
             for (final Map.Entry<String, CheckBox> row : boxes.entrySet()) {
                 final ChecklistSnapshot.Entry entry = entries.get(row.getKey());

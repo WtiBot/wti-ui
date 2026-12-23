@@ -15,7 +15,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 
 /// Skin-owned note icons render independently of the selected font's glyph coverage.
 public final class NoteToolbarIcon {
-    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME }
+    public enum Kind { PENCIL, SAVE, CANCEL, TRASH, RELOAD, RENAME, COMMENT, OPEN, CLOSED, DOT }
     private NoteToolbarIcon() {}
 
     /// Create a focusable editor action using the shared skin on the render thread.
@@ -31,8 +31,41 @@ public final class NoteToolbarIcon {
     /// As above, choosing whether the tooltip opens above the button (true) or below it.
     public static ImageButton create(Skin skin, Kind kind, String description, String tooltip, boolean preferAbove,
                                      Runnable activate) {
-        final String key = "lifequest-note-toolbar-" + kind.name();
-        final String disabledKey = key + "-disabled";
+        final Drawable icon = drawable(skin, kind);
+        final TextButton.TextButtonStyle source = skin.get(TextButton.TextButtonStyle.class);
+        final ImageButton.ImageButtonStyle style = new ImageButton.ImageButtonStyle(
+                null, source.down, null, icon, icon, null);
+        style.over = source.over != null ? source.over : source.up;
+        style.focused = source.focused != null ? source.focused : style.over;
+        style.disabled = new BaseDrawable();
+        style.imageDisabled = skin.optional(disabledKey(kind), Drawable.class);
+        final ImageButton button = new ImageButton(style);
+        // Swapping the hover or focus background must not move the icon.
+        button.pad(0);
+        button.setName(description);
+        NoteTooltip.attach(button,skin,tooltip,true,preferAbove);
+        button.getImageCell().size(24);
+        button.addListener(new ChangeListener() {
+            @Override public void changed(ChangeEvent event, Actor actor) {
+                if (!button.isDisabled()) {
+                    activate.run();
+                }
+            }
+        });
+        return button;
+    }
+
+    private static String key(final Kind kind) {
+        return "lifequest-note-toolbar-" + kind.name();
+    }
+
+    private static String disabledKey(final Kind kind) {
+        return key(kind) + "-disabled";
+    }
+
+    /// The shared picture alone, drawn once per skin.
+    static Drawable drawable(final Skin skin, final Kind kind) {
+        final String key = key(kind);
         TextureRegionDrawable icon = skin.optional(key, TextureRegionDrawable.class);
         if (icon == null) {
             final Pixmap shape = new Pixmap(18, 18, Pixmap.Format.RGBA8888);
@@ -76,6 +109,33 @@ public final class NoteToolbarIcon {
                         shape.fillRectangle(5, 2, 8, 2);
                         shape.fillRectangle(5, 14, 8, 2);
                         break;
+                    case COMMENT:
+                        // An outlined speech bubble, hollow so a number can sit inside.
+                        shape.drawLine(3, 1, 14, 1);
+                        shape.drawLine(3, 13, 14, 13);
+                        shape.drawLine(1, 3, 1, 11);
+                        shape.drawLine(16, 3, 16, 11);
+                        shape.drawPixel(2, 2);
+                        shape.drawPixel(15, 2);
+                        shape.drawPixel(2, 12);
+                        shape.drawPixel(15, 12);
+                        shape.fillTriangle(4, 13, 9, 13, 4, 17);
+                        break;
+                    case OPEN:
+                        shape.drawLine(4, 6, 9, 11);
+                        shape.drawLine(4, 7, 9, 12);
+                        shape.drawLine(14, 6, 9, 11);
+                        shape.drawLine(14, 7, 9, 12);
+                        break;
+                    case CLOSED:
+                        shape.drawLine(6, 4, 11, 9);
+                        shape.drawLine(7, 4, 12, 9);
+                        shape.drawLine(6, 14, 11, 9);
+                        shape.drawLine(7, 14, 12, 9);
+                        break;
+                    case DOT:
+                        shape.fillCircle(9, 9, 5);
+                        break;
                     case TRASH:
                         shape.fillRectangle(3, 4, 12, 2);
                         shape.fillRectangle(7, 2, 4, 2);
@@ -88,31 +148,11 @@ public final class NoteToolbarIcon {
                 skin.add(key, texture, Texture.class);
                 icon = new TextureRegionDrawable(new TextureRegion(texture));
                 skin.add(key, icon, TextureRegionDrawable.class);
-                skin.add(disabledKey, icon.tint(Color.GRAY), Drawable.class);
+                skin.add(disabledKey(kind), icon.tint(Color.GRAY), Drawable.class);
             } finally {
                 shape.dispose();
             }
         }
-        final TextButton.TextButtonStyle source = skin.get(TextButton.TextButtonStyle.class);
-        final ImageButton.ImageButtonStyle style = new ImageButton.ImageButtonStyle(
-                null, source.down, null, icon, icon, null);
-        style.over = source.over != null ? source.over : source.up;
-        style.focused = source.focused != null ? source.focused : style.over;
-        style.disabled = new BaseDrawable();
-        style.imageDisabled = skin.optional(disabledKey, Drawable.class);
-        final ImageButton button = new ImageButton(style);
-        // Swapping the hover or focus background must not move the icon.
-        button.pad(0);
-        button.setName(description);
-        NoteTooltip.attach(button,skin,tooltip,true,preferAbove);
-        button.getImageCell().size(24);
-        button.addListener(new ChangeListener() {
-            @Override public void changed(ChangeEvent event, Actor actor) {
-                if (!button.isDisabled()) {
-                    activate.run();
-                }
-            }
-        });
-        return button;
+        return icon;
     }
 }
