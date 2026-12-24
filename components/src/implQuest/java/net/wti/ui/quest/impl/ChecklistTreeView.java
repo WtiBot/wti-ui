@@ -127,6 +127,16 @@ public final class ChecklistTreeView extends Table {
         top().left();
     }
 
+    /** Whether a host may put this tree away for a while: the same rule as folding every goal, so no typed text is hidden. */
+    public boolean mayLeaveForSourceSwitch() {
+        for (final ChecklistGoalView goal : goals.values()) {
+            if (!goal.mayFold()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Initial/refresh reads must settle before the first visible goal can accept an intent. */
     public void setLoading(final boolean value) {
         countsWanted |= loading && !value;
