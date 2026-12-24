@@ -12,6 +12,8 @@ import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.*
+import com.badlogic.gdx.scenes.scene2d.ui.Label
+import com.badlogic.gdx.scenes.scene2d.ui.ImageButton
 import com.badlogic.gdx.scenes.scene2d.utils.BaseDrawable
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable
@@ -1566,7 +1568,7 @@ class ChecklistTreeViewSpec extends Specification {
     }
 
 
-    def 'an optional saved-note preview gets only the acknowledged note and leaves raw editing intact'() {
+    def 'a rendered saved note replaces its raw row while edit and cancel keep the original source'() {
         given:
         def previousGraphics = Gdx.graphics
         def stage = noteStage()
@@ -1592,7 +1594,8 @@ class ChecklistTreeViewSpec extends Specification {
         1 * notes.savedNotePreview('packing', 'child-member', ordinary, skin) >> null
         0 * notes._
         view.findActor('fixture-preview').is(preview)
-        view.findActor('quest-saved-note:fixture').text.toString() == item.text
+        view.findActor('quest-saved-note:fixture') instanceof ImageButton
+        !actors(view).any { it instanceof Label && it.text.toString() == item.text }
         view.findActor('quest-saved-note:other').text.toString() == ordinary.text
         stage.keyboardFocus.is(view.findActor('quest-saved-note:fixture'))
 
@@ -1602,6 +1605,15 @@ class ChecklistTreeViewSpec extends Specification {
         then:
         0 * notes._
         view.findActor('quest-note-edit').text == item.text
+        !view.findActor('fixture-preview')
+
+        when:
+        view.findActor('Cancel').fire(new ChangeListener.ChangeEvent())
+
+        then:
+        0 * notes._
+        view.findActor('fixture-preview').is(preview)
+        stage.keyboardFocus.is(view.findActor('quest-saved-note:fixture'))
 
         cleanup:
         stage?.dispose()
