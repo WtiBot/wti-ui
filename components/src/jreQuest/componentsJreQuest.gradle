@@ -1,6 +1,5 @@
 plugins {
     id	"java-library"
-    id	"groovy"
     id	"maven-publish"
 }
 // GenStart net.wti.gradle.settings.plugin.XapiSettingsPlugin
@@ -18,7 +17,6 @@ main.java.setSrcDirs([]);
 main.resources.setSrcDirs([]);
 test.java.setSrcDirs([]);
 test.resources.setSrcDirs([]);
-test.groovy.srcDir("$rootDir/components/src/jreQuestTest/groovy")
 
 dependencies {
     api project(path: ":components-implQuest")

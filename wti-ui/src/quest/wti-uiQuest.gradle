@@ -18,7 +18,6 @@ main.resources.setSrcDirs([]);
 test.java.setSrcDirs([]);
 test.resources.setSrcDirs([]);
 main.java.srcDir("$rootDir/wti-ui/src/quest/java")
-test.java.srcDir("$rootDir/wti-ui/src/questTest/java")
 
 dependencies {
     api project(path: ":model-quest")

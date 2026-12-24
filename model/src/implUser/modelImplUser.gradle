@@ -26,7 +26,7 @@ dependencies {
     implementation project(path: ":model-api")
     implementation project(path: ":model-spi")
     implementation project(path: ":model-inventory")
-    testImplementation project(path: ":model-testTools")
+    testImplementation project(path: ":model-implTestTools")
     testImplementation libs.spock
     testImplementation libs.xapi.model.jre
     api project(path: ":model-user")
