@@ -88,6 +88,7 @@ final class ChecklistPlan {
                 live == null ? item.definition.getTitle() : live.getTitle(),
                 live == null ? item.definition.getDescription() : live.getDescription(), item.quantity,
                 status, live != null, live != null && active && eligible, item.memberId,
-                Math.max(0, item.depth - 1), !eligible);
+                Math.max(0, item.depth - 1), !eligible,
+                live == null ? null : live.getFinishedAtMillis());
     }
 }

@@ -1,14 +1,14 @@
 package net.wti.ui.components.wti.doc;
 
-/// A run of text with one set of format flags. Whitespace is kept exactly as the parser gave
-/// it; it is never collapsed across runs.
-public final class WtiDocRun extends WtiDocInline {
+/// Text with one set of format flags. A piece can be one word, several words or a lone comma.
+/// Each piece retains its own address and exact whitespace, even next to an identical piece.
+public final class WtiDocPiece extends WtiDocInline {
 
     private final String text;
     private final int format;
 
     /// @param format {@link WtiDocFormat} flags
-    public WtiDocRun(String address, String text, int format) {
+    public WtiDocPiece(String address, String text, int format) {
         super(address);
         this.text = text == null ? "" : text;
         this.format = format;

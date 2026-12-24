@@ -1,0 +1,77 @@
+++Arrow cases++
+
+Every arrow, both bracket kinds, with and without a space before the arrow.
+
+Case 1: [case 1]->{
+  separate, arrow ->.
+}
+
+Case 2: [case 2] ->{
+  separate, arrow ->, space before.
+}
+
+Case 3: [case 3]<-{
+  separate, arrow <-.
+}
+
+Case 4: [case 4] <-{
+  separate, arrow <-, space before.
+}
+
+Case 5: [case 5]+>{
+  separate, arrow +>.
+}
+
+Case 6: [case 6] +>{
+  separate, arrow +>, space before.
+}
+
+Case 7: [case 7]<+{
+  separate, arrow <+.
+}
+
+Case 8: [case 8] <+{
+  separate, arrow <+, space before.
+}
+
+Case 9: (case 9)->{
+  inline, arrow ->.
+}
+
+Case 10: (case 10) ->{
+  inline, arrow ->, space before.
+}
+
+Case 11: (case 11)<-{
+  inline, arrow <-.
+}
+
+Case 12: (case 12) <-{
+  inline, arrow <-, space before.
+}
+
+Case 13: (case 13)+>{
+  inline, arrow +>.
+}
+
+Case 14: (case 14) +>{
+  inline, arrow +>, space before.
+}
+
+Case 15: (case 15)<+{
+  inline, arrow <+.
+}
+
+Case 16: (case 16) <+{
+  inline, arrow <+, space before.
+}
+
+Escaped closing delimiters in labels:
+
+Case 17: [a \] in the label]->{
+  separate, escaped closing bracket.
+}
+
+Case 18: (a \) in the label)->{
+  inline, escaped closing round bracket.
+}

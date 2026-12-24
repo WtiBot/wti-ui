@@ -26,6 +26,11 @@ public final class WtiDocEmbed extends WtiDocInline {
         return label;
     }
 
+    /// Styled text across the immediate rows in source order. Nested embeds are separate.
+    public List<WtiDocPiece> pieces() {
+        return WtiDocLists.pieces(body);
+    }
+
     /// @return true for `(x)` embeds that open in the page, false for `[x]` that open apart
     public boolean isInline() {
         return inline;

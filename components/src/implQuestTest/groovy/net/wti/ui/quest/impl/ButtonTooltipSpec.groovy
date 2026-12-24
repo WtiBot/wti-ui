@@ -106,4 +106,17 @@ class ButtonTooltipSpec extends Specification {
         tip.container.y + tip.container.height == 450f - 7f
         tip.container.originY == 30f
     }
+
+    def 'centred stays in the margin beside a narrow button'() {
+        given:
+        def button = new Actor(); button.setBounds(124, 200, 24, 48)
+        stage.addActor(button)
+        def tip = new ButtonTooltip<Actor>(new Actor(), true)
+        tip.container.setSize(64, 30)
+        when:
+        ButtonTooltip.place(tip, button, true, true)
+        then: 'the parent text starts 76 past the parent arrow, which is 24 left of this one'
+        tip.container.x == 104f
+        tip.container.x + tip.container.width < 100 + 76
+    }
 }

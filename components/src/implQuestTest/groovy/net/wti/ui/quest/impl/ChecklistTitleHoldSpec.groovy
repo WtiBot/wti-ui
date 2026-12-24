@@ -152,6 +152,55 @@ class ChecklistTitleHoldSpec extends Specification {
         loads == 1
     }
 
+    def 'dragging a title drops the quest once and neither opens nor renames it'() {
+        given:
+        def previousInput = Gdx.input
+        Gdx.input = Stub(com.badlogic.gdx.Input)
+        def moves = []
+        view.setTitleHold({ key -> held << key; true } as Predicate)
+        view.setArranger(new ChecklistTreeView.Arranger() {
+            @Override boolean allows(String quest, String parent, String newParent) { newParent == null }
+            @Override void move(String quest, String parent, String newParent, String before) {
+                moves << [quest, parent, newParent, before]
+            }
+        })
+        view.getStage().root.children.each { it.validate() }
+        def title = view.findActor('open:task:r1')
+        def from = title.localToStageCoordinates(new Vector2(20, 10))
+        def goal = view.findActor('goal:g').localToStageCoordinates(new Vector2(20, 47))
+
+        when:
+        stage.touchDown(from.x as int, from.y as int, 0, 0)
+        stage.touchDragged(goal.x as int, goal.y as int, 0)
+
+        then:
+        title.parent != null
+        moves.isEmpty()
+
+        when:
+        stage.touchUp(goal.x as int, goal.y as int, 0, 0)
+
+        then:
+        moves == [['r1', 'g', null, 'g']]
+        loads == 0
+        held.isEmpty()
+
+        when: 'a drop the host refuses, and an ordinary click'
+        def middle = view.findActor('goal:g').localToStageCoordinates(new Vector2(20, 24))
+        stage.touchDown(from.x as int, from.y as int, 0, 0)
+        stage.touchDragged(middle.x as int, middle.y as int, 0)
+        stage.touchUp(middle.x as int, middle.y as int, 0, 0)
+        stage.touchDown(from.x as int, from.y as int, 0, 0)
+        stage.touchUp(from.x as int, from.y as int, 0, 0)
+
+        then:
+        moves.size() == 1
+        loads == 1
+
+        cleanup:
+        Gdx.input = previousInput
+    }
+
     def 'a handled hold on the goal header does not fold the goal'() {
         given:
         view.setGoal('h', new ChecklistSnapshot(new ChecklistSnapshot.Entry('h', 'h-live', 'Other', null, 1, null, false, false),

@@ -42,6 +42,11 @@ class ChecklistTreeViewSpec extends Specification {
         skin.add('default', new TextButton.TextButtonStyle(null, null, null, font))
         skin.add('default', new CheckBox.CheckBoxStyle(null, null, font, null))
         skin.add('default', new ScrollPane.ScrollPaneStyle())
+        // No natives here, so no icon may be drawn on demand.
+        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(skin.get(Label.LabelStyle), null))
+        NoteToolbarIcon.Kind.values().each { kind ->
+            skin.add('lifequest-note-toolbar-' + kind.name(), new TextureRegionDrawable())
+        }
         view = new ChecklistTreeView(skin, { key -> intents << key })
     }
     def cleanup() { com.badlogic.gdx.Gdx.app = previousApp }
@@ -86,6 +91,39 @@ class ChecklistTreeViewSpec extends Specification {
         task.checked && task.disabled
         checkbox('b').is(other)
         intents == ['a-task']
+    }
+
+    def 'a checked box can be unchecked only with an uncheck action and an acknowledged completion'() {
+        given:
+        def undone = []
+        def rows = { QuestStatus status, Long at ->
+            new ChecklistSnapshot(snapshot('a').root, [new ChecklistSnapshot.Entry('a-child', 'a-task', 'Brush', null, 1,
+                    status, true, status == QuestStatus.ACTIVE, 'm', 0, false, at)], false)
+        }
+        view.setGoal('a', rows(QuestStatus.FINISHED, 5L))
+        def task = checkbox('a')
+        expect:
+        task.checked && task.disabled
+        when:
+        view.setUncheck { undone << it }
+        then:
+        task.checked && !task.disabled
+        when:
+        task.fire(new ChangeListener.ChangeEvent())
+        then: 'it stays checked until the undo is acknowledged'
+        undone == ['a-task'] && intents.empty && task.checked && task.disabled
+        when:
+        view.setGoal('a', rows(QuestStatus.ACTIVE, 5L)); view.setPending('a', false)
+        then:
+        checkbox('a').is(task) && !task.checked && !task.disabled
+        when:
+        task.fire(new ChangeListener.ChangeEvent())
+        then:
+        intents == ['a-task'] && undone == ['a-task']
+        when: 'a completion still waiting for the server has no time to undo'
+        view.setGoal('a', rows(QuestStatus.FINISHED, null)); view.setPending('a', false)
+        then:
+        task.checked && task.disabled
     }
 
     def 'adjacent repeated prefixes form nested display branches without changing task identity or order'() {
@@ -390,10 +428,6 @@ class ChecklistTreeViewSpec extends Specification {
         }
         def label = skin.get(Label.LabelStyle)
         skin.add('default', new TextField.TextFieldStyle(label.font, Color.WHITE, null, null, null))
-        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(label, null))
-        NoteToolbarIcon.Kind.values().each { kind ->
-            skin.add('lifequest-note-toolbar-' + kind.name(), new TextureRegionDrawable())
-        }
         new Stage(viewport, Stub(Batch)) {
             @Override Vector2 screenToStageCoordinates(Vector2 point) { point }
         }
@@ -470,11 +504,7 @@ class ChecklistTreeViewSpec extends Specification {
         1 * notes.load('packing', 'child-member', _) >> { root, member, done ->
             done.accept(new ChecklistTreeView.NoteResult(0L, [], null))
         }
-        def empty = actors(view).find { it instanceof Label && it.text.toString() == 'No notes yet.' }
-        empty.labelAlign == Align.center && empty.lineAlign == Align.center
-        empty.getTouchable() == Touchable.disabled
-        empty.localToStageCoordinates(new Vector2(0, empty.height)).y <=
-                view.findActor('note-pane-add').localToStageCoordinates(new Vector2()).y
+        !actors(view).any { it instanceof Label && it.text.toString() == 'No notes yet.' }
 
         when:
         view.findActor('Reload notes').fire(new ChangeListener.ChangeEvent())
@@ -489,7 +519,6 @@ class ChecklistTreeViewSpec extends Specification {
         }
         stage.keyboardFocus.text == 'Second'
         view.findActor('quest-saved-note:a') != null
-        empty.stage == null
 
         when:
         f2('a')
@@ -516,6 +545,82 @@ class ChecklistTreeViewSpec extends Specification {
         editor.text == 'Unsent changes'
         intents.empty
         0 * notes._
+
+        cleanup:
+        scope?.dispose()
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
+
+    def 'Esc keeps an edit to a saved note for this session, and Cancel or a changed note drops it (R022)'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def scope = new net.wti.ui.controls.focus.KeyboardFocusScope(stage)
+        def notes = Mock(ChecklistTreeView.Notes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        def child = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null,
+                1, null, false, false, 'child-member')
+        view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [child], true))
+        view.setSize(640, 480)
+        stage.addActor(view)
+        def f2 = { String id ->
+            view.validate()
+            stage.setKeyboardFocus(view.findActor('quest-saved-note:' + id))
+            stage.keyDown(Input.Keys.F2)
+            stage.keyUp(Input.Keys.F2)
+            view.findActor('quest-note-edit')
+        }
+        def esc = {
+            stage.keyDown(Input.Keys.ESCAPE)
+            stage.keyUp(Input.Keys.ESCAPE)
+        }
+        def notesAt = { long revisionA ->
+            new ChecklistTreeView.NoteResult(2L, [
+                    new ChecklistTreeView.NoteItem('a', revisionA, revisionA == 1L ? 'First' : 'First, changed elsewhere'),
+                    new ChecklistTreeView.NoteItem('b', 2L, 'Second')], null)
+        }
+
+        when:
+        view.findActor('open:task:child').fire(new ChangeListener.ChangeEvent())
+        def editor = f2('a')
+        editor.text = 'Unsent changes'
+        editor.setCursorPosition(3)
+        esc()
+
+        then:
+        1 * notes.load('packing', 'child-member', _) >> { root, member, done -> done.accept(notesAt(1L)) }
+        0 * notes.change(*_)
+        view.findActor('quest-note-edit') == null
+
+        when: 'another note opens with its own text, and Esc on an unchanged edit keeps nothing'
+        def other = f2('b')
+        def otherText = other.text
+        esc()
+        def back = f2('a')
+
+        then:
+        otherText == 'Second'
+        back.text == 'Unsent changes' && back.cursorPosition == 3
+        0 * notes.change(*_)
+
+        when: 'Cancel is an explicit discard'
+        view.findActor('quest-note-edit').parent.parent.findActor('Cancel').fire(new ChangeListener.ChangeEvent())
+        def fresh = f2('a')
+
+        then:
+        fresh.text == 'First'
+
+        when: 'a kept edit never lands on a note that changed since'
+        fresh.text = 'Kept against revision one'
+        esc()
+        view.reloadOpenNotes('packing', 'child-member')
+        def changed = f2('a')
+
+        then:
+        1 * notes.load('packing', 'child-member', _) >> { root, member, done -> done.accept(notesAt(5L)) }
+        changed.text == 'First, changed elsewhere'
+        intents.empty
 
         cleanup:
         scope?.dispose()
@@ -1009,7 +1114,9 @@ class ChecklistTreeViewSpec extends Specification {
         then:
         pos(task(2)).y > pos(draft).y
         pos(draft).y > pos(task(3)).y
+        // The words start where the new row's title will: right after its checkbox.
         Math.abs(pos(draft).x - pos(task(2)).x) <= 1
+        pos(task(2)).x - pos(task(1)).x == 24
 
         when:
         view.setGoalAuthoring('a', 'q1', add, rename)
@@ -1017,8 +1124,9 @@ class ChecklistTreeViewSpec extends Specification {
 
         then:
         !draft.isDescendantOf(view)
-        pos(task(1)).y > pos(rename).y
-        pos(rename).y > pos(task(2)).y
+        Math.abs(pos(rename).y + rename.height / 2 - pos(task(1)).y - task(1).height / 2) <= 1
+        pos(rename).x > pos(task(1)).x
+        !view.findActor('open:task:q1')
 
         when:
         view.setGoalAuthoring('a', 'q1', add, null)
@@ -1026,8 +1134,9 @@ class ChecklistTreeViewSpec extends Specification {
         view.validate()
 
         then:
-        pos(view.findActor('goal:a')).y > pos(rename).y
+        !view.findActor('goal:a')
         pos(rename).y > pos(task(0)).y
+        view.findActor('open:task:q1')
         intents.empty
 
         where:
@@ -1407,9 +1516,8 @@ class ChecklistTreeViewSpec extends Specification {
         pencil instanceof ImageButton
         pencil.style.imageUp.is(skin.get('lifequest-note-toolbar-PENCIL', TextureRegionDrawable))
         pencil.style.up == null
-        pencil.style.over.is(regular.over)
-        pencil.style.focused.is(regular.over)
-        pencil.style.down.is(regular.down)
+        pencil.style.over == null
+        pencil.style.down == null
 
         when:
         def fourthRow = find('quest-saved-note:R004').parent
@@ -1458,6 +1566,117 @@ class ChecklistTreeViewSpec extends Specification {
     }
 
 
+    def 'an optional saved-note preview gets only the acknowledged note and leaves raw editing intact'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def notes = Mock(ChecklistTreeView.Notes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        def child = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null,
+                1, null, false, false, 'child-member')
+        view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [child], true))
+        stage.addActor(view)
+        def item = new ChecklistTreeView.NoteItem('fixture', 3L, '(detail)<-{ raw }')
+        def ordinary = new ChecklistTreeView.NoteItem('other', 4L, 'Other raw note')
+        def preview = new Table(skin)
+        preview.name = 'fixture-preview'
+
+        when:
+        view.findActor('open:task:child').fire(new ChangeListener.ChangeEvent())
+
+        then:
+        1 * notes.load('packing', 'child-member', _) >> { root, member, done ->
+            done.accept(new ChecklistTreeView.NoteResult(4L, [item, ordinary], null))
+        }
+        1 * notes.savedNotePreview('packing', 'child-member', item, skin) >> preview
+        1 * notes.savedNotePreview('packing', 'child-member', ordinary, skin) >> null
+        0 * notes._
+        view.findActor('fixture-preview').is(preview)
+        view.findActor('quest-saved-note:fixture').text.toString() == item.text
+        view.findActor('quest-saved-note:other').text.toString() == ordinary.text
+        stage.keyboardFocus.is(view.findActor('quest-saved-note:fixture'))
+
+        when:
+        view.findActor('quest-saved-note:fixture').fire(new ChangeListener.ChangeEvent())
+
+        then:
+        0 * notes._
+        view.findActor('quest-note-edit').text == item.text
+
+        cleanup:
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
+
+    interface PromotingNotes extends ChecklistTreeView.Notes, ChecklistTreeView.CommentPromotion {}
+
+    def 'a comment becomes a quest with one button, unless its edit is unsaved or the host refuses'() {
+        given:
+        def previousGraphics = Gdx.graphics
+        def stage = noteStage()
+        def notes = Mock(PromotingNotes)
+        view = new ChecklistTreeView(skin, { key -> intents << key }, notes, true)
+        stage.addActor(view)
+        def row = new ChecklistSnapshot.Entry('child', 'live-child', 'Child', null,
+                1, null, false, false, 'child-member')
+        view.setGoal('packing', new ChecklistSnapshot(snapshot('packing').root, [row], true))
+        def find = { String name -> actors(view).find { it.name == name } }
+        def fire = { String name -> find(name).fire(new ChangeListener.ChangeEvent()) }
+        def saved = ['R001', 'R002'].collect { new ChecklistTreeView.NoteItem(it, 1L, 'Note ' + it) }
+        def answer
+        notes.load(*_) >> { args -> args[2].accept(new ChecklistTreeView.NoteResult(1L, saved, null)) }
+
+        when:
+        fire('open:task:child')
+        fire('quest-saved-note:R001')
+
+        then:
+        (1.._) * notes.canPromote('packing', 'child-member') >> false
+        find('Delete note') != null
+        find('Make it a quest') == null
+
+        when:
+        fire('Cancel')
+        fire('quest-saved-note:R001')
+        find('quest-note-edit').text = 'changed'
+        fire('Make it a quest')
+
+        then:
+        (1.._) * notes.canPromote('packing', 'child-member') >> true
+        0 * notes.promote(*_)
+        find('quest-note-edit').text == 'changed'
+
+        when:
+        find('quest-note-edit').text = 'Note R001'
+        fire('Make it a quest')
+
+        then:
+        1 * notes.promote('packing', 'child-member', saved[0], _) >> { args -> answer = args[3] }
+        find('Make it a quest').disabled
+        find('quest-note-edit').disabled
+
+        when:
+        answer.accept(new ChecklistTreeView.NoteResult(-1L, [], 'No room'))
+
+        then:
+        !find('Make it a quest').disabled
+        actors(view).any { it instanceof Label && it.text.toString() == 'No room' }
+
+        when:
+        fire('Make it a quest')
+        answer.accept(new ChecklistTreeView.NoteResult(2L, [saved[1]], null, 'R001'))
+
+        then:
+        1 * notes.promote('packing', 'child-member', saved[0], _) >> { args -> answer = args[3] }
+        find('quest-note-edit') == null
+        find('quest-saved-note:R001') == null
+        find('quest-saved-note:R002') != null
+
+        cleanup:
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
+
     def 'compact help wraps inside one background and keeps its button focused'() {
         given:
         String option = 'lifequest.practice.noteEditorFirst'
@@ -1475,6 +1694,7 @@ class ChecklistTreeViewSpec extends Specification {
         def editor = new NoteTextArea('', skin)
         def chrome = new NotePanelChrome(panel, editor, new Label('', skin), {}, {}, {}, {}, {})
         chrome.apply(false, true, false, false, false)
+        chrome.focusDraft()
         panel.validate()
         def help = panel.findActor('Help')
         def tip = help.listeners.find { it instanceof NoteTooltip }
@@ -1485,7 +1705,7 @@ class ChecklistTreeViewSpec extends Specification {
 
         then:
         stage.keyboardFocus.is(help)
-        help.width >= 48 && help.height >= 48
+        help.width >= 48 && help.height >= 34
         tip.container.background.is(shared.background)
         tip.actor.style.background == null
         shared.label.background != null
@@ -1522,13 +1742,15 @@ class ChecklistTreeViewSpec extends Specification {
         }
         def editor = view.findActor('quest-note-text')
         stage.keyboardFocus.is(editor)
-        editor.messageText == 'Add note'
-        view.findActor('Help') && !view.findActor('quest-note-key-help')
+        editor.messageText == 'Add comment'
+        view.findActor('Help')
         ['note-pane-add', 'Close subquest', 'Reload notes', 'Save note', 'Cancel'].every { !view.findActor(it) }
 
         when:
         editor.text = 'Keep this unsaved text'
         editor.fire(new ChangeListener.ChangeEvent())
+        // Save and discard join the row above the field while there is text (James, history #32).
+        assert ['Help', 'Save note', 'Cancel'].every { view.findActor(it).isDescendantOf(view.findActor('quest-note-actions')) }
         click('Save note')
 
         then:

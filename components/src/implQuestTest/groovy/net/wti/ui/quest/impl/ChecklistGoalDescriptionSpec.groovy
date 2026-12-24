@@ -110,4 +110,40 @@ class ChecklistGoalDescriptionSpec extends Specification {
         goal.description(a).findActor('description:same').wrap
         !goal.description(b).findActor('description:same').wrap
     }
+
+    def 'opening a quest shows its full description, Less folds it, and closing puts it back'() {
+        given:
+        skin.add('lifequest-note-tooltip', new TextTooltip.TextTooltipStyle(skin.get(Label.LabelStyle), null))
+        skin.add('default', new TextField.TextFieldStyle(skin.get(Label.LabelStyle).font, Color.WHITE, null, null, null))
+        NoteToolbarIcon.Kind.values().each { kind ->
+            skin.add('lifequest-note-toolbar-' + kind.name(), new TextureRegionDrawable(new TextureRegion()), TextureRegionDrawable)
+        }
+        def previousGraphics = Gdx.graphics
+        Gdx.graphics = Stub(Graphics) { getWidth() >> 320; getHeight() >> 600 }
+        def notes = Stub(ChecklistTreeView.Notes) {
+            load(*_) >> { args -> args[2].accept(new ChecklistTreeView.NoteResult(0L, [], null)) }
+        }
+        view = new ChecklistTreeView(skin, { key -> }, notes, true)
+        def stage = new Stage(new ScreenViewport() {
+            @Override void update(int width, int height, boolean center) { setWorldSize(width, height); setScreenBounds(0, 0, width, height) }
+        }, Stub(Batch)); stage.addActor(view)
+        view.setGoal('g', snap(null, 'First\nSecond'))
+        def child = { descriptions().find { it.name == 'description:c' } }
+        def title = { actors(view).find { it.name == 'open:task:c' }.fire(new ChangeListener.ChangeEvent()) }
+        when:
+        title()
+        then:
+        child().wrap && child().text.toString() == 'First\nSecond'
+        when:
+        tap(child()); view.setGoal('g', snap(null, 'First\nSecond'))
+        then:
+        !child().wrap
+        when:
+        tap(child()); title()
+        then:
+        !child().wrap
+        cleanup:
+        stage?.dispose()
+        Gdx.graphics = previousGraphics
+    }
 }

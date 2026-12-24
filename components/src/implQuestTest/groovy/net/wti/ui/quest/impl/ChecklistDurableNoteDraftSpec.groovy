@@ -112,7 +112,12 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         press('note-pane-add')
 
         when:
+        type('prefix')
         type('one\ntwo')
+        view.act(.15f)
+        assert disk.isEmpty()
+        assert status() != 'Saving draft on this device.'
+        view.act(.25f)
         escape()
         open('b', 'member-b')
         open('a', 'member-a')
@@ -130,6 +135,7 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         local(disk)
         open('a', 'member-a')
         press('note-pane-add')
+        type('prefix')
         type('one\ntwo')
 
         when:
@@ -144,6 +150,24 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         !disk.containsKey('member-a')
     }
 
+    def 'switch flushes latest text immediately without waiting for quiet timer'() {
+        given:
+        def disk = [:]
+        local(disk)
+        open('a', 'member-a')
+        press('note-pane-add')
+        type('early')
+        type('latest')
+        assert disk.isEmpty()
+
+        when:
+        open('b', 'member-b')
+
+        then:
+        disk['member-a'].text == 'latest'
+        0 * notes.append(*_)
+    }
+
     def 'failed local persistence never reports Draft saved and explicit Save posts nothing'() {
         given:
         notes.supportsDurableDrafts() >> true
@@ -155,6 +179,7 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         open('a', 'member-a')
         press('note-pane-add')
         type('keep me')
+        view.act(.4f)
         assert status() == 'Draft is not saved on this device.'
 
         when:
@@ -164,5 +189,131 @@ class ChecklistDurableNoteDraftSpec extends Specification {
         status() == 'Draft could not be saved locally; nothing was posted.'
         body().text == 'keep me'
         0 * notes.append(*_)
+    }
+
+    @spock.util.environment.RestoreSystemProperties
+    def 'the compact field starts small, grows with text, and stays ready after a save'() {
+        given:
+        System.setProperty('lifequest.practice.noteEditorFirst', 'true')
+        def disk = [:]
+        local(disk)
+        view.setSize(320, 600)
+        def settle = { view.act(0f); view.validate(); body().parent.validate() }
+
+        when:
+        open('a', 'member-a'); settle()
+        def small = [body().parent.width, body().parent.height]
+
+        then:
+        stage.keyboardFocus.is(body()) && !find('Save note') && find('Help')
+        small[1] < 60
+
+        when:
+        def dot = find('quest-note-dot') as DraftDot
+        def unedited = dot.color.a
+        type('first')
+        settle()
+        assert body().parent.height > small[1]
+        def changed = dot.color.cpy()
+        view.act(.4f)
+        def kept = dot.color.cpy()
+        view.act(4f)
+
+        then: 'brown while it is unsaved, green once kept, then gone, and no word that could look posted'
+        unedited == 0f
+        changed == DraftDot.CHANGED
+        [kept.r, kept.g, kept.b] == [DraftDot.KEPT.r, DraftDot.KEPT.g, DraftDot.KEPT.b] && kept.a > 0f
+        dot.color.a == 0f
+        !find('quest-note-status')
+        !actors(view).any { it instanceof Label && it.text.toString() in ['Saved', 'Wait'] }
+
+        when:
+        type('first note')
+
+        then:
+        !find('quest-note-status')
+
+        when:
+        press('Save note'); settle()
+
+        then:
+        1 * notes.append('trip', 'member-a', 0L, _, 'first note', _) >> {
+            String root, String member, long revision, String id, String text, Consumer done ->
+                done.accept(new ChecklistTreeView.NoteResult(1L, [new ChecklistTreeView.NoteItem('old', 1L, 'old'),
+                                                                  new ChecklistTreeView.NoteItem(id, 1L, text)], null, id))
+        }
+        body().text == '' && !body().disabled && stage.keyboardFocus.is(body())
+        actors(view).count { it.name == 'note-divider' } == 1
+
+        when:
+        escape(); settle()
+
+        then:
+        stage.keyboardFocus == null && body().parent.width == small[0]
+    }
+
+    @spock.util.environment.RestoreSystemProperties
+    def 'a save that finishes after the user moved on does not take focus back'() {
+        given:
+        System.setProperty('lifequest.practice.noteEditorFirst', 'true')
+        local([:])
+        Consumer reply = null
+        String attempt = null
+        open('a', 'member-a')
+        stage.setKeyboardFocus(body())
+        type('note')
+        def elsewhere = find('goal:trip')
+
+        when:
+        press('Save note')
+        stage.setKeyboardFocus(elsewhere)
+        reply.accept(new ChecklistTreeView.NoteResult(1L, [new ChecklistTreeView.NoteItem(attempt, 1L, 'note')], null, attempt))
+
+        then:
+        1 * notes.append(*_) >> { args -> reply = args[5] as Consumer; attempt = args[3] }
+        stage.keyboardFocus.is(elsewhere)
+    }
+
+    @spock.util.environment.RestoreSystemProperties
+    def 'selecting a quest puts the cursor in the comment field, after a kept draft and above saved comments'() {
+        given:
+        System.setProperty('lifequest.practice.noteEditorFirst', 'true')
+        Consumer draft = null
+        notes.supportsDurableDrafts() >> true
+        notes.loadDraft(*_) >> { String r, String m, Consumer done -> draft = done }
+        notes.load(*_) >> { String r, String m, Consumer done ->
+            done.accept(new ChecklistTreeView.NoteResult(1L, [new ChecklistTreeView.NoteItem('old', 1L, 'old')], null))
+        }
+
+        when:
+        press('open:task:a')
+
+        then: 'the field takes no typing until the draft is read'
+        body().disabled && stage.keyboardFocus == null
+
+        when:
+        draft.accept(new ChecklistTreeView.NoteDraft('v1', 'half', null, null, null))
+
+        then:
+        stage.keyboardFocus.is(body())
+        body().text == 'half' && body().cursorPosition == 4
+        (find('quest-note-dot') as DraftDot).color.a == 0f
+    }
+
+    @spock.util.environment.RestoreSystemProperties
+    def 'discarding a draft leaves no dot'() {
+        given:
+        System.setProperty('lifequest.practice.noteEditorFirst', 'true')
+        local([:])
+        open('a', 'member-a')
+        stage.setKeyboardFocus(body())
+        type('note')
+        def dot = find('quest-note-dot') as DraftDot
+
+        when:
+        press('Cancel')
+
+        then:
+        dot.color.a == 0f
     }
 }

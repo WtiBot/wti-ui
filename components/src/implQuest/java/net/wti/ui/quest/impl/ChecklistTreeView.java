@@ -1,5 +1,8 @@
 package net.wti.ui.quest.impl;
 
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.g2d.Batch;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.math.Vector2;
@@ -16,7 +19,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /** Stable goal cards with direct completion checkboxes. Expansion is local view state only.
@@ -37,6 +39,34 @@ public final class ChecklistTreeView extends Table {
         void load(String rootKey, String memberId, Consumer<NoteResult> done);
         void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
         void change(String rootKey,String memberId,long revision,String id,String target,String text,boolean delete,Consumer<NoteResult> done);
+    }
+    /** A host that can keep comments on a top-level quest too, and count them without opening any. */
+    public interface CommentSummary {
+        /** The member a top-level quest's own comments are kept under. */
+        String rootMember();
+        /** Members by root key. Answers with the ones that have comments; a missing answer changes nothing. */
+        void counts(Map<String, List<String>> members, Consumer<Map<String, Map<String, Integer>>> done);
+    }
+    /** A host that knows an address others can open for a quest. */
+    public interface QuestLinks {
+        /** Null when this quest has no address yet; the button then stays disabled. */
+        String link(String root, String member);
+    }
+    /** A host that can turn a saved comment into a quest inside the quest it was written on. */
+    public interface CommentPromotion {
+        boolean canPromote(String root, String member);
+        /** Answers with the comments left and the comment's id as the operation, or with an error. The comment
+         * goes only after its text is safe in the new quest. Revision -409 or -2 means the list must be read again. */
+        void promote(String root, String member, NoteItem comment, Consumer<NoteResult> done);
+    }
+    /** A host that can save a new place for a quest. Keys are definition keys; a null parent is the top level. */
+    public interface Arranger {
+        /** False where a drop could not be saved, so the drag never offers it. */
+        boolean allows(String quest, String parent, String newParent);
+        /** {@code before} is the new sibling after it, or null for last. The view changes with the next snapshots. */
+        void move(String quest, String parent, String newParent, String before);
+        /** The quest was dropped where {@link #allows} said no, so the host can say why. */
+        default void refused(String quest, String parent, String newParent) {}
     }
     /** Host explicitly enrolled in machine-local draft I/O. Legacy Notes never touches the draft port. */
     public interface DurableNotes extends Notes {}
@@ -66,13 +96,16 @@ public final class ChecklistTreeView extends Table {
     private final Consumer<String> complete;
     private final Notes notes;
     private Predicate<String> titleHold;
-    private BiPredicate<String, ChecklistSnapshot.Entry> scopedTitleHold;
+    private Consumer<String> uncheck;
     private final boolean separateRowActions;
     private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
     private ChecklistNoteRow anchorOwner;
+    private ChecklistDrag drag;
+    private Arranger arranger;
     private ScrollPane anchorPane;
     private float anchorDistance;
+    private boolean countsWanted = true;
     private final Map<String, Actor> headers = new LinkedHashMap<>();
     private final LinkedHashSet<String> folded = new LinkedHashSet<>();
 
@@ -94,18 +127,90 @@ public final class ChecklistTreeView extends Table {
         top().left();
     }
 
-    /** Use the same draft guards as a goal collapse before a host parks this tree. */
-    public boolean mayLeaveForSourceSwitch() {
-        for (final ChecklistGoalView goal : goals.values()) {
-            if (!goal.mayFold()) return false;
-        }
-        return true;
-    }
-
     /** Initial/refresh reads must settle before the first visible goal can accept an intent. */
     public void setLoading(final boolean value) {
+        countsWanted |= loading && !value;
         loading = value;
         for (final ChecklistGoalView goal : goals.values()) goal.setLoading(loading);
+    }
+
+    /**
+     * Lets a quest be dragged by its title to another place on the board. Only for a pointer that does not
+     * also scroll by dragging; a touch host must not enable it.
+     */
+    public void setArranger(final Arranger host) {
+        if (drag != null) {
+            drag.cancel();
+            removeCaptureListener(drag);
+        }
+        arranger = host;
+        drag = host == null ? null : new ChecklistDrag(this, getSkin().has("white", TextureRegion.class)
+                ? getSkin().newDrawable("white", new Color(.55f, .75f, 1, 1)) : null);
+        if (drag != null) {
+            addCaptureListener(drag);
+        }
+    }
+
+    /** Displayed quests in order. Quests a host has filed under a header of its own keep their place. */
+    List<ChecklistDrag.Row> dragRows() {
+        final List<ChecklistDrag.Row> rows = new ArrayList<>();
+        for (final Map.Entry<String, ChecklistGoalView> goal : goals.entrySet()) {
+            if (!headers.containsKey(goal.getKey())) {
+                goal.getValue().dragRows(rows);
+            }
+        }
+        rows.removeIf(row -> !ChecklistDrag.within(row.actor, this));
+        return rows;
+    }
+
+    /** Moving a quest rebuilds its row, so nothing unsaved may be open and no save may be running. */
+    boolean mayDrag() {
+        for (final ChecklistGoalView goal : goals.values()) {
+            if (goal.isPending() || !goal.mayFold()) {
+                return false;
+            }
+        }
+        return !loading;
+    }
+
+    boolean allows(final String quest, final String parent, final String newParent) {
+        return arranger != null && arranger.allows(quest, parent, newParent);
+    }
+
+    void refused(final String quest, final String parent, final String newParent) {
+        if (arranger != null) {
+            arranger.refused(quest, parent, newParent);
+        }
+    }
+
+    void dropped(final String quest, final String parent, final String newParent, final String before) {
+        if (arranger != null && mayDrag()) {
+            arranger.move(quest, parent, newParent, before);
+        }
+    }
+
+    @Override public void draw(final Batch batch, final float parentAlpha) {
+        super.draw(batch, parentAlpha);
+        if (drag != null) {
+            drag.draw(batch, getX(), getY(), getWidth());
+        }
+    }
+
+    @Override public void act(final float delta) {
+        super.act(delta);
+        if (drag != null) {
+            drag.act(delta);
+        }
+        // Once per finished load, or after new rows; never once per goal while a board is still arriving.
+        if (countsWanted && !loading && notes instanceof CommentSummary) {
+            countsWanted = false;
+            final Map<String, List<String>> wanted = new LinkedHashMap<>();
+            for (final ChecklistGoalView goal : goals.values()) goal.collectCommentMembers(wanted);
+            if (!wanted.isEmpty()) ((CommentSummary) notes).counts(wanted, found -> {
+                if (found == null) return;
+                for (final ChecklistGoalView goal : goals.values()) goal.setCommentCounts(wanted, found);
+            });
+        }
     }
 
     /** Reserve every configured row before async reads. Reapplying the same order is a no-op. */
@@ -121,7 +226,7 @@ public final class ChecklistTreeView extends Table {
         final Map<String, ChecklistGoalView> arranged = new LinkedHashMap<>();
         for (final String identity : order) {
             ChecklistGoalView goal = goals.get(identity);
-            if (goal == null) { goal = newGoal(identity); goal.setLoading(loading); }
+            if (goal == null) { goal = newGoal(); goal.setLoading(loading); }
             arranged.put(identity, goal);
         }
         goals.clear();
@@ -185,16 +290,19 @@ public final class ChecklistTreeView extends Table {
         titleHold = action;
     }
 
-    /** The host receives the configured goal identity and the exact current title placement. */
-    public void setScopedTitleHold(final BiPredicate<String, ChecklistSnapshot.Entry> action) {
-        scopedTitleHold = action;
+    /** Lets a checked box be unchecked. Without it, or with null, finished boxes stay locked. */
+    public void setUncheck(final Consumer<String> action) {
+        uncheck = action;
+        for (final ChecklistGoalView goal : goals.values()) goal.setUncheck(action);
     }
 
-    private ChecklistGoalView newGoal(final String identity) {
+    private ChecklistGoalView newGoal() {
         final ChecklistGoalView goal = new ChecklistGoalView(getSkin(), complete, notes,
                 separateRowActions ? this::claimMenu : null, separateRowActions ? this::claimNotes : null);
         goal.setTitleHold(() -> titleHold);
-        goal.setScopedTitleHold(() -> scopedTitleHold == null ? null : entry -> scopedTitleHold.test(identity, entry));
+        goal.setUncheck(uncheck);
+        goal.setCommentHost(() -> countsWanted = true, row -> noteOwner == null || noteOwner == row
+                || noteOwner.getStage() == null || !noteOwner.hasOpenNotePanel());
         return goal;
     }
 
@@ -220,7 +328,7 @@ public final class ChecklistTreeView extends Table {
         return true;
     }
 
-    private static ScrollPane ancestorPane(final Actor actor) {
+    static ScrollPane ancestorPane(final Actor actor) {
         Group parent = actor.getParent();
         while (parent != null) {
             if (parent instanceof ScrollPane) {
@@ -284,7 +392,7 @@ public final class ChecklistTreeView extends Table {
         ChecklistGoalView goal = goals.get(identity);
         if (goal == null) {
             if (fixedOrder) throw new IllegalArgumentException("Goal is outside the configured order");
-            goal = newGoal(identity); goal.setLoading(loading); goals.put(identity, goal);
+            goal = newGoal(); goal.setLoading(loading); goals.put(identity, goal);
             add(goal).growX().padBottom(16).row();
         }
         goal.setSnapshot(snapshot);

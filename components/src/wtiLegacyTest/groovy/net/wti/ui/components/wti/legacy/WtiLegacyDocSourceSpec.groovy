@@ -2,7 +2,7 @@ package net.wti.ui.components.wti.legacy
 
 import net.wti.ui.components.wti.doc.WtiDocEmbed
 import net.wti.ui.components.wti.doc.WtiDocLink
-import net.wti.ui.components.wti.doc.WtiDocRun
+import net.wti.ui.components.wti.doc.WtiDocPiece
 import net.wti.ui.components.wti.doc.WtiDocUnsupported
 import spock.lang.Specification
 
@@ -22,7 +22,7 @@ class WtiLegacyDocSourceSpec extends Specification {
         first.label == "a leading small note"
         first.inline
         first.small
-        first.body*.rows.flatten()*.items.flatten().findAll { it instanceof WtiDocRun }*.text.join("").contains("Hidden until opened.")
+        first.body*.rows.flatten()*.items.flatten().findAll { it instanceof WtiDocPiece }*.text.join("").contains("Hidden until opened.")
     }
 
     def "the four embed forms project as written"() {
@@ -59,7 +59,7 @@ class WtiLegacyDocSourceSpec extends Specification {
 
     def "a document today's parser rejects becomes one failure, without its text"() {
         when:
-        def result = source.parse("r1", new File(fixtures, "m1-malformed.wti").getText("UTF-8"))
+        def result = source.parse("r1", fixture("m1-malformed"))
 
         then:
         !result.success
@@ -70,11 +70,14 @@ class WtiLegacyDocSourceSpec extends Specification {
     def "every fixture parses or fails cleanly, and addresses are unique"() {
         expect:
         ["m1-comparison", "embeds", "arrows"].every { name ->
-            source.parse(name, new File(fixtures, name + ".wti").getText("UTF-8")).success
+            source.parse(name, fixture(name)).success
         }
     }
 
-    private static File getFixtures() {
-        new File(System.getProperty("wti.fixtures", "fixtures"))
+    /// The WTI-UI-01 fixtures (copied from WtiBot/life-quest-history-fork quests/WTI-UI-01/fixtures).
+    private static String fixture(String name) {
+        def url = WtiLegacyDocSourceSpec.getResource("/wti-fixtures/" + name + ".wti")
+        assert url != null: "missing fixture " + name
+        url.getText("UTF-8")
     }
 }

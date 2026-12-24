@@ -1,0 +1,22 @@
+++Comparison fixture++
+
+This note is synthetic. It checks that *bold* text, _italic_ text,
+~underlined~ text and `inline code` keep their order,
+and that a [link to another note](note-b) is a host event.
+
+(a leading small note)<-{
+  This section starts with an inline embed.
+  The legacy builder drops it; M1 must show it.
+},
+and the row after it still renders.
+
+A separate page opens from [the large page]->{
+  This body becomes a page on the rail.
+}
+and a reference to @someone is a recognized node
+that M1 shows as a marker, in order.
+
+* first bullet
+* second bullet
+
+The last line ends with CRLF, like every line here.

@@ -16,7 +16,7 @@ import net.wti.ui.components.wti.doc.WtiDocInline;
 import net.wti.ui.components.wti.doc.WtiDocLink;
 import net.wti.ui.components.wti.doc.WtiDocResult;
 import net.wti.ui.components.wti.doc.WtiDocRow;
-import net.wti.ui.components.wti.doc.WtiDocRun;
+import net.wti.ui.components.wti.doc.WtiDocPiece;
 import net.wti.ui.components.wti.doc.WtiDocSection;
 import net.wti.ui.components.wti.doc.WtiDocUnsupported;
 import net.wti.ui.components.wti.state.WtiDocViewState;
@@ -151,10 +151,28 @@ public class WtiDocPage extends Table {
         }
     }
 
+    /// A restored address may point to an empty body. Check the children that will actually
+    /// expand before deciding whether their parent needs close rules.
+    private boolean hasOpenChild(WtiDocEmbed parent) {
+        for (WtiDocSection section : parent.getBody()) {
+            for (WtiDocRow row : section.getRows()) {
+                for (WtiDocInline item : row.getItems()) {
+                    if (item instanceof WtiDocEmbed) {
+                        final WtiDocEmbed child = (WtiDocEmbed) item;
+                        if (child.isInline() && !child.getBody().isEmpty() && state.isOpen(child.getAddress())) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private void addBody(final WtiDocEmbed embed, int depth) {
         // Rules above and below for every large body, and for a body that holds an open
         // expansion; none for the innermost small one, which closes from its label.
-        final boolean rules = !embed.isSmall() || state.hasOpenInside(embed.getAddress());
+        final boolean rules = !embed.isSmall() || hasOpenChild(embed);
         final Runnable close = new Runnable() {
             @Override
             public void run() {
@@ -167,10 +185,6 @@ public class WtiDocPage extends Table {
         if (rules) {
             topActor = new WtiCloseRule(style, embed.getAddress(), true, close);
             add(topActor).growX().padLeft(pad - style.indent).padTop(style.rowGap).row();
-        }
-        if (embed.getBody().isEmpty()) {
-            final Label empty = addWrapped("empty", style.marker, pad);
-            topActor = topActor == null ? empty : topActor;
         }
         boolean first = true;
         for (WtiDocSection section : embed.getBody()) {
@@ -203,10 +217,10 @@ public class WtiDocPage extends Table {
             flow.addActor(piece(style.bullet, style.text, row.getAddress(), 1f, false));
         }
         for (WtiDocInline item : row.getItems()) {
-            if (item instanceof WtiDocRun) {
-                final WtiDocRun run = (WtiDocRun) item;
-                addWords(flow, run.getText(), styleFor(run.getFormat()), run.getAddress(), scaleFor(run.getFormat()),
-                    WtiDocFormat.has(run.getFormat(), WtiDocFormat.UNDERLINE), null);
+            if (item instanceof WtiDocPiece) {
+                final WtiDocPiece piece = (WtiDocPiece) item;
+                addWords(flow, piece.getText(), styleFor(piece.getFormat()), piece.getAddress(), scaleFor(piece.getFormat()),
+                    WtiDocFormat.has(piece.getFormat(), WtiDocFormat.UNDERLINE), null);
             } else if (item instanceof WtiDocCode) {
                 addWords(flow, ((WtiDocCode) item).getCode(), style.code, item.getAddress(), 1f, false, null);
             } else if (item instanceof WtiDocLink) {
@@ -229,6 +243,15 @@ public class WtiDocPage extends Table {
     }
 
     private void addEmbedLabel(WtiFlowRow flow, final WtiDocEmbed embed) {
+        if (embed.getBody().isEmpty()) {
+            // Older snapshots could expand empty bodies. Drop that state before laying out the row.
+            if (state.isOpen(embed.getAddress())) {
+                state.close(embed.getAddress());
+            }
+            addWords(flow, embed.getLabel() + " ", style.text, embed.getAddress(), 1f, false, null);
+            addWords(flow, "(empty)", style.marker, embed.getAddress(), 1f, false, null);
+            return;
+        }
         final boolean open = embed.isInline() && state.isOpen(embed.getAddress());
         final Runnable onPress;
         if (embed.isInline()) {
@@ -267,9 +290,11 @@ public class WtiDocPage extends Table {
         for (Actor a = getParent(); a != null; a = a.getParent()) {
             if (a instanceof ScrollPane) {
                 final ScrollPane pane = (ScrollPane) a;
-                final com.badlogic.gdx.math.Vector2 pos = target.localToAscendantCoordinates(pane.getActor(),
-                    new com.badlogic.gdx.math.Vector2(0, 0));
-                pane.scrollTo(0, pos.y, target.getWidth(), pane.getScrollHeight() > 0 ? pane.getScrollHeight() : target.getHeight(), false, true);
+                pane.validate();
+                final com.badlogic.gdx.math.Vector2 top = target.localToAscendantCoordinates(pane.getActor(),
+                    new com.badlogic.gdx.math.Vector2(0, target.getHeight()));
+                // Scene2D positions are bottom-up, scroll offsets are measured from the top.
+                pane.setScrollY(pane.getActor().getHeight() - top.y);
                 return;
             }
         }
