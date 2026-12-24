@@ -251,6 +251,17 @@ class RolloverServiceSpec extends Specification {
         rolloverStore.failures.size() == 1
     }
 
+    def "computeGraceMillis is 0 when no grace duration is set"() {
+        given:
+        final DayIndex fromIndex = DayIndex.of(0)
+        final ModelDay fromDay = dayService.getOrCreateModelDay(fromIndex)
+        final LiveQuest liveQuest = newLiveQuest(fromDay, fromDay.endTimestamp(), false, 5)
+        liveQuest.setGracePeriodDuration(null)
+
+        expect:
+        rolloverService.computeGraceMillis(liveQuest) == 0L
+    }
+
     @Unroll
     def "computeGraceMillis converts a duration of #minutes minutes"() {
         given:
@@ -268,7 +279,7 @@ class RolloverServiceSpec extends Specification {
         minutes || expectedMillis
         null    || 0L
         0       || 0L
-        -5      || -5L * 60_000L
+        -5      || 0L
         1       || 60_000L
         10      || 10L * 60_000L
     }
