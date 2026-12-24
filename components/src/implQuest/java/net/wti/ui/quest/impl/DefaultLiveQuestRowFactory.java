@@ -106,7 +106,7 @@ public class DefaultLiveQuestRowFactory implements LiveQuestRowFactory {
         final Boolean skip = quest.getSkip();
         if (Boolean.TRUE.equals(skip)) {
             if (builder.length() > 0) {
-                builder.append(" · ");
+                builder.append(" | ");
             }
             builder.append("skipped");
         }
@@ -114,7 +114,7 @@ public class DefaultLiveQuestRowFactory implements LiveQuestRowFactory {
         final String[] tags = quest.getTags();
         if (tags != null && tags.length > 0) {
             if (builder.length() > 0) {
-                builder.append(" · ");
+                builder.append(" | ");
             }
             builder.append("#");
             builder.append(String.join(" #", Arrays.asList(tags)));

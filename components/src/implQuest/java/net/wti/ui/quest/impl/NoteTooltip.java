@@ -4,12 +4,10 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
-import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
-import com.badlogic.gdx.scenes.scene2d.ui.Container;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.TextTooltip;
 import com.badlogic.gdx.scenes.scene2d.utils.FocusListener;
@@ -20,17 +18,31 @@ final class NoteTooltip extends TextTooltip {
     private static final String STYLE_KEY = "lifequest-note-tooltip";
     private boolean pointerInside, focused;
     private final boolean preferAbove;
+    private boolean centred;
 
     static void attach(Actor actor, Skin skin, String text, boolean instant) {
         attach(actor, skin, text, instant, false);
     }
 
-    static void attachAbove(Actor actor, Skin skin, String text, boolean instant) {
-        attach(actor, skin, text, instant, true);
+    static void attach(Actor actor, Skin skin, String text, boolean instant, boolean preferAbove) {
+        attach(actor, new NoteTooltip(text, style(skin), instant, preferAbove));
     }
 
-    private static void attach(Actor actor, Skin skin, String text, boolean instant, boolean preferAbove) {
-        final NoteTooltip hint = new NoteTooltip(text, skin, instant, preferAbove);
+    /** For a narrow button left of the text: short words that stay in that margin instead of over the text. */
+    static void attachInMargin(Actor actor, Skin skin, String text) {
+        final NoteTooltip hint = new NoteTooltip(text, style(skin), true, true);
+        hint.centred = true;
+        hint.getContainer().pad(5, 8, 5, 8);
+        attach(actor, hint);
+    }
+
+    static void attachHelp(Actor actor, Skin skin, String text) {
+        final TextTooltipStyle help = new TextTooltipStyle(style(skin));
+        help.wrapWidth = 280;
+        attach(actor, new NoteTooltip(text, help, true, true));
+    }
+
+    private static void attach(Actor actor, NoteTooltip hint) {
         actor.addListener(hint);
         actor.addListener(new FocusListener() {
             @Override public void keyboardFocusChanged(FocusEvent event, Actor current, boolean gained) {
@@ -45,12 +57,20 @@ final class NoteTooltip extends TextTooltip {
         });
     }
 
-    private NoteTooltip(String text, Skin skin, boolean instant, boolean preferAbove) {
-        super(text, style(skin));
+    private NoteTooltip(String text, TextTooltipStyle style, boolean instant, boolean preferAbove) {
+        super(text, plainWords(style));
         this.preferAbove=preferAbove;
         setInstant(instant);
         getContainer().setTouchable(Touchable.disabled);
         getContainer().pad(7, 12, 7, 12);
+    }
+
+    /** The skin may give the label a box of its own, which would sit inside the tooltip's box. */
+    private static TextTooltipStyle plainWords(final TextTooltipStyle source) {
+        final TextTooltipStyle style = new TextTooltipStyle(source);
+        style.label = new Label.LabelStyle(source.label);
+        style.label.background = null;
+        return style;
     }
 
     private void showAtFocus(InputEvent anchor, Actor actor) {
@@ -66,21 +86,12 @@ final class NoteTooltip extends TextTooltip {
 
     @Override public boolean mouseMoved(InputEvent event, float x, float y) {
         final boolean handled=super.mouseMoved(event,x,y);
-        if(handled)positionAtButton(event.getListenerActor());
+        positionAtButton(event.getListenerActor());
         return handled;
     }
 
     private void positionAtButton(Actor actor) {
-        if(!preferAbove || actor==null || actor.getStage()==null) return;
-        final Container<Label> box=getContainer();
-        final float inset=getManager().edgeDistance;
-        final float upper=actor.localToStageCoordinates(new Vector2(0,actor.getHeight())).y;
-        final float lower=actor.localToStageCoordinates(new Vector2()).y;
-        final float above=upper+inset;
-        final float below=lower-inset-box.getHeight();
-        if(above+box.getHeight()<=actor.getStage().getHeight()-inset) box.setY(above);
-        else if(below>=inset)box.setY(below);
-        // Preserve Scene2D's last-resort viewport clamp and horizontal placement.
+        ButtonTooltip.place(this,actor,preferAbove,centred);
     }
 
     @Override public void exit(InputEvent event, float x, float y, int pointer, Actor to) {

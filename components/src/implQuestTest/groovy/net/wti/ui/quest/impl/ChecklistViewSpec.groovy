@@ -52,7 +52,7 @@ class ChecklistViewSpec extends Specification {
         when:
         view.refresh()
         then:
-        labels(view).contains('Snack × 2')
+        labels(view).contains('Snack x 2')
         buttons(view).empty
         intents.empty
     }
@@ -62,7 +62,7 @@ class ChecklistViewSpec extends Specification {
         view.pending = true
         view.refresh()
         then:
-        labels(view) == ['Loading…']
+        labels(view) == ['Loading...']
         when:
         view.pending = false
         view.error = 'Could not load. Try again.'
@@ -82,7 +82,7 @@ class ChecklistViewSpec extends Specification {
         when:
         view.refresh()
         then:
-        labels(view).containsAll(['Snack × 2', 'Not started'])
+        labels(view).containsAll(['Snack x 2', 'Not started'])
         buttons(view).empty
         labels(view).contains('Checklist complete') == finished
         where:
@@ -105,7 +105,7 @@ class ChecklistViewSpec extends Specification {
         buttons(view).find { it.text.toString() == 'Complete' }.fire(new ChangeListener.ChangeEvent())
         then:
         intents == ['start', 'encoded-child']
-        labels(view).contains('Snack × 2')
+        labels(view).contains('Snack x 2')
     }
 
     def 'failed save retains membership and only replacement acknowledged snapshot shows done'() {
@@ -118,7 +118,7 @@ class ChecklistViewSpec extends Specification {
         view.error = 'Could not save. Try again.'
         view.refresh()
         then:
-        labels(view).containsAll(['Snack × 2', 'Could not save. Try again.'])
+        labels(view).containsAll(['Snack x 2', 'Could not save. Try again.'])
         !labels(view).contains('Done')
         buttons(view).any { it.text.toString() == 'Complete' }
         when:

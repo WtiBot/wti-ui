@@ -74,7 +74,7 @@
                 <quest
                     requires = {
                         @transitive(test)
-                        internal : testTools,
+                        internal : "main:testTools",
                         @transitive
                         internal : { main:main, time:impl },
 

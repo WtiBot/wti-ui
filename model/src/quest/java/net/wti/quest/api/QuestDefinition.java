@@ -30,6 +30,10 @@ public interface QuestDefinition extends ModelQuest<QuestDefinition> {
         return KEY_BUILDER_DEF.buildKey(id);
     }
 
+    /// Ordered exact document revisions shared by occurrences; bytes are stored separately.
+    ModelKey[] getSharedAttachmentKeys();
+    QuestDefinition setSharedAttachmentKeys(ModelKey[] keys);
+
     /// Logical priority (higher = more important, 0-100 by convention).
     Integer getPriority();
     QuestDefinition setPriority(Integer priority);

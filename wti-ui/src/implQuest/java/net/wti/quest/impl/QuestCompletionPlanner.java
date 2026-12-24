@@ -38,16 +38,7 @@ public final class QuestCompletionPlanner {
             final ModelDay captured = models.create(ModelDay.class);
             captured.setKey(dayKey);
             captured.setDayNum(day.getDayNum());
-            final ModelKey parent = key.getParent();
-            final ModelKey rootKey;
-            if (QuestProgressKeys.same(models, parent, dayKey)) {
-                rootKey = key;
-            } else if (parent != null && LiveQuest.MODEL_LIVE_QUEST.equals(parent.getKind())
-                    && QuestProgressKeys.same(models, parent.getParent(), dayKey)) {
-                rootKey = parent;
-            } else {
-                throw new IllegalArgumentException("Live quest must belong to the supplied day and direct checklist");
-            }
+            final ModelKey rootKey = rootOf(models, dayKey, key);
             QuestProgressKeys.optional(models, LiveQuest.class, rootKey, QuestProgressKeys.then(done, root -> {
                 if (root == null) {
                     throw new IllegalStateException("Checklist has not been started");
@@ -62,7 +53,7 @@ public final class QuestCompletionPlanner {
                     if (target == null || target.live == null) {
                         throw new IllegalStateException("Checklist member has not been started");
                     }
-                    if (target == plan.items.get(0) && !plan.childrenFinished()) {
+                    if (!plan.childrenFinished(target)) {
                         throw new IllegalStateException("Complete every checklist member before completing the list");
                     }
                     stage(plan, target, done);
@@ -82,7 +73,15 @@ public final class QuestCompletionPlanner {
         final ModelKey historyKey = QuestProgressKeys.copy(models, item.key.getParent())
                 .getChild(QuestCompleted.MODEL_QUEST_COMPLETED, item.key.getId()).setKeyType(item.key.getKeyType());
         QuestProgressKeys.optional(models, QuestCompleted.class, historyKey, QuestProgressKeys.then(done, history -> {
-            if (history != null) {
+            final Long reopened = reopenedFrom(current);
+            if (history != null && reopened != null) {
+                // Unchecked: the stored record is the superseded completion. It stays durable in its own receipt;
+                // completing again is a new occurrence with a new, strictly later time.
+                validateHistory(plan, item, historyKey, history);
+                if (!reopened.equals(history.getOccurredAtMillis())) {
+                    throw new IllegalStateException("Unchecked quest and history disagree on completion time");
+                }
+            } else if (history != null) {
                 validateHistory(plan, item, historyKey, history);
                 done.onSuccess(new Plan(plan, item, history, false));
                 return;
@@ -91,7 +90,8 @@ public final class QuestCompletionPlanner {
             if (status == QuestStatus.FINISHED && (finished == null || finished < 0)) {
                 throw new IllegalStateException("Finished quest has no usable completion timestamp");
             }
-            final long when = status == QuestStatus.FINISHED ? finished : clock.getAsLong();
+            final long when = status == QuestStatus.FINISHED ? finished
+                    : reopened == null ? clock.getAsLong() : Math.max(clock.getAsLong(), reopened + 1);
             final QuestCompleted created = models.create(QuestCompleted.class);
             created.setKey(historyKey);
             created.setInstanceKey(QuestProgressKeys.copy(models, item.key));
@@ -109,6 +109,13 @@ public final class QuestCompletionPlanner {
             validateHistory(plan, item, historyKey, created);
             done.onSuccess(new Plan(plan, item, created, true));
         }));
+    }
+
+    /// An open quest that keeps a completion time was unchecked from that completion.
+    /// No schema field is added, so every installed client still reads these models.
+    static Long reopenedFrom(final LiveQuest live) {
+        final Long finished = live.getFinishedAtMillis();
+        return live.getStatus() == QuestStatus.FINISHED || finished == null || finished <= 0 ? null : finished;
     }
 
     private void validateHistory(final ChecklistPlan plan, final ChecklistPlanItem item,
@@ -165,6 +172,20 @@ public final class QuestCompletionPlanner {
         public boolean needsLiveWrite() {
             return liveWrite;
         }
+        /// The unchecked completion this plan supersedes, or null. The adapter requires the command to name it.
+        public Long getReopenedFrom() {
+            return reopenedFrom(item.live);
+        }
+        /// True when a later uncheck, or a completion after one, already superseded this acknowledgment.
+        boolean supersedes(final LiveQuest acknowledged) {
+            final Long stored = item.live.getFinishedAtMillis(), older = acknowledged.getFinishedAtMillis();
+            if (stored == null || older == null) return false;
+            return getReopenedFrom() != null ? older <= stored
+                    : item.live.getStatus() == QuestStatus.FINISHED && older < stored;
+        }
+        ChecklistSnapshot currentSnapshot() {
+            return plan.snapshot();
+        }
         public Plan withAcknowledgedHistory(final QuestCompleted acknowledged) {
             validateHistory(plan, item, history.getKey(), acknowledged);
             return new Plan(plan, item, acknowledged, false);
@@ -185,18 +206,37 @@ public final class QuestCompletionPlanner {
     public static void validateTarget(final ModelService models, final ModelDay day, final ModelKey target) {
         final ModelKey dayKey = QuestProgressKeys.day(models, day);
         final ModelKey key = QuestProgressKeys.copy(models, target);
-        final ModelKey parent = key.getParent();
-        if (!LiveQuest.MODEL_LIVE_QUEST.equals(key.getKind()) || parent == null
-                || !(QuestProgressKeys.same(models, parent, dayKey)
-                || LiveQuest.MODEL_LIVE_QUEST.equals(parent.getKind())
-                && QuestProgressKeys.same(models, parent.getParent(), dayKey))) {
-            throw new IllegalArgumentException("Completion is outside the captured day");
+        rootOf(models, dayKey, key);
+    }
+
+    private static ModelKey rootOf(ModelService models, ModelKey dayKey, ModelKey key) {
+        for (int depth = 0; depth <= ChecklistProjectionService.MAX_DEPTH && key != null; depth++) {
+            if (!LiveQuest.MODEL_LIVE_QUEST.equals(key.getKind())) break;
+            final ModelKey parent = key.getParent();
+            if (QuestProgressKeys.same(models, parent, dayKey)) return key;
+            key = parent;
         }
+        throw new IllegalArgumentException("Completion is outside the captured day");
     }
 
     /// Validate a detached atomic response before transport retry state or rendering can advance.
     public static void validateAcknowledgment(final ModelService models, final ModelDay day, final ModelKey target,
                                               final QuestCompletionResult result) {
+        final boolean uncheck = result.getCommand().isUncheck();
+        validateImages(models, day, target, result, uncheck);
+        if (uncheck && !result.getCommand().getGeneration().equals(result.getLive().getFinishedAtMillis())) {
+            throw new IllegalStateException("Uncheck acknowledged another completion");
+        }
+    }
+
+    /// Stored images behind an old receipt may have moved on: finished, or unchecked since. Both must stay coherent.
+    public static void validateCurrent(final ModelService models, final ModelDay day, final ModelKey target,
+                                       final QuestCompletionResult current) {
+        validateImages(models, day, target, current, reopenedFrom(current.getLive()) != null);
+    }
+
+    private static void validateImages(final ModelService models, final ModelDay day, final ModelKey target,
+                                       final QuestCompletionResult result, final boolean reopened) {
         final ModelKey dayKey = QuestProgressKeys.day(models, day);
         final ModelKey key = QuestProgressKeys.copy(models, target);
         if (!QuestProgressKeys.encoded(models, dayKey).equals(result.getCommand().getDayKey())
@@ -219,7 +259,8 @@ public final class QuestCompletionPlanner {
                 || !QuestProgressKeys.same(models, live.getSourceDefinitionKey(), history.getSourceDefinitionKey())
                 || !QuestProgressKeys.same(models, live.getSourceRuleKey(), history.getSourceRuleKey())
                 || !Objects.equals((long) day.getDayNum(), history.getDayIndex())
-                || live.getStatus() != QuestStatus.FINISHED || live.getFinishedAtMillis() == null
+                || (reopened ? reopenedFrom(live) == null || live.getStatus() != null && live.getStatus() != QuestStatus.ACTIVE
+                        : live.getStatus() != QuestStatus.FINISHED) || live.getFinishedAtMillis() == null
                 || live.getFinishedAtMillis() < 0 || history.getSnapshot() == null
                 || !Objects.equals(live.getFinishedAtMillis(), history.getOccurredAtMillis())) {
             throw new IllegalStateException("Completion acknowledged inconsistent history/live state");
