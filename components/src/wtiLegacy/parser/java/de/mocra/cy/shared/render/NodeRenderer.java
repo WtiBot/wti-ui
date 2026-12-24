@@ -12,7 +12,7 @@ public interface NodeRenderer <In, Out> extends Function<In, Out> {
   /**
    * This method allows you to easily create new renderers via lambdas:
    * NodeRenderer.of(
-   *   (renderer, in)->out
+   *   {@code (renderer, in) -> out}
    * )
    */
   static <I, O> NodeRenderer<I, O> of(NodeRenderer<I, O> lambda) {

@@ -20,7 +20,6 @@ test.java.setSrcDirs([]);
 test.resources.setSrcDirs([]);
 main.java.srcDir("$rootDir/wti-ui/src/implQuest/java")
 test.groovy.srcDir("$rootDir/wti-ui/src/implQuestTest/groovy")
-test.java.srcDir("$rootDir/wti-ui/src/implQuestTest/java")
 
 dependencies {
     api project(path: ":model-implQuest")

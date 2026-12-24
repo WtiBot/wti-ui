@@ -166,7 +166,7 @@
             modules = [
                 <quest
                     requires = {
-                        internal : sample,
+                        internal : "sample:main",
                         project : {
                             ":wti-ui" : implTime,
                             ":wti-ui" : implQuest,

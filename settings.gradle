@@ -36,6 +36,18 @@ buildscript {
     }
 }
 
+// The XApi settings plugin reads StartParameter while generating module repositories.
+def xapiMavenRepoKey = 'xapi.mvn.repo'
+if (rootDir.parentFile == new File('/opt') && !providers.gradleProperty(xapiMavenRepoKey).isPresent()) {
+    gradle.startParameter.projectProperties = new LinkedHashMap(gradle.startParameter.projectProperties) +
+            [(xapiMavenRepoKey): '/opt/xapi/repo']
+    gradle.beforeProject { Project p ->
+        if (!p.hasProperty(xapiMavenRepoKey)) {
+            p.ext.set(xapiMavenRepoKey, '/opt/xapi/repo')
+        }
+    }
+}
+
 apply plugin: 'xapi-settings'
 
 rootProject.name = 'wti-ui'

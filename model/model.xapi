@@ -76,7 +76,7 @@
                         @transitive(test)
                         internal : "main:testTools",
                         @transitive
-                        internal : [ "main:main", "main:time" ],
+                        internal : { main:main, time:impl },
 
                         external : ( libs.xapi.lang.core )
                     }

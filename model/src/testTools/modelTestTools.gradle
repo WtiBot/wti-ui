@@ -19,7 +19,6 @@ main.resources.setSrcDirs([]);
 test.java.setSrcDirs([]);
 test.resources.setSrcDirs([]);
 main.groovy.srcDir("$rootDir/model/src/testTools/groovy")
-main.java.srcDir("$rootDir/model/src/testTools/java")
 main.resources.srcDir("$rootDir/model/src/testTools/resources")
 
 dependencies {

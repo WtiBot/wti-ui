@@ -28,9 +28,8 @@ dependencies {
     implementation project(path: ":model-time")
     implementation project(path: ":model-inventory")
     implementation project(path: ":model-user")
-    testImplementation project(path: ":model-testTools")
+    testImplementation project(path: ":model-implTestTools")
     api project(path: ":model-main")
-    api project(path: ":model-time")
     testImplementation libs.spock
     testImplementation libs.xapi.model.jre
     implementation libs.xapi.lang.core
