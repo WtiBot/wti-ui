@@ -62,9 +62,12 @@ ext.publications.create("xapi", MavenPublication, {
 })
 // GenEnd net.wti.gradle.settings.plugin.XapiSettingsPlugin
 // GenInclude body.end from file://$rootDir/wti-lang-demo/src/gradle/jre/body.end
-tasks.withType(JavaExec).configureEach {
-    JavaExec exe ->
-        exe.jvmArgs "--add-opens=java.base/java.lang.invoke=ALL-UNNAMED"
+tasks.withType(JavaExec).configureEach { JavaExec exe ->
+    final def runtime = exe.javaLauncher
+    exe.jvmArgumentProviders.add({
+        runtime.get().metadata.languageVersion.asInt() >= 9
+                ? ['--add-opens=java.base/java.lang.invoke=ALL-UNNAMED'] : []
+    } as org.gradle.process.CommandLineArgumentProvider)
 }
 
 tasks.register('runWtiLangDemo', JavaExec) {
@@ -72,5 +75,49 @@ tasks.register('runWtiLangDemo', JavaExec) {
     description = 'Launch the standalone WTI-lang LibGDX demo window'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'net.wti.ui.demo.wtilang.jre.WtiLangDemoDesktopLauncher'
+
+    def requestedJava = findProperty('wtiDemoJavaVersion')
+    if (requestedJava != null && !requestedJava.toString().trim().isEmpty()) {
+        javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(Integer.parseInt(requestedJava.toString().trim()))
+        }
+    }
+
+    def exitAfterFrames = findProperty('wtiDemoExitAfterFrames') ?: System.getProperty('wti.demo.exitAfterFrames')
+    if (exitAfterFrames != null && !exitAfterFrames.toString().trim().isEmpty()) {
+        systemProperty 'wti.demo.exitAfterFrames', exitAfterFrames.toString().trim()
+    }
+
+    doFirst {
+        def launcherVersion = javaLauncher.get().metadata.languageVersion.asInt()
+        logger.lifecycle("[wti-lang-demo] javaLauncher=${launcherVersion} (${javaLauncher.get().executablePath.asFile})")
+        def desktopNativeJars = classpath.files.findAll { File f ->
+            f.name.startsWith('gdx-platform') && f.name.contains('natives-desktop') && f.name.endsWith('.jar')
+        }
+        if (desktopNativeJars.isEmpty()) {
+            throw new GradleException('No gdx-platform natives-desktop jar found on runWtiLangDemo classpath.')
+        }
+        def nativeEntries = []
+        desktopNativeJars.each { File jarFile ->
+            logger.lifecycle("[wti-lang-demo] desktopNativesJar=${jarFile} (${jarFile.length()} bytes)")
+            if (jarFile.isFile()) {
+                new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
+                    zip.entries().each { entry ->
+                        def name = entry.name
+                        if (name.endsWith('.so') || name.endsWith('.dll') || name.endsWith('.dylib')) {
+                            nativeEntries.add("${jarFile.name}:${name}")
+                        }
+                    }
+                }
+            }
+        }
+        if (nativeEntries.isEmpty()) {
+            throw new GradleException(
+                    "Resolved desktop natives jar(s) contain no native libraries (.so/.dll/.dylib): " +
+                            desktopNativeJars.collect { "${it} (${it.length()} bytes)" }.join(', ') +
+                            '. Provide a populated com.badlogicgames.gdx:gdx-platform:2.13.2-SNAPSHOT:natives-desktop jar.')
+        }
+        logger.lifecycle("[wti-lang-demo] verified ${nativeEntries.size()} desktop native entries")
+    }
 }
 // Done generating buildfile for :wti-lang-demo at file://$rootDir/wti-lang-demo/src/jre/wti-lang-demoJre.gradle
