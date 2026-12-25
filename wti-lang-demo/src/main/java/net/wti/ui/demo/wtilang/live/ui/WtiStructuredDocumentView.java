@@ -1,5 +1,7 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Stage;
@@ -18,9 +20,9 @@ import net.wti.ui.demo.wtilang.shell.WtiDemoShellTheme;
 
 /// Complete dynamic Scene2D host for the keyboard-first live structured WTI-lang editor.
 ///
-/// Owns the authoritative {@link WtiLiveEditorSession}, recursive {@link WtiStructuredFlowContainer},
-/// stage-anchored non-stealing {@link WtiLinkEditorPopup}, compact status/action bar, and
-/// smooth caret reveal inside the enclosing {@link ScrollPane}.
+/// Owns a single quiet light-paper toolbar row (`Save`, `Undo`, `Redo`, `B`, `I`, `Code`, `Link`),
+/// authoritative {@link WtiLiveEditorSession}, smoothly animated {@link WtiStructuredFlowContainer},
+/// stage-anchored non-stealing {@link WtiLinkEditorPopup}, and post-layout caret scroll reveal.
 public final class WtiStructuredDocumentView extends Table {
 
     /// Host notifications back to the demo split shell (live left-pane source sync, etc.).
@@ -42,7 +44,9 @@ public final class WtiStructuredDocumentView extends Table {
 
     private ScrollPane enclosingScrollPane;
     private long lastStructureEpoch = -1L;
+    private int lastRevealedCaretOffset = -1;
     private String lastPublishedSource;
+    private boolean scrollRevealQueued;
 
     public WtiStructuredDocumentView(
             WtiLinkTargetProvider targetProvider,
@@ -74,9 +78,15 @@ public final class WtiStructuredDocumentView extends Table {
             }
 
             @Override
-            public void onCaretStageMoved(WtiFlowTextBlock.StageAnchor anchor) {
-                revealAnchorInScrollPane(anchor);
-                refreshPopup(session.getSnapshot());
+            public void onMoveToAdjacentBlock(WtiFlowTextBlock fromBlock, int deltaDir, float preferredLocalX) {
+                final WtiFlowTextBlock next = rootFlow.findAdjacentTextBlock(fromBlock, deltaDir);
+                if (next != null) {
+                    next.focusLineAtPreferredX(deltaDir > 0, preferredLocalX);
+                    final Stage stage = getStage();
+                    if (stage != null) {
+                        stage.setKeyboardFocus(next);
+                    }
+                }
             }
         };
 
@@ -88,49 +98,79 @@ public final class WtiStructuredDocumentView extends Table {
             }
         });
 
-        this.saveButton = new TextButton("Save", theme.getButtonStyle());
-        saveButton.addListener(new ClickListener() {
+        this.saveButton = makeToolbarButton("Save", new Runnable() {
             @Override
-            public void clicked(InputEvent event, float x, float y) {
+            public void run() {
                 saveDocument();
             }
         });
-        this.undoButton = new TextButton("Undo", theme.getButtonStyle());
-        undoButton.addListener(new ClickListener() {
+        this.undoButton = makeToolbarButton("Undo", new Runnable() {
             @Override
-            public void clicked(InputEvent event, float x, float y) {
-                session.undo();
+            public void run() {
+                undo();
+            }
+        });
+        this.redoButton = makeToolbarButton("Redo", new Runnable() {
+            @Override
+            public void run() {
+                redo();
+            }
+        });
+        final TextButton boldButton = makeToolbarButton("B", new Runnable() {
+            @Override
+            public void run() {
+                session.wrapSelection("*", "*");
                 focusCaretBlock();
             }
         });
-        this.redoButton = new TextButton("Redo", theme.getButtonStyle());
-        redoButton.addListener(new ClickListener() {
+        final TextButton italicButton = makeToolbarButton("I", new Runnable() {
             @Override
-            public void clicked(InputEvent event, float x, float y) {
-                session.redo();
+            public void run() {
+                session.wrapSelection("_", "_");
+                focusCaretBlock();
+            }
+        });
+        final TextButton codeButton = makeToolbarButton("`", new Runnable() {
+            @Override
+            public void run() {
+                session.wrapSelection("`", "`");
+                focusCaretBlock();
+            }
+        });
+        final TextButton linkButton = makeToolbarButton("[]", new Runnable() {
+            @Override
+            public void run() {
+                session.wrapSelectionAsLink();
                 focusCaretBlock();
             }
         });
 
-        this.statusLabel = new Label("", theme.getStatusStyle());
+        this.statusLabel = new Label("", theme.getDarkStatusStyle());
         this.statusLabel.setEllipsis(true);
         this.statusLabel.setAlignment(Align.left);
 
-        this.diagLabel = new Label("", theme.getWarningStyle());
+        this.diagLabel = new Label("", theme.getDarkWarningStyle());
         this.diagLabel.setEllipsis(true);
         this.diagLabel.setAlignment(Align.right);
 
         final Table toolbar = new Table();
-        toolbar.pad(4f, 6f, 4f, 6f);
+        if (theme.getToolbarBg() != null) {
+            toolbar.setBackground(theme.getToolbarBg());
+        }
+        toolbar.pad(4f, 8f, 4f, 8f);
         toolbar.left();
         toolbar.add(saveButton).padRight(4f);
         toolbar.add(undoButton).padRight(4f);
         toolbar.add(redoButton).padRight(8f);
-        toolbar.add(statusLabel).growX().minWidth(80f).left();
+        toolbar.add(boldButton).padRight(3f);
+        toolbar.add(italicButton).padRight(3f);
+        toolbar.add(codeButton).padRight(3f);
+        toolbar.add(linkButton).padRight(10f);
+        toolbar.add(statusLabel).growX().minWidth(60f).left();
         toolbar.add(diagLabel).right().padLeft(6f);
 
         add(toolbar).growX().row();
-        add(rootFlow).growX().top().left().pad(8f, 12f, 24f, 12f);
+        add(rootFlow).growX().top().left().pad(10f, 14f, 28f, 14f);
 
         session.addListener(new WtiLiveEditorSession.Listener() {
             @Override
@@ -139,6 +179,20 @@ public final class WtiStructuredDocumentView extends Table {
             }
         });
         applySnapshot(session.getSnapshot());
+    }
+
+    private TextButton makeToolbarButton(String label, final Runnable action) {
+        final TextButton btn = new TextButton(label, theme.getLightToolbarButtonStyle());
+        btn.pad(2f, 8f, 2f, 8f);
+        btn.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                if (!btn.isDisabled()) {
+                    action.run();
+                }
+            }
+        });
+        return btn;
     }
 
     public WtiLiveEditorSession getSession() {
@@ -162,6 +216,7 @@ public final class WtiStructuredDocumentView extends Table {
 
     public void loadDocument(String documentId, String sourceText, byte[] diskBytes) {
         lastStructureEpoch = -1L;
+        lastRevealedCaretOffset = -1;
         lastPublishedSource = null;
         session.loadDocument(documentId, sourceText, diskBytes);
     }
@@ -180,6 +235,16 @@ public final class WtiStructuredDocumentView extends Table {
 
     public void saveDocument() {
         session.save(documentStore);
+        focusCaretBlock();
+    }
+
+    public void undo() {
+        session.undo();
+        focusCaretBlock();
+    }
+
+    public void redo() {
+        session.redo();
         focusCaretBlock();
     }
 
@@ -209,18 +274,58 @@ public final class WtiStructuredDocumentView extends Table {
 
         final String dirtyDot = snapshot.isDirty() ? "* " : "";
         statusLabel.setText(dirtyDot + "L" + snapshot.getCaretLine() + ":C" + snapshot.getCaretColumn()
-                + "  |  " + snapshot.getStatusMessage());
+                + "  \u00b7  " + snapshot.getStatusMessage());
         final int diagCount = snapshot.getDiagnostics().size();
-        diagLabel.setText(diagCount == 0 ? "" : diagCount + " issue" + (diagCount == 1 ? "" : "s"));
+        diagLabel.setText(diagCount == 0 ? "" : " " + diagCount + " issue" + (diagCount == 1 ? "" : "s") + " ");
         undoButton.setDisabled(!snapshot.canUndo());
         redoButton.setDisabled(!snapshot.canRedo());
 
+        if (snapshot.getCaretOffset() != lastRevealedCaretOffset) {
+            lastRevealedCaretOffset = snapshot.getCaretOffset();
+            scheduleRevealCaret();
+        }
         refreshPopup(snapshot);
 
         final String src = snapshot.getSource();
         if (hostListener != null && !src.equals(lastPublishedSource)) {
             lastPublishedSource = src;
             hostListener.onSourceChanged(src, snapshot.getStatusMessage());
+        }
+    }
+
+    private void scheduleRevealCaret() {
+        if (enclosingScrollPane == null || scrollRevealQueued) {
+            return;
+        }
+        scrollRevealQueued = true;
+        final Runnable task = new Runnable() {
+            @Override
+            public void run() {
+                scrollRevealQueued = false;
+                final DocumentSnapshot snap = session.getSnapshot();
+                if (snap == null || enclosingScrollPane == null || getStage() == null) {
+                    return;
+                }
+                enclosingScrollPane.validate();
+                final WtiFlowTextBlock block = rootFlow.findTextBlockForOffset(snap.getCaretOffset());
+                if (block == null) {
+                    return;
+                }
+                final WtiFlowTextBlock.StageAnchor anchor = block.getStageAnchorForSourceOffset(snap.getCaretOffset());
+                final Actor content = enclosingScrollPane.getActor();
+                if (content == null) {
+                    return;
+                }
+                final Vector2 local = new Vector2(anchor.x, anchor.y);
+                content.stageToLocalCoordinates(local);
+                final float padY = anchor.lineHeight * 1.5f;
+                enclosingScrollPane.scrollTo(0f, Math.max(0f, local.y - padY), 1f, anchor.lineHeight + padY * 2f);
+            }
+        };
+        if (Gdx.app != null) {
+            Gdx.app.postRunnable(task);
+        } else {
+            task.run();
         }
     }
 
@@ -245,20 +350,5 @@ public final class WtiStructuredDocumentView extends Table {
         }
         final WtiFlowTextBlock.StageAnchor anchor = block.getStageAnchorForSourceOffset(intent.getNodeStart());
         linkPopup.updateIntent(intent, anchor);
-    }
-
-    private void revealAnchorInScrollPane(WtiFlowTextBlock.StageAnchor anchor) {
-        if (enclosingScrollPane == null || anchor == null) {
-            return;
-        }
-        final com.badlogic.gdx.math.Vector2 local = new com.badlogic.gdx.math.Vector2(anchor.x, anchor.y);
-        screenToLocalSafe(enclosingScrollPane.getActor(), local);
-        enclosingScrollPane.scrollTo(0f, Math.max(0f, local.y - anchor.lineHeight * 2f), 10f, anchor.lineHeight * 5f);
-    }
-
-    private static void screenToLocalSafe(Actor widget, com.badlogic.gdx.math.Vector2 stagePos) {
-        if (widget != null && widget.getStage() != null) {
-            widget.stageToLocalCoordinates(stagePos);
-        }
     }
 }

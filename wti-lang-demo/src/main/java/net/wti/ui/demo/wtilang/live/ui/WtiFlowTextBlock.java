@@ -12,6 +12,8 @@ import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Widget;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineLinkSpan;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
+import net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
 import net.wti.ui.demo.wtilang.live.model.WtiParserContextHelper;
 
@@ -46,7 +48,7 @@ public final class WtiFlowTextBlock extends Widget {
 
         void onVisualLineCountChanged(WtiFlowTextBlock block, int visualLineCount);
 
-        void onCaretStageMoved(StageAnchor anchor);
+        void onMoveToAdjacentBlock(WtiFlowTextBlock fromBlock, int deltaDir, float preferredLocalX);
     }
 
     private static final class VisualLine {
@@ -83,6 +85,7 @@ public final class WtiFlowTextBlock extends Widget {
     private int selSourceEnd;
     private boolean showCaret;
     private List<InlineLinkSpan> localLinks = Collections.emptyList();
+    private List<InlineStyleSpan> localStyles = Collections.emptyList();
 
     private float lastMeasureWidth = -1f;
     private List<VisualLine> visualLines = new ArrayList<VisualLine>();
@@ -131,7 +134,8 @@ public final class WtiFlowTextBlock extends Widget {
             int caretOffset,
             int selectionStart,
             int selectionEnd,
-            List<InlineLinkSpan> allLinks) {
+            List<InlineLinkSpan> allLinks,
+            List<InlineStyleSpan> allStyles) {
         final int safeStart = Math.max(0, Math.min(newSourceStart, fullSource.length()));
         final int safeEnd = Math.max(safeStart, Math.min(newSourceEnd, fullSource.length()));
         final String newText = fullSource.substring(safeStart, safeEnd);
@@ -153,6 +157,17 @@ public final class WtiFlowTextBlock extends Widget {
             }
         }
         this.localLinks = filtered;
+
+        final List<InlineStyleSpan> filteredStyles = new ArrayList<InlineStyleSpan>();
+        if (allStyles != null) {
+            for (int i = 0; i < allStyles.size(); i++) {
+                final InlineStyleSpan span = allStyles.get(i);
+                if (span.getStartOffset() < safeEnd && span.getEndOffset() > safeStart) {
+                    filteredStyles.add(span);
+                }
+            }
+        }
+        this.localStyles = filteredStyles;
 
         final boolean textChanged = !newText.equals(this.text);
         this.text = newText;
@@ -259,45 +274,36 @@ public final class WtiFlowTextBlock extends Widget {
             }
         }
 
-        // 2. Subtle link underlines / tint boxes
-        if (!localLinks.isEmpty() && theme.getChipBg() != null) {
-            batch.setColor(1f, 1f, 1f, 0.55f * parentAlpha);
-            for (int l = 0; l < localLinks.size(); l++) {
-                final InlineLinkSpan link = localLinks.get(l);
-                final int ls = Math.max(0, link.getStartOffset() - sourceStart);
-                final int le = Math.min(text.length(), link.getEndOffset() - sourceStart);
-                if (le <= ls) {
-                    continue;
-                }
-                for (int i = 0; i < visualLines.size(); i++) {
-                    final VisualLine line = visualLines.get(i);
-                    final int s = Math.max(ls, line.startRel);
-                    final int e = Math.min(le, line.endRel);
-                    if (e > s) {
-                        final float x0 = baseX + measurePrefix(font, line.startRel, s);
-                        final float x1 = baseX + measurePrefix(font, line.startRel, e);
-                        final float y = topY - (i + 1) * lineHeight;
-                        theme.getChipBg().draw(batch, x0 - 1f, y + 1f, Math.max(2f, x1 - x0 + 2f), lineHeight - 2f);
-                    }
-                }
-            }
-        }
-
-        // 3. Text glyphs (or subtle placeholder when completely empty)
+        // 2. Styled text runs (zero-width-drift syntax tinting + code pills + link underlines)
         batch.setColor(prevColor);
         if (text.isEmpty() && !placeholder.isEmpty()) {
             final Color p = theme.getPlaceholderInk();
             font.setColor(p.r, p.g, p.b, p.a * parentAlpha);
             font.draw(batch, placeholder, baseX, topY - font.getData().descent * 0.25f);
         } else {
-            final Color ink = theme.getTextInk();
-            font.setColor(ink.r, ink.g, ink.b, ink.a * parentAlpha);
+            final WtiStyledRunPainter.WidthMeasurer measurer = new WtiStyledRunPainter.WidthMeasurer() {
+                @Override
+                public float measure(int startRel, int endRel) {
+                    return measurePrefix(font, startRel, endRel);
+                }
+            };
             for (int i = 0; i < visualLines.size(); i++) {
                 final VisualLine line = visualLines.get(i);
                 final float drawY = topY - i * lineHeight;
-                if (!line.displayText.isEmpty()) {
-                    font.draw(batch, line.displayText, baseX, drawY);
-                }
+                WtiStyledRunPainter.drawStyledLine(
+                        batch,
+                        font,
+                        theme,
+                        text,
+                        sourceStart,
+                        line.startRel,
+                        line.endRel,
+                        baseX,
+                        drawY,
+                        lineHeight,
+                        parentAlpha,
+                        localStyles,
+                        measurer);
             }
         }
 
@@ -345,10 +351,43 @@ public final class WtiFlowTextBlock extends Widget {
             @Override
             public boolean keyDown(InputEvent event, int keycode) {
                 final boolean ctrl = isCtrlOrCmdDown();
+                final boolean alt = isAltDown();
                 final boolean shift = isShiftDown();
+
+                // Keyboard-only embed mode switching inside an open Section Editor (Alt+1..4).
+                if (alt && !ctrl) {
+                    if (keycode == Input.Keys.NUM_1) {
+                        return session.changeActiveEmbedVariant(WtiEmbedVariant.SEPARATE_LARGE);
+                    }
+                    if (keycode == Input.Keys.NUM_2) {
+                        return session.changeActiveEmbedVariant(WtiEmbedVariant.SEPARATE_SMALL);
+                    }
+                    if (keycode == Input.Keys.NUM_3) {
+                        return session.changeActiveEmbedVariant(WtiEmbedVariant.INLINE_LARGE);
+                    }
+                    if (keycode == Input.Keys.NUM_4) {
+                        return session.changeActiveEmbedVariant(WtiEmbedVariant.INLINE_SMALL);
+                    }
+                }
 
                 if (ctrl && keycode == Input.Keys.SPACE) {
                     return session.engageLinkPopover(false);
+                }
+                if (ctrl && keycode == Input.Keys.B) {
+                    session.wrapSelection("*", "*");
+                    return true;
+                }
+                if (ctrl && keycode == Input.Keys.I) {
+                    session.wrapSelection("_", "_");
+                    return true;
+                }
+                if (ctrl && keycode == Input.Keys.K) {
+                    session.wrapSelectionAsLink();
+                    return true;
+                }
+                if (ctrl && shift && keycode == Input.Keys.C) {
+                    session.wrapSelection("`", "`");
+                    return true;
                 }
                 if (ctrl && keycode == Input.Keys.S) {
                     if (callbacks != null) {
@@ -362,12 +401,10 @@ public final class WtiFlowTextBlock extends Widget {
                     } else {
                         session.undo();
                     }
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (ctrl && keycode == Input.Keys.Y) {
                     session.redo();
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (ctrl && keycode == Input.Keys.A) {
@@ -379,7 +416,6 @@ public final class WtiFlowTextBlock extends Widget {
                         final String clip = Gdx.app.getClipboard().getContents();
                         if (clip != null && !clip.isEmpty()) {
                             session.paste(clip);
-                            notifyCaretAnchor();
                         }
                     }
                     return true;
@@ -396,62 +432,63 @@ public final class WtiFlowTextBlock extends Widget {
                     if (!sel.isEmpty() && Gdx.app != null && Gdx.app.getClipboard() != null) {
                         Gdx.app.getClipboard().setContents(sel);
                         session.backspace();
-                        notifyCaretAnchor();
                     }
                     return true;
+                }
+
+                // Inline target completion (`[label](query|`): navigate & commit without stealing focus!
+                if (session.isInlineTargetMode()) {
+                    if (keycode == Input.Keys.DOWN) {
+                        return session.stepInlineSuggestion(1);
+                    }
+                    if (keycode == Input.Keys.UP) {
+                        return session.stepInlineSuggestion(-1);
+                    }
+                    if (keycode == Input.Keys.TAB || keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
+                        return session.commitInlineSuggestion();
+                    }
                 }
 
                 if (keycode == Input.Keys.TAB) {
                     return session.engageLinkPopover(true);
                 }
                 if (keycode == Input.Keys.ESCAPE) {
-                    final boolean handled = session.escape();
-                    notifyCaretAnchor();
-                    return handled;
+                    return session.escape();
                 }
                 if (keycode == Input.Keys.BACKSPACE) {
                     session.backspace();
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (keycode == Input.Keys.FORWARD_DEL) {
                     session.deleteForward();
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
                     session.insertNewline();
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (keycode == Input.Keys.LEFT) {
                     session.moveCaret(WtiLiveEditorSession.Direction.LEFT, shift);
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (keycode == Input.Keys.RIGHT) {
                     session.moveCaret(WtiLiveEditorSession.Direction.RIGHT, shift);
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (keycode == Input.Keys.UP) {
                     moveVertical(-1, shift);
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (keycode == Input.Keys.DOWN) {
                     moveVertical(1, shift);
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (keycode == Input.Keys.HOME) {
                     jumpLineEdge(false, shift);
-                    notifyCaretAnchor();
                     return true;
                 }
                 if (keycode == Input.Keys.END) {
                     jumpLineEdge(true, shift);
-                    notifyCaretAnchor();
                     return true;
                 }
                 return false;
@@ -459,7 +496,7 @@ public final class WtiFlowTextBlock extends Widget {
 
             @Override
             public boolean keyTyped(InputEvent event, char character) {
-                if (isCtrlOrCmdDown()) {
+                if (isCtrlOrCmdDown() || isAltDown()) {
                     return false;
                 }
                 if (character == '\t' || character == '\r' || character == '\n'
@@ -470,7 +507,6 @@ public final class WtiFlowTextBlock extends Widget {
                     return false;
                 }
                 session.typeChar(character);
-                notifyCaretAnchor();
                 return true;
             }
         });
@@ -480,25 +516,33 @@ public final class WtiFlowTextBlock extends Widget {
         ensureLayout();
         final int rel = Math.max(0, Math.min(caretSourceOffset - sourceStart, text.length()));
         final int lineIdx = lineIndexForRelOffset(rel);
+        final float targetX = measurePrefix(theme.getBodyFont(), visualLines.get(lineIdx).startRel, rel);
         final int targetLineIdx = lineIdx + deltaLine;
         if (targetLineIdx < 0) {
             session.moveCaret(WtiLiveEditorSession.Direction.UP, extend);
-            if (session.getSnapshot().getCaretOffset() == caretSourceOffset) {
-                session.setCaret(sourceStart, extend);
+            if (session.getSnapshot().getCaretOffset() == caretSourceOffset && callbacks != null) {
+                callbacks.onMoveToAdjacentBlock(this, -1, targetX);
             }
             return;
         }
         if (targetLineIdx >= visualLines.size()) {
             session.moveCaret(WtiLiveEditorSession.Direction.DOWN, extend);
-            if (session.getSnapshot().getCaretOffset() == caretSourceOffset) {
-                session.setCaret(sourceEnd, extend);
+            if (session.getSnapshot().getCaretOffset() == caretSourceOffset && callbacks != null) {
+                callbacks.onMoveToAdjacentBlock(this, 1, targetX);
             }
             return;
         }
-        final float targetX = measurePrefix(theme.getBodyFont(), visualLines.get(lineIdx).startRel, rel);
         final VisualLine dest = visualLines.get(targetLineIdx);
         final int destRel = offsetOnLineForX(dest, targetX);
         session.setCaret(sourceStart + destRel, extend);
+    }
+
+    public void focusLineAtPreferredX(boolean fromTop, float preferredLocalX) {
+        ensureLayout();
+        final int lineIdx = fromTop ? 0 : Math.max(0, visualLines.size() - 1);
+        final VisualLine line = visualLines.get(lineIdx);
+        final int rel = offsetOnLineForX(line, preferredLocalX);
+        session.setCaret(sourceStart + rel, false);
     }
 
     private void jumpLineEdge(boolean end, boolean extend) {
@@ -509,10 +553,7 @@ public final class WtiFlowTextBlock extends Widget {
     }
 
     private void notifyCaretAnchor() {
-        if (callbacks == null) {
-            return;
-        }
-        callbacks.onCaretStageMoved(getStageAnchorForSourceOffset(session.getSnapshot().getCaretOffset()));
+        // Scroll reveal & popover positioning are now driven centrally post-layout by WtiStructuredDocumentView.
     }
 
     private int hitTestOffset(float localX, float localY) {
@@ -682,5 +723,10 @@ public final class WtiFlowTextBlock extends Widget {
     private static boolean isShiftDown() {
         return Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
                 || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT));
+    }
+
+    private static boolean isAltDown() {
+        return Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT)
+                || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT));
     }
 }

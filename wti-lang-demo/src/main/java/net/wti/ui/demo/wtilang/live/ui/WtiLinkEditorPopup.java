@@ -119,14 +119,16 @@ public final class WtiLinkEditorPopup extends Table {
         }
         final boolean engaged = intent.getMode() == LinkIntentMode.POPOVER_ENGAGED;
         this.items = intent.getSuggestions();
-        if (selectedIndex >= items.size()) {
+        if (intent.getMode() == LinkIntentMode.INLINE_TARGET) {
+            selectedIndex = Math.max(0, Math.min(intent.getSelectedSuggestionIndex(), Math.max(0, items.size() - 1)));
+        } else if (selectedIndex >= items.size()) {
             selectedIndex = Math.max(0, items.size() - 1);
         }
 
         if (intent.getMode() == LinkIntentMode.AMBIENT) {
-            headerLabel.setText("[" + intent.getRawLabel() + "]  Keep typing ->{ or prose · Tab / Ctrl+Space for menu");
+            headerLabel.setText("[" + intent.getRawLabel() + "]  Type ->{ or prose · Tab / Ctrl+Space for menu");
         } else if (intent.getMode() == LinkIntentMode.INLINE_TARGET) {
-            headerLabel.setText("[" + intent.getRawLabel() + "](target)  Type target then ) · Tab / Ctrl+Space to pick");
+            headerLabel.setText("[" + intent.getRawLabel() + "](target)  Up/Down select · Enter/Tab commit · ) close");
         } else {
             headerLabel.setText("Link Editor: [" + intent.getRawLabel() + "]  (Up/Down, Enter commit, Esc cancel)");
         }

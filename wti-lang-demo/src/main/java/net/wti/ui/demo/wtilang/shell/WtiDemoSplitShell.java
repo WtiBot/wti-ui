@@ -275,6 +275,20 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 this.documentStoreRef,
                 theme,
                 createEditorHostCallbacks());
+        this.overlay = new WtiDemoSeparateEmbedOverlay(theme, hostListener, new Runnable() {
+            @Override
+            public void run() {
+                if (overlay.isOverlayOpen()) {
+                    lastEventMessage = "Viewing separate embed: " + overlay.getCurrentEmbedLabel();
+                } else {
+                    lastEventMessage = "Closed separate embed overlay";
+                    if (getStage() != null) {
+                        getStage().setScrollFocus(renderedScrollPane);
+                    }
+                }
+                refreshStatusMessage();
+            }
+        });
         this.liveEditorEnabled = useR2;
         this.liveEditorModeButton = new TextButton(useR2 ? "Reader View" : "Live Editor", theme.getButton());
         this.liveEditorModeButton.setVisible(useR2);
@@ -310,20 +324,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         } else {
             this.liveEditorView = null;
         }
-        this.overlay = new WtiDemoSeparateEmbedOverlay(theme, hostListener, new Runnable() {
-            @Override
-            public void run() {
-                if (overlay.isOverlayOpen()) {
-                    lastEventMessage = "Viewing separate embed: " + overlay.getCurrentEmbedLabel();
-                } else {
-                    lastEventMessage = "Closed separate embed overlay";
-                    if (getStage() != null) {
-                        getStage().setScrollFocus(renderedScrollPane);
-                    }
-                }
-                refreshStatusMessage();
-            }
-        });
 
         buildLayout();
         populateSelectBox();
@@ -856,7 +856,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             summary.append(" | ").append(currentRender.getStatusSummary());
         }
         summary.append(" | Inline open: ").append(openInlineEmbedCount);
-        if (overlay.isOverlayOpen()) {
+        if (overlay != null && overlay.isOverlayOpen()) {
             summary.append(" | Overlay: ").append(overlay.getCurrentEmbedLabel());
         }
         statusMessage = summary.toString();
@@ -1026,6 +1026,10 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
     public boolean isLiveEditorEnabled() {
         return liveEditorEnabled && liveEditorView != null;
+    }
+
+    public WtiStructuredDocumentView getLiveEditorView() {
+        return liveEditorView;
     }
 
     public boolean isLiveEditorActor(Actor actor) {

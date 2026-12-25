@@ -1,6 +1,5 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
-import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
@@ -12,16 +11,16 @@ import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.EmbedEntry;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.SliceItem;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /// Diff-and-reuse reconciler composing flowing {@link WtiFlowTextBlock} segments,
-/// collapsed embed chips, and recursively nested {@link WtiSectionEditorBox} containers.
+/// collapsed embed chips, and smoothly animated {@link WtiSectionEditorBox} containers.
 ///
 /// Plain typing updates only existing {@link WtiFlowTextBlock} instances in place with
-/// zero tear-down. Structural children rebuild only when the slice topology changes
-/// (embed create, open, close, variant convert, or tracking fallback).
+/// zero tear-down. Structural children rebuild only when the slice topology changes.
 public final class WtiStructuredFlowContainer extends Table {
 
     private final WtiLiveEditorSession session;
@@ -29,8 +28,9 @@ public final class WtiStructuredFlowContainer extends Table {
     private final WtiFlowTextBlock.BlockCallbacks blockCallbacks;
 
     private final Map<String, WtiFlowTextBlock> textBlocksByKey = new LinkedHashMap<String, WtiFlowTextBlock>();
-    private final Map<Long, WtiSectionEditorBox> sectionBoxesById = new LinkedHashMap<Long, WtiSectionEditorBox>();
+    private final Map<Long, WtiAnimatedCollapseBox> sectionBoxesById = new LinkedHashMap<Long, WtiAnimatedCollapseBox>();
     private String lastSignature = "";
+    private boolean initialized;
 
     public WtiStructuredFlowContainer(
             WtiLiveEditorSession session,
@@ -47,15 +47,16 @@ public final class WtiStructuredFlowContainer extends Table {
         for (WtiFlowTextBlock block : textBlocksByKey.values()) {
             total += block.getVisualLineCount();
         }
-        for (WtiSectionEditorBox box : sectionBoxesById.values()) {
-            total += 2 + box.getBodyContainer().estimateVisualLineCount();
+        for (WtiAnimatedCollapseBox wrapper : sectionBoxesById.values()) {
+            total += 2 + wrapper.getContent().getBodyContainer().estimateVisualLineCount();
         }
         return Math.max(1, total);
     }
 
     public WtiFlowTextBlock findTextBlockForOffset(int sourceOffset) {
-        for (WtiSectionEditorBox box : sectionBoxesById.values()) {
-            final WtiFlowTextBlock nested = box.getBodyContainer().findTextBlockForOffset(sourceOffset);
+        // Search nested open sections first so caret inside an embed body picks the inner block.
+        for (WtiAnimatedCollapseBox wrapper : sectionBoxesById.values()) {
+            final WtiFlowTextBlock nested = wrapper.getContent().getBodyContainer().findTextBlockForOffset(sourceOffset);
             if (nested != null) {
                 return nested;
             }
@@ -69,17 +70,44 @@ public final class WtiStructuredFlowContainer extends Table {
     }
 
     public WtiSectionEditorBox findSectionBox(long embedId) {
-        final WtiSectionEditorBox direct = sectionBoxesById.get(embedId);
+        final WtiAnimatedCollapseBox direct = sectionBoxesById.get(embedId);
         if (direct != null) {
-            return direct;
+            return direct.getContent();
         }
-        for (WtiSectionEditorBox box : sectionBoxesById.values()) {
-            final WtiSectionEditorBox nested = box.getBodyContainer().findSectionBox(embedId);
+        for (WtiAnimatedCollapseBox wrapper : sectionBoxesById.values()) {
+            final WtiSectionEditorBox nested = wrapper.getContent().getBodyContainer().findSectionBox(embedId);
             if (nested != null) {
                 return nested;
             }
         }
         return null;
+    }
+
+    /// Collects all live editable text blocks in visual document reading order.
+    public void collectTextBlocksInOrder(List<WtiFlowTextBlock> out) {
+        final com.badlogic.gdx.utils.SnapshotArray<Actor> children = getChildren();
+        for (int i = 0; i < children.size; i++) {
+            final Actor child = children.get(i);
+            if (child instanceof WtiFlowTextBlock) {
+                out.add((WtiFlowTextBlock) child);
+            } else if (child instanceof WtiAnimatedCollapseBox) {
+                ((WtiAnimatedCollapseBox) child).getContent().getBodyContainer().collectTextBlocksInOrder(out);
+            }
+        }
+    }
+
+    public WtiFlowTextBlock findAdjacentTextBlock(WtiFlowTextBlock current, int deltaDir) {
+        final List<WtiFlowTextBlock> all = new ArrayList<WtiFlowTextBlock>();
+        collectTextBlocksInOrder(all);
+        final int idx = all.indexOf(current);
+        if (idx < 0) {
+            return null;
+        }
+        final int target = idx + deltaDir;
+        if (target < 0 || target >= all.size()) {
+            return null;
+        }
+        return all.get(target);
     }
 
     public void syncBlock(BlockNode block, DocumentSnapshot snapshot, boolean isInsideEmbed) {
@@ -89,8 +117,9 @@ public final class WtiStructuredFlowContainer extends Table {
         final List<SliceItem> slices = block.getSlices();
         final String signature = buildSignature(slices);
         if (!signature.equals(lastSignature)) {
-            rebuildChildren(slices, isInsideEmbed);
+            rebuildChildren(slices, isInsideEmbed, initialized);
             lastSignature = signature;
+            initialized = true;
         }
 
         for (int i = 0; i < slices.size(); i++) {
@@ -105,23 +134,24 @@ public final class WtiStructuredFlowContainer extends Table {
                             snapshot.getCaretOffset(),
                             snapshot.getSelectionStart(),
                             snapshot.getSelectionEnd(),
-                            snapshot.getLinkSpans());
+                            snapshot.getLinkSpans(),
+                            snapshot.getStyleSpans());
                 }
             } else if (slice.getKind() == SliceItem.Kind.EMBED_ANCHOR) {
                 final EmbedEntry entry = slice.getEmbed();
                 if (entry != null && entry.isExpanded()) {
-                    final WtiSectionEditorBox box = sectionBoxesById.get(entry.getEmbedId());
-                    if (box != null) {
-                        box.syncFromEntry(entry, snapshot);
+                    final WtiAnimatedCollapseBox wrapper = sectionBoxesById.get(entry.getEmbedId());
+                    if (wrapper != null) {
+                        wrapper.getContent().syncFromEntry(entry, snapshot);
                     }
                 }
             }
         }
     }
 
-    private void rebuildChildren(List<SliceItem> slices, boolean isInsideEmbed) {
+    private void rebuildChildren(List<SliceItem> slices, boolean isInsideEmbed, boolean animateNewBoxes) {
         final Map<String, WtiFlowTextBlock> keptText = new LinkedHashMap<String, WtiFlowTextBlock>();
-        final Map<Long, WtiSectionEditorBox> keptBoxes = new LinkedHashMap<Long, WtiSectionEditorBox>();
+        final Map<Long, WtiAnimatedCollapseBox> keptBoxes = new LinkedHashMap<Long, WtiAnimatedCollapseBox>();
         clearChildren();
 
         for (int i = 0; i < slices.size(); i++) {
@@ -131,7 +161,7 @@ public final class WtiStructuredFlowContainer extends Table {
                 if (block == null) {
                     block = new WtiFlowTextBlock(slice.getBlockKey(), session, theme, blockCallbacks);
                     if (isInsideEmbed && slices.size() == 1) {
-                        block.setPlaceholder("Type section content... (} exits bottom, { exits top)");
+                        block.setPlaceholder("Type section content...");
                     } else if (!isInsideEmbed && slices.size() == 1) {
                         block.setPlaceholder("Type prose, [label] for link, or [label]->{ for inline section...");
                     }
@@ -144,12 +174,14 @@ public final class WtiStructuredFlowContainer extends Table {
                     continue;
                 }
                 if (entry.isExpanded()) {
-                    WtiSectionEditorBox box = sectionBoxesById.get(entry.getEmbedId());
-                    if (box == null) {
-                        box = new WtiSectionEditorBox(entry.getEmbedId(), session, theme, blockCallbacks);
+                    WtiAnimatedCollapseBox wrapper = sectionBoxesById.get(entry.getEmbedId());
+                    if (wrapper == null) {
+                        final WtiSectionEditorBox box = new WtiSectionEditorBox(
+                                entry.getEmbedId(), session, theme, blockCallbacks);
+                        wrapper = new WtiAnimatedCollapseBox(box, animateNewBoxes);
                     }
-                    keptBoxes.put(entry.getEmbedId(), box);
-                    add(box).growX().minWidth(40f).left().row();
+                    keptBoxes.put(entry.getEmbedId(), wrapper);
+                    add(wrapper).growX().minWidth(40f).left().row();
                 } else {
                     add(buildCollapsedChip(entry)).left().padTop(2f).padBottom(2f).row();
                 }

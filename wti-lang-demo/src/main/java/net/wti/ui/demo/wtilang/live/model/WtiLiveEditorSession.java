@@ -15,12 +15,11 @@ import net.wti.ui.components.wti.doc.WtiDocResult;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.BlockNode;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.DocumentSnapshot;
-import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.EmbedEntry;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineLinkSpan;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.JustExitedSide;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.LinkIntentMode;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.LinkIntentSnapshot;
-import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.SliceItem;
 import net.wti.ui.demo.wtilang.r2.WtiR2DocSource;
 
 import java.io.IOException;
@@ -140,6 +139,7 @@ public final class WtiLiveEditorSession {
     private boolean intentExistingEmbed;
     private long intentEmbedId = -1L;
     private long latestQueryRevision;
+    private int inlineSelectedIndex;
     private List<WtiLinkSuggestion> latestSuggestions = Collections.emptyList();
 
     private DocumentSnapshot currentSnapshot;
@@ -182,6 +182,82 @@ public final class WtiLiveEditorSession {
     public boolean isAmbientLinkIntentActive() {
         return linkIntentMode == LinkIntentMode.AMBIENT
                 || linkIntentMode == LinkIntentMode.INLINE_TARGET;
+    }
+
+    public boolean isInlineTargetMode() {
+        return linkIntentMode == LinkIntentMode.INLINE_TARGET;
+    }
+
+    /// Moves the highlighted suggestion in inline target mode without stealing keyboard focus.
+    public boolean stepInlineSuggestion(int delta) {
+        if (linkIntentMode != LinkIntentMode.INLINE_TARGET || latestSuggestions.isEmpty()) {
+            return false;
+        }
+        inlineSelectedIndex = (inlineSelectedIndex + delta + latestSuggestions.size()) % latestSuggestions.size();
+        publish();
+        return true;
+    }
+
+    /// Commits the highlighted inline target suggestion (closes `)` automatically) as one undo step.
+    public boolean commitInlineSuggestion() {
+        if (linkIntentMode != LinkIntentMode.INLINE_TARGET || latestSuggestions.isEmpty()) {
+            return false;
+        }
+        final int idx = Math.max(0, Math.min(inlineSelectedIndex, latestSuggestions.size() - 1));
+        applyLinkSuggestion(latestSuggestions.get(idx));
+        return true;
+    }
+
+    /// Switches the currently focused Section Editor's variant (`Alt+1..4`) without leaving the body.
+    public boolean changeActiveEmbedVariant(WtiEmbedVariant variant) {
+        final long activeId = activeEmbedId();
+        if (activeId <= 0 || variant == null) {
+            return false;
+        }
+        changeEmbedVariant(activeId, variant);
+        return true;
+    }
+
+    /// Wraps the current selection (or inserts pair with caret inside) with formatting delimiters.
+    public void wrapSelection(String prefix, String suffix) {
+        final String p = prefix == null ? "" : prefix;
+        final String s = suffix == null ? "" : suffix;
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        final String inner = source.substring(selStart, selEnd);
+        final String replacement = p + inner + s;
+        final int newCaret = selStart == selEnd
+                ? selStart + p.length()
+                : selStart + replacement.length();
+        applyEdit(
+                new TextEdit(selStart, selEnd, replacement),
+                newCaret,
+                WtiLiveUndoStack.EditKind.STRUCTURAL,
+                false);
+    }
+
+    /// Wraps the selection as `[label]` (or inserts `[]` with caret inside) and opens ambient link intent.
+    public void wrapSelectionAsLink() {
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        final String inner = source.substring(selStart, selEnd);
+        final String replacement = "[" + inner + "]";
+        final int newCaret = selStart == selEnd
+                ? selStart + 1
+                : selStart + replacement.length();
+        applyEdit(
+                new TextEdit(selStart, selEnd, replacement),
+                newCaret,
+                WtiLiveUndoStack.EditKind.STRUCTURAL,
+                false);
+        if (selStart != selEnd) {
+            final SyntaxNode link = WtiParserContextHelper.findLinkEndingAt(parseResult, caretOffset);
+            if (link != null) {
+                activateLinkIntent(link, LinkIntentMode.AMBIENT, "");
+                statusMessage = "Link created — keep typing ->{ or Tab / Ctrl+Space for options";
+                publish();
+            }
+        }
     }
 
     /// Replaces the session with a freshly loaded document, resetting undo and open state.
@@ -432,7 +508,14 @@ public final class WtiLiveEditorSession {
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
         if (selStart == selEnd) {
-            final SyntaxNode atCaret = WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset);
+            if (linkIntentMode == LinkIntentMode.INLINE_TARGET && !latestSuggestions.isEmpty()) {
+                commitInlineSuggestion();
+                return;
+            }
+            SyntaxNode atCaret = WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset);
+            if (atCaret == null) {
+                atCaret = findCollapsedEmbedAdjacentTo(caretOffset);
+            }
             if (atCaret != null && atCaret.kind() == SyntaxKind.EMBED) {
                 final Long id = idsByEmbed.get(atCaret);
                 if (id != null) {
@@ -441,7 +524,7 @@ public final class WtiLiveEditorSession {
                 }
             }
             if (atCaret != null && atCaret.kind() == SyntaxKind.LINK) {
-                activateLinkIntent(atCaret, LinkIntentMode.POPOVER_ENGAGED, "");
+                activateLinkIntent(atCaret, LinkIntentMode.POPOVER_ENGAGED, extractExistingLinkTarget(atCaret));
                 statusMessage = "Link editor — type to filter, Enter to apply, Esc to cancel";
                 publish();
                 return;
@@ -503,12 +586,32 @@ public final class WtiLiveEditorSession {
             }
         }
         final int deleteFrom = WtiParserContextHelper.stepCodePoint(source, caretOffset, -1);
-        final boolean structural = source.charAt(deleteFrom) == '{' || source.charAt(deleteFrom) == '}';
+        final char deletedChar = source.charAt(deleteFrom);
+        final boolean structural = deletedChar == '{' || deletedChar == '}';
         applyEdit(
                 new TextEdit(deleteFrom, caretOffset, ""),
                 deleteFrom,
                 structural ? WtiLiveUndoStack.EditKind.STRUCTURAL : WtiLiveUndoStack.EditKind.DELETE_RUN,
                 structural);
+        if (linkIntentMode == LinkIntentMode.INLINE_TARGET) {
+            if (deletedChar == '(' || caretOffset <= intentLabelEnd + 1) {
+                linkIntentMode = LinkIntentMode.AMBIENT;
+                intentQueryText = "";
+                intentNodeEnd = Math.min(source.length(), intentLabelEnd + 1);
+                publish();
+            } else {
+                final int qStart = source.indexOf('(', intentLabelEnd);
+                if (qStart >= 0 && qStart < caretOffset) {
+                    intentNodeEnd = caretOffset;
+                    intentQueryText = source.substring(qStart + 1, caretOffset);
+                    issueLinkQuery();
+                    publish();
+                } else {
+                    clearLinkIntent();
+                    publish();
+                }
+            }
+        }
     }
 
     /// Forward delete with UTF-16 surrogate-pair safety.
@@ -594,10 +697,77 @@ public final class WtiLiveEditorSession {
             }
         }
         if (direction == Direction.LEFT) {
+            if (!extendSelection && tryStepAcrossExpandedEmbed(true)) {
+                return;
+            }
             setCaret(WtiParserContextHelper.stepCodePoint(source, caretOffset, -1), extendSelection);
         } else if (direction == Direction.RIGHT) {
+            if (!extendSelection && tryStepAcrossExpandedEmbed(false)) {
+                return;
+            }
             setCaret(WtiParserContextHelper.stepCodePoint(source, caretOffset, 1), extendSelection);
         }
+    }
+
+    private boolean tryStepAcrossExpandedEmbed(boolean movingLeft) {
+        // Step out of active open embed body at start/end edges.
+        final long activeId = activeEmbedId();
+        if (activeId > 0) {
+            final SyntaxNode active = embedsById.get(activeId);
+            final TextSpan body = WtiParserContextHelper.embedBodySpan(active);
+            if (active != null && body != null) {
+                if (movingLeft && caretOffset == body.start()) {
+                    setCaret(active.offset(), false);
+                    return true;
+                }
+                if (!movingLeft && caretOffset == body.end()) {
+                    setCaret(active.endOffset(), false);
+                    return true;
+                }
+            }
+        }
+        // Step into an expanded embed when approaching its outer edge.
+        for (Long id : openEmbedIds) {
+            final SyntaxNode node = embedsById.get(id);
+            final TextSpan body = WtiParserContextHelper.embedBodySpan(node);
+            if (node == null || body == null) {
+                continue;
+            }
+            if (movingLeft && caretOffset == node.endOffset()) {
+                setCaret(body.end(), false);
+                return true;
+            }
+            if (!movingLeft && caretOffset == node.offset()) {
+                setCaret(body.start(), false);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private SyntaxNode findCollapsedEmbedAdjacentTo(int offset) {
+        for (Map.Entry<Long, SyntaxNode> e : embedsById.entrySet()) {
+            if (openEmbedIds.contains(e.getKey())) {
+                continue;
+            }
+            final SyntaxNode node = e.getValue();
+            if (offset >= node.offset() && offset <= node.endOffset()) {
+                return node;
+            }
+        }
+        return null;
+    }
+
+    private static String extractExistingLinkTarget(SyntaxNode linkNode) {
+        if (linkNode == null || linkNode.kind() != SyntaxKind.LINK) {
+            return "";
+        }
+        final SyntaxNode target = linkNode.firstChildNode(SyntaxKind.LINK_TARGET);
+        if (target == null) {
+            return "";
+        }
+        final SyntaxNode label = target.firstChildNode(SyntaxKind.LABEL);
+        return label == null ? "" : label.text();
     }
 
     /// Engages the link editor popover. `Tab` is strictly gated on active ambient intent;
@@ -624,7 +794,7 @@ public final class WtiLiveEditorSession {
         if (node == null) {
             return false;
         }
-        activateLinkIntent(node, LinkIntentMode.POPOVER_ENGAGED, "");
+        activateLinkIntent(node, LinkIntentMode.POPOVER_ENGAGED, extractExistingLinkTarget(node));
         statusMessage = "Link editor — type to filter, Enter to apply, Esc to cancel";
         publish();
         return true;
@@ -1051,6 +1221,7 @@ public final class WtiLiveEditorSession {
         intentQueryText = "";
         intentExistingEmbed = false;
         intentEmbedId = -1L;
+        inlineSelectedIndex = 0;
         latestSuggestions = Collections.emptyList();
     }
 
@@ -1060,6 +1231,7 @@ public final class WtiLiveEditorSession {
             return;
         }
         final long rev = ++latestQueryRevision;
+        inlineSelectedIndex = 0;
         final String label = intentRawLabel;
         final String query = intentQueryText;
         final String docSource = source;
@@ -1136,9 +1308,16 @@ public final class WtiLiveEditorSession {
         final int col = lineIndex.column(clampedCaret) + 1;
 
         final List<Diagnostic> diagnostics = parseResult.diagnostics();
-        final BlockNode rootBlock = buildBlock("root", ROOT_EMBED_ID, 0, source.length(), 0, diagnostics);
-        final List<InlineLinkSpan> linkSpans = new ArrayList<InlineLinkSpan>();
-        collectLinkSpans(parseResult.root(), linkSpans);
+        final BlockNode rootBlock = WtiBlockTreeProjector.buildRoot(
+                parseResult,
+                idsByEmbed,
+                openEmbedIds,
+                activeEmbedId(),
+                justExitedEmbedId,
+                justExitedSide,
+                diagnostics);
+        final List<InlineLinkSpan> linkSpans = WtiBlockTreeProjector.collectLinkSpans(parseResult.root());
+        final List<InlineStyleSpan> styleSpans = WtiBlockTreeProjector.collectStyleSpans(parseResult.root());
 
         final LinkIntentSnapshot intentSnapshot = linkIntentMode == null
                 ? null
@@ -1151,6 +1330,7 @@ public final class WtiLiveEditorSession {
                         intentRawLabel,
                         intentQueryText,
                         latestQueryRevision,
+                        inlineSelectedIndex,
                         intentExistingEmbed,
                         intentEmbedId,
                         latestSuggestions);
@@ -1171,122 +1351,13 @@ public final class WtiLiveEditorSession {
                 justExitedSide,
                 rootBlock,
                 linkSpans,
+                styleSpans,
                 diagnostics,
                 intentSnapshot,
                 statusMessage);
 
         for (int i = 0; i < listeners.size(); i++) {
             listeners.get(i).onSnapshotChanged(this.currentSnapshot);
-        }
-    }
-
-    private BlockNode buildBlock(
-            String blockId,
-            long ownerEmbedId,
-            int rangeStart,
-            int rangeEnd,
-            int depth,
-            List<Diagnostic> diagnostics) {
-        final List<SyntaxNode> directEmbeds = new ArrayList<SyntaxNode>();
-        collectDirectEmbedsInRange(parseResult.root(), rangeStart, rangeEnd, ownerEmbedId, directEmbeds);
-
-        final List<SliceItem> slices = new ArrayList<SliceItem>();
-        int cursor = rangeStart;
-        int textSeg = 0;
-        for (int i = 0; i < directEmbeds.size(); i++) {
-            final SyntaxNode embedNode = directEmbeds.get(i);
-            final int eStart = Math.max(rangeStart, embedNode.offset());
-            final int eEnd = Math.min(rangeEnd, embedNode.endOffset());
-            if (eStart < cursor) {
-                continue;
-            }
-            if (eStart > cursor || textSeg == 0) {
-                slices.add(SliceItem.text(blockId + ":t" + textSeg++, cursor, eStart));
-            }
-            final Long idObj = idsByEmbed.get(embedNode);
-            final long id = idObj == null ? -1L : idObj.longValue();
-            final TextSpan body = WtiParserContextHelper.embedBodySpan(embedNode);
-            final boolean expanded = id > 0 && openEmbedIds.contains(id);
-            final boolean focused = id > 0 && id == activeEmbedId();
-            final boolean exited = id > 0 && id == justExitedEmbedId;
-            final boolean hasDiag = hasDiagnosticInRange(diagnostics, eStart, eEnd);
-            final BlockNode bodyBlock = expanded && body != null
-                    ? buildBlock("embed:" + id + ":body", id, body.start(), body.end(), depth + 1, diagnostics)
-                    : null;
-            slices.add(SliceItem.embed(new EmbedEntry(
-                    id,
-                    depth + 1,
-                    eStart,
-                    eEnd,
-                    body == null ? eEnd : body.start(),
-                    body == null ? eEnd : body.end(),
-                    WtiParserContextHelper.rawLabelText(embedNode),
-                    WtiParserContextHelper.variantOf(embedNode),
-                    embedNode.firstChildToken(SyntaxKind.RBRACE) != null,
-                    expanded,
-                    focused,
-                    exited,
-                    exited ? justExitedSide : null,
-                    hasDiag,
-                    bodyBlock)));
-            cursor = eEnd;
-        }
-        if (cursor < rangeEnd || slices.isEmpty()) {
-            slices.add(SliceItem.text(blockId + ":t" + textSeg, cursor, rangeEnd));
-        }
-        return new BlockNode(blockId, ownerEmbedId, rangeStart, rangeEnd, slices);
-    }
-
-    private void collectDirectEmbedsInRange(
-            SyntaxNode node,
-            int rangeStart,
-            int rangeEnd,
-            long ownerEmbedId,
-            List<SyntaxNode> out) {
-        if (node.kind() == SyntaxKind.EMBED) {
-            final Long id = idsByEmbed.get(node);
-            if (id != null && id.longValue() != ownerEmbedId
-                    && node.offset() >= rangeStart && node.endOffset() <= rangeEnd) {
-                out.add(node);
-                return;
-            }
-        }
-        final List<SyntaxElement> children = node.children();
-        for (int i = 0; i < children.size(); i++) {
-            final SyntaxElement el = children.get(i);
-            if (!(el instanceof SyntaxNode)) {
-                continue;
-            }
-            final SyntaxNode child = (SyntaxNode) el;
-            if (child.endOffset() < rangeStart || child.offset() > rangeEnd) {
-                continue;
-            }
-            collectDirectEmbedsInRange(child, rangeStart, rangeEnd, ownerEmbedId, out);
-        }
-    }
-
-    private static boolean hasDiagnosticInRange(List<Diagnostic> diagnostics, int start, int end) {
-        for (int i = 0; i < diagnostics.size(); i++) {
-            final TextSpan s = diagnostics.get(i).span();
-            if (s.start() < end && s.end() > start) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void collectLinkSpans(SyntaxNode node, List<InlineLinkSpan> out) {
-        if (node.kind() == SyntaxKind.LINK) {
-            final boolean external = node.firstChildToken(SyntaxKind.URL) != null;
-            out.add(new InlineLinkSpan(node.offset(), node.endOffset(), external));
-            return;
-        }
-        final List<SyntaxElement> children = node.children();
-        for (int i = 0; i < children.size(); i++) {
-            final SyntaxElement el = children.get(i);
-            if (el instanceof SyntaxNode) {
-                collectLinkSpans((SyntaxNode) el, out);
-            }
         }
     }
 }

@@ -1,0 +1,153 @@
+package net.wti.ui.demo.wtilang.live.ui;
+
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.g2d.Batch;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
+
+import java.util.List;
+
+/// Zero-width-drift syntax painter for {@link WtiFlowTextBlock}.
+///
+/// Uses the exact same {@link BitmapFont} metrics for every run so caret X/Y positions
+/// and hit-testing remain pixel-exact while tinting links (with crisp 1px underline),
+/// code pills, `@references`, `# headings`, and muted format marks.
+final class WtiStyledRunPainter {
+
+    interface WidthMeasurer {
+        float measure(int startRel, int endRel);
+    }
+
+    private WtiStyledRunPainter() {
+    }
+
+    static void drawStyledLine(
+            Batch batch,
+            BitmapFont font,
+            WtiLiveEditorTheme theme,
+            String fullBlockText,
+            int blockSourceStart,
+            int lineStartRel,
+            int lineEndRel,
+            float baseX,
+            float drawY,
+            float lineHeight,
+            float parentAlpha,
+            List<InlineStyleSpan> localStyles,
+            WidthMeasurer measurer) {
+        if (lineEndRel <= lineStartRel) {
+            return;
+        }
+        if (localStyles == null || localStyles.isEmpty()) {
+            final Color ink = theme.getTextInk();
+            font.setColor(ink.r, ink.g, ink.b, ink.a * parentAlpha);
+            font.draw(batch, stripBareCr(fullBlockText.substring(lineStartRel, lineEndRel)), baseX, drawY);
+            return;
+        }
+
+        // 1. Background pills for code spans first.
+        if (theme.getCodePillBg() != null) {
+            batch.setColor(1f, 1f, 1f, parentAlpha);
+            for (int i = 0; i < localStyles.size(); i++) {
+                final InlineStyleSpan s = localStyles.get(i);
+                if (s.getKind() != InlineStyleSpan.Kind.CODE) {
+                    continue;
+                }
+                final int rs = Math.max(lineStartRel, s.getStartOffset() - blockSourceStart);
+                final int re = Math.min(lineEndRel, s.getEndOffset() - blockSourceStart);
+                if (re > rs) {
+                    final float x0 = baseX + measurer.measure(lineStartRel, rs);
+                    final float x1 = baseX + measurer.measure(lineStartRel, re);
+                    theme.getCodePillBg().draw(batch, x0 - 1f, drawY - lineHeight + 2f, Math.max(2f, x1 - x0 + 2f), lineHeight - 2f);
+                }
+            }
+        }
+
+        // 2. Partition the line into contiguous colored runs without changing glyph spacing.
+        int cursor = lineStartRel;
+        while (cursor < lineEndRel) {
+            final InlineStyleSpan.Kind kind = styleAt(localStyles, blockSourceStart + cursor);
+            int next = cursor + 1;
+            while (next < lineEndRel && styleAt(localStyles, blockSourceStart + next) == kind) {
+                next++;
+            }
+            final float xOffset = measurer.measure(lineStartRel, cursor);
+            final String slice = stripBareCr(fullBlockText.substring(cursor, next));
+            if (!slice.isEmpty()) {
+                final Color c = colorFor(theme, kind);
+                font.setColor(c.r, c.g, c.b, c.a * parentAlpha);
+                font.draw(batch, slice, baseX + xOffset, drawY);
+            }
+            // Crisp 1px underline under links and external URLs.
+            if ((kind == InlineStyleSpan.Kind.LINK || kind == InlineStyleSpan.Kind.EXTERNAL_URL)
+                    && theme.getLinkUnderlineDrawable() != null) {
+                final float x1 = measurer.measure(lineStartRel, next);
+                batch.setColor(1f, 1f, 1f, parentAlpha);
+                theme.getLinkUnderlineDrawable().draw(
+                        batch,
+                        baseX + xOffset,
+                        drawY - lineHeight + 2f,
+                        Math.max(2f, x1 - xOffset),
+                        1.5f);
+            }
+            cursor = next;
+        }
+    }
+
+    private static InlineStyleSpan.Kind styleAt(List<InlineStyleSpan> styles, int sourceOffset) {
+        InlineStyleSpan.Kind best = null;
+        for (int i = 0; i < styles.size(); i++) {
+            final InlineStyleSpan s = styles.get(i);
+            if (sourceOffset >= s.getStartOffset() && sourceOffset < s.getEndOffset()) {
+                if (best == null || priority(s.getKind()) > priority(best)) {
+                    best = s.getKind();
+                }
+            }
+        }
+        return best;
+    }
+
+    private static int priority(InlineStyleSpan.Kind kind) {
+        switch (kind) {
+            case CODE:
+                return 5;
+            case EXTERNAL_URL:
+            case LINK:
+                return 4;
+            case REFERENCE:
+                return 3;
+            case FORMAT_MARK:
+                return 2;
+            case HEADING:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+
+    private static Color colorFor(WtiLiveEditorTheme theme, InlineStyleSpan.Kind kind) {
+        if (kind == null) {
+            return theme.getTextInk();
+        }
+        switch (kind) {
+            case LINK:
+                return theme.getLinkInk();
+            case EXTERNAL_URL:
+                return theme.getExternalLinkInk();
+            case CODE:
+                return theme.getCodeInk();
+            case REFERENCE:
+                return theme.getReferenceInk();
+            case HEADING:
+                return theme.getHeadingInk();
+            case FORMAT_MARK:
+                return theme.getFormatMarkInk();
+            default:
+                return theme.getTextInk();
+        }
+    }
+
+    private static String stripBareCr(String s) {
+        return s.indexOf('\r') >= 0 ? s.replace("\r", "") : s;
+    }
+}

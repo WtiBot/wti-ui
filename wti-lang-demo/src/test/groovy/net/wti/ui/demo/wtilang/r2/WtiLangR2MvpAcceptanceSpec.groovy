@@ -91,6 +91,8 @@ class WtiLangR2MvpAcceptanceSpec extends Specification {
         def store = new FileWtiDocumentStore(tempDir)
         def renderer = new WtiR2DemoRendererAdapter(theme.docStyle)
         def shell = new WtiDemoSplitShell(catalog, renderer, theme, store)
+        assert shell.isLiveEditorEnabled()
+        shell.toggleLiveEditorMode()
         stage.addActor(shell)
         shell.setSize(1280f, 820f)
         shell.validate()

@@ -34,6 +34,7 @@ public final class WtiEditorBlockTree {
         private final String rawLabel;
         private final String queryText;
         private final long queryRevision;
+        private final int selectedSuggestionIndex;
         private final boolean existingEmbed;
         private final long embedId;
         private final List<WtiLinkSuggestion> suggestions;
@@ -47,6 +48,7 @@ public final class WtiEditorBlockTree {
                 String rawLabel,
                 String queryText,
                 long queryRevision,
+                int selectedSuggestionIndex,
                 boolean existingEmbed,
                 long embedId,
                 List<WtiLinkSuggestion> suggestions) {
@@ -58,6 +60,7 @@ public final class WtiEditorBlockTree {
             this.rawLabel = rawLabel == null ? "" : rawLabel;
             this.queryText = queryText == null ? "" : queryText;
             this.queryRevision = queryRevision;
+            this.selectedSuggestionIndex = selectedSuggestionIndex;
             this.existingEmbed = existingEmbed;
             this.embedId = embedId;
             this.suggestions = suggestions == null
@@ -95,6 +98,10 @@ public final class WtiEditorBlockTree {
 
         public long getQueryRevision() {
             return queryRevision;
+        }
+
+        public int getSelectedSuggestionIndex() {
+            return selectedSuggestionIndex;
         }
 
         public boolean isExistingEmbed() {
@@ -353,6 +360,44 @@ public final class WtiEditorBlockTree {
         }
     }
 
+    /// Zero-width-drift visual style span derived from r2 tokens for inline painting.
+    public static final class InlineStyleSpan {
+
+        public enum Kind {
+            LINK,
+            EXTERNAL_URL,
+            CODE,
+            REFERENCE,
+            HEADING,
+            FORMAT_MARK,
+            BOLD,
+            ITALIC,
+            STRIKE
+        }
+
+        private final Kind kind;
+        private final int startOffset;
+        private final int endOffset;
+
+        public InlineStyleSpan(Kind kind, int startOffset, int endOffset) {
+            this.kind = kind;
+            this.startOffset = startOffset;
+            this.endOffset = endOffset;
+        }
+
+        public Kind getKind() {
+            return kind;
+        }
+
+        public int getStartOffset() {
+            return startOffset;
+        }
+
+        public int getEndOffset() {
+            return endOffset;
+        }
+    }
+
     /// Complete immutable snapshot published by {@link WtiLiveEditorSession} after each operation.
     public static final class DocumentSnapshot {
 
@@ -371,6 +416,7 @@ public final class WtiEditorBlockTree {
         private final JustExitedSide justExitedSide;
         private final BlockNode rootBlock;
         private final List<InlineLinkSpan> linkSpans;
+        private final List<InlineStyleSpan> styleSpans;
         private final List<Diagnostic> diagnostics;
         private final LinkIntentSnapshot linkIntent;
         private final String statusMessage;
@@ -391,6 +437,7 @@ public final class WtiEditorBlockTree {
                 JustExitedSide justExitedSide,
                 BlockNode rootBlock,
                 List<InlineLinkSpan> linkSpans,
+                List<InlineStyleSpan> styleSpans,
                 List<Diagnostic> diagnostics,
                 LinkIntentSnapshot linkIntent,
                 String statusMessage) {
@@ -411,6 +458,9 @@ public final class WtiEditorBlockTree {
             this.linkSpans = linkSpans == null
                     ? Collections.<InlineLinkSpan>emptyList()
                     : Collections.unmodifiableList(new ArrayList<InlineLinkSpan>(linkSpans));
+            this.styleSpans = styleSpans == null
+                    ? Collections.<InlineStyleSpan>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<InlineStyleSpan>(styleSpans));
             this.diagnostics = diagnostics == null
                     ? Collections.<Diagnostic>emptyList()
                     : Collections.unmodifiableList(new ArrayList<Diagnostic>(diagnostics));
@@ -488,6 +538,10 @@ public final class WtiEditorBlockTree {
 
         public List<InlineLinkSpan> getLinkSpans() {
             return linkSpans;
+        }
+
+        public List<InlineStyleSpan> getStyleSpans() {
+            return styleSpans;
         }
 
         public List<Diagnostic> getDiagnostics() {

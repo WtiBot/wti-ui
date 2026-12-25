@@ -94,8 +94,8 @@ public final class WtiSectionEditorBox extends Table {
             radioStrip.add(btn).padRight(2f);
         }
 
-        final TextButton closeButton = new TextButton("x", theme.getInactiveChipStyle());
-        closeButton.pad(1f, 6f, 1f, 6f);
+        final TextButton closeButton = new TextButton("x", theme.getCloseChipStyle());
+        closeButton.pad(1f, 7f, 1f, 7f);
         closeButton.addListener(new ClickListener() {
             @Override
             public void clicked(InputEvent event, float x, float y) {
@@ -103,7 +103,8 @@ public final class WtiSectionEditorBox extends Table {
             }
         });
 
-        header.add(titleLabel).growX().minWidth(40f).left().padRight(6f);
+        // Quiet header: generous room for the embed name + compact radio chips + close button.
+        header.add(titleLabel).growX().minWidth(80f).left().padRight(8f);
         header.add(radioStrip).right().padRight(6f);
         header.add(exitHintLabel).right().padRight(6f);
         header.add(closeButton).right();
@@ -148,12 +149,12 @@ public final class WtiSectionEditorBox extends Table {
 
         if (entry.isJustExited()) {
             exitHintLabel.setText(entry.getJustExitedSide() == JustExitedSide.BEFORE_TOP
-                    ? "Right/Down re-enter · type collapses"
-                    : "Left/Up re-enter · type collapses");
+                    ? "Down re-enter"
+                    : "Up re-enter");
         } else if (entry.hasDiagnostics()) {
-            exitHintLabel.setText("draft issue");
+            exitHintLabel.setText("issue");
         } else {
-            exitHintLabel.setText("{ top · } bottom");
+            exitHintLabel.setText("");
         }
 
         final Drawable border;

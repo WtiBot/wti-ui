@@ -7,28 +7,35 @@ import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane.ScrollPaneStyle;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton.TextButtonStyle;
 import com.badlogic.gdx.scenes.scene2d.ui.TextField.TextFieldStyle;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
+import com.badlogic.gdx.scenes.scene2d.utils.SpriteDrawable;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import net.wti.ui.demo.wtilang.shell.WtiDemoShellTheme;
 
-/// Lightweight visual style adapter for the live structured editor surface.
+/// Visual style adapter for the live structured editor surface.
 ///
-/// Reuses drawables and fonts already owned by {@link WtiDemoShellTheme} so no extra
-/// GPU textures are allocated.
+/// Properly tints BOTH {@link TextureRegionDrawable} AND {@link SpriteDrawable} (which
+/// LibGDX returns from {@code TextureRegionDrawable.tint(Color)} in {@link WtiDemoShellTheme})
+/// so light-paper surfaces, section headers, radio chips, status bars, and syntax pills
+/// always render with paired high-contrast ink — zero extra GPU textures allocated.
 public final class WtiLiveEditorTheme {
 
     private final BitmapFont bodyFont;
     private final BitmapFont chromeFont;
     private final LabelStyle uiStyle;
     private final LabelStyle mutedStyle;
-    private final LabelStyle statusStyle;
-    private final LabelStyle warningStyle;
+    private final LabelStyle darkStatusStyle;
+    private final LabelStyle darkMutedStyle;
+    private final LabelStyle darkWarningStyle;
     private final TextButtonStyle buttonStyle;
+    private final TextButtonStyle lightToolbarButtonStyle;
     private final TextButtonStyle activeChipStyle;
     private final TextButtonStyle inactiveChipStyle;
+    private final TextButtonStyle closeChipStyle;
     private final TextFieldStyle fieldStyle;
     private final ScrollPaneStyle scrollPaneStyle;
 
     private final Drawable paperBg;
+    private final Drawable toolbarBg;
     private final Drawable sectionBodyBg;
     private final Drawable sectionHeaderBg;
     private final Drawable borderFocused;
@@ -40,9 +47,16 @@ public final class WtiLiveEditorTheme {
     private final Drawable caretDrawable;
     private final Drawable selectionDrawable;
     private final Drawable chipBg;
+    private final Drawable codePillBg;
+    private final Drawable linkUnderlineDrawable;
+
     private final Color textInk;
     private final Color linkInk;
     private final Color externalLinkInk;
+    private final Color codeInk;
+    private final Color referenceInk;
+    private final Color headingInk;
+    private final Color formatMarkInk;
     private final Color placeholderInk;
 
     public WtiLiveEditorTheme(WtiDemoShellTheme shellTheme) {
@@ -53,57 +67,96 @@ public final class WtiLiveEditorTheme {
         this.fieldStyle = shellTheme.getEditorField();
         this.paperBg = shellTheme.getPaper();
 
-        final TextureRegionDrawable base = findBaseWhite(shellTheme);
-        this.sectionBodyBg = tintOrFallback(base, new Color(0.93f, 0.94f, 0.96f, 1f), shellTheme.getPaper());
-        this.sectionHeaderBg = tintOrFallback(base, new Color(0.86f, 0.89f, 0.94f, 1f), shellTheme.getBar());
-        this.borderFocused = tintOrFallback(base, new Color(0.18f, 0.45f, 0.82f, 1f), shellTheme.getDivider());
-        this.borderJustExited = tintOrFallback(base, new Color(0.68f, 0.56f, 0.16f, 1f), shellTheme.getDivider());
-        this.borderMalformed = tintOrFallback(base, new Color(0.76f, 0.24f, 0.24f, 1f), shellTheme.getDivider());
-        this.closeRule = tintOrFallback(base, new Color(0.58f, 0.63f, 0.72f, 1f), shellTheme.getDivider());
-        this.popupBg = tintOrFallback(base, new Color(0.12f, 0.15f, 0.20f, 0.98f), shellTheme.getBar());
-        this.popupRowSelectedBg = tintOrFallback(base, new Color(0.20f, 0.42f, 0.72f, 1f), shellTheme.getDivider());
-        this.caretDrawable = tintOrFallback(base, new Color(0.10f, 0.28f, 0.62f, 1f), shellTheme.getDivider());
-        this.selectionDrawable = tintOrFallback(base, new Color(0.25f, 0.52f, 0.88f, 0.30f), shellTheme.getDivider());
-        this.chipBg = tintOrFallback(base, new Color(0.82f, 0.88f, 0.96f, 1f), shellTheme.getBar());
+        final Drawable base = findTintableBase(shellTheme);
 
-        this.textInk = new Color(0.10f, 0.12f, 0.16f, 1f);
-        this.linkInk = new Color(0.10f, 0.36f, 0.72f, 1f);
-        this.externalLinkInk = new Color(0.08f, 0.48f, 0.36f, 1f);
-        this.placeholderInk = new Color(0.45f, 0.50f, 0.58f, 1f);
+        // Soft light-paper palette (zero dark-on-dark fallback mismatch).
+        this.toolbarBg = tintOrFallback(base, new Color(0.92f, 0.93f, 0.95f, 1f), shellTheme.getPaper());
+        this.sectionBodyBg = tintOrFallback(base, new Color(0.95f, 0.96f, 0.98f, 1f), shellTheme.getPaper());
+        this.sectionHeaderBg = tintOrFallback(base, new Color(0.87f, 0.90f, 0.95f, 1f), shellTheme.getPaper());
+        this.borderFocused = tintOrFallback(base, new Color(0.16f, 0.44f, 0.84f, 1f), shellTheme.getDivider());
+        this.borderJustExited = tintOrFallback(base, new Color(0.76f, 0.58f, 0.12f, 1f), shellTheme.getDivider());
+        this.borderMalformed = tintOrFallback(base, new Color(0.78f, 0.24f, 0.24f, 1f), shellTheme.getDivider());
+        this.closeRule = tintOrFallback(base, new Color(0.64f, 0.69f, 0.77f, 1f), shellTheme.getDivider());
+        this.popupBg = tintOrFallback(base, new Color(0.12f, 0.15f, 0.21f, 0.98f), shellTheme.getBar());
+        this.popupRowSelectedBg = tintOrFallback(base, new Color(0.20f, 0.44f, 0.76f, 1f), shellTheme.getDivider());
+        this.caretDrawable = tintOrFallback(base, new Color(0.10f, 0.30f, 0.68f, 1f), shellTheme.getDivider());
+        this.selectionDrawable = tintOrFallback(base, new Color(0.22f, 0.50f, 0.88f, 0.28f), shellTheme.getDivider());
+        this.chipBg = tintOrFallback(base, new Color(0.84f, 0.89f, 0.96f, 1f), shellTheme.getPaper());
+        this.codePillBg = tintOrFallback(base, new Color(0.88f, 0.90f, 0.93f, 1f), shellTheme.getPaper());
+        this.linkUnderlineDrawable = tintOrFallback(base, new Color(0.14f, 0.40f, 0.78f, 0.80f), shellTheme.getDivider());
 
-        this.uiStyle = new LabelStyle(chromeFont, new Color(0.90f, 0.93f, 0.98f, 1f));
-        this.mutedStyle = new LabelStyle(chromeFont, new Color(0.65f, 0.71f, 0.80f, 1f));
-        this.statusStyle = shellTheme.getStatus();
-        this.warningStyle = shellTheme.getWarning();
+        this.textInk = new Color(0.11f, 0.13f, 0.18f, 1f);
+        this.linkInk = new Color(0.09f, 0.35f, 0.72f, 1f);
+        this.externalLinkInk = new Color(0.07f, 0.47f, 0.34f, 1f);
+        this.codeInk = new Color(0.22f, 0.24f, 0.30f, 1f);
+        this.referenceInk = new Color(0.36f, 0.24f, 0.64f, 1f);
+        this.headingInk = new Color(0.08f, 0.20f, 0.42f, 1f);
+        this.formatMarkInk = new Color(0.50f, 0.55f, 0.63f, 1f);
+        this.placeholderInk = new Color(0.46f, 0.51f, 0.59f, 1f);
 
-        this.activeChipStyle = new TextButtonStyle(shellTheme.getButton());
+        // Light ink for dark popover rows.
+        this.uiStyle = new LabelStyle(chromeFont, new Color(0.92f, 0.95f, 0.99f, 1f));
+        this.mutedStyle = new LabelStyle(chromeFont, new Color(0.68f, 0.74f, 0.83f, 1f));
+
+        // High-contrast dark ink for light-paper toolbar & status bar.
+        this.darkStatusStyle = new LabelStyle(chromeFont, new Color(0.16f, 0.22f, 0.32f, 1f));
+        this.darkMutedStyle = new LabelStyle(chromeFont, new Color(0.36f, 0.42f, 0.52f, 1f));
+        final Drawable warnBg = tintOrFallback(base, new Color(0.99f, 0.91f, 0.78f, 1f), shellTheme.getPaper());
+        this.darkWarningStyle = new LabelStyle(chromeFont, new Color(0.56f, 0.24f, 0.08f, 1f));
+        this.darkWarningStyle.background = warnBg;
+
+        this.lightToolbarButtonStyle = new TextButtonStyle();
+        this.lightToolbarButtonStyle.font = chromeFont;
+        this.lightToolbarButtonStyle.fontColor = new Color(0.15f, 0.20f, 0.29f, 1f);
+        this.lightToolbarButtonStyle.disabledFontColor = new Color(0.56f, 0.60f, 0.66f, 1f);
+        this.lightToolbarButtonStyle.up = tintOrFallback(base, new Color(0.86f, 0.88f, 0.92f, 1f), shellTheme.getPaper());
+        this.lightToolbarButtonStyle.over = tintOrFallback(base, new Color(0.79f, 0.84f, 0.91f, 1f), shellTheme.getPaper());
+        this.lightToolbarButtonStyle.down = tintOrFallback(base, new Color(0.72f, 0.79f, 0.89f, 1f), shellTheme.getPaper());
+
+        this.activeChipStyle = new TextButtonStyle();
         this.activeChipStyle.font = chromeFont;
-        this.activeChipStyle.fontColor = new Color(0.96f, 0.98f, 1.00f, 1f);
-        this.activeChipStyle.up = tintOrFallback(base, new Color(0.18f, 0.45f, 0.82f, 1f), shellTheme.getButton().up);
+        this.activeChipStyle.fontColor = new Color(0.98f, 0.99f, 1.00f, 1f);
+        this.activeChipStyle.up = tintOrFallback(base, new Color(0.16f, 0.44f, 0.84f, 1f), shellTheme.getDivider());
         this.activeChipStyle.over = this.activeChipStyle.up;
         this.activeChipStyle.down = this.activeChipStyle.up;
 
-        this.inactiveChipStyle = new TextButtonStyle(shellTheme.getButton());
+        this.inactiveChipStyle = new TextButtonStyle();
         this.inactiveChipStyle.font = chromeFont;
-        this.inactiveChipStyle.fontColor = new Color(0.20f, 0.25f, 0.33f, 1f);
-        this.inactiveChipStyle.up = tintOrFallback(base, new Color(0.91f, 0.93f, 0.97f, 1f), shellTheme.getButton().up);
-        this.inactiveChipStyle.over = tintOrFallback(base, new Color(0.84f, 0.89f, 0.96f, 1f), shellTheme.getButton().over);
+        this.inactiveChipStyle.fontColor = new Color(0.20f, 0.26f, 0.36f, 1f);
+        this.inactiveChipStyle.up = tintOrFallback(base, new Color(0.93f, 0.95f, 0.98f, 1f), shellTheme.getPaper());
+        this.inactiveChipStyle.over = tintOrFallback(base, new Color(0.82f, 0.87f, 0.95f, 1f), shellTheme.getPaper());
         this.inactiveChipStyle.down = this.inactiveChipStyle.over;
+
+        this.closeChipStyle = new TextButtonStyle();
+        this.closeChipStyle.font = chromeFont;
+        this.closeChipStyle.fontColor = new Color(0.32f, 0.20f, 0.22f, 1f);
+        this.closeChipStyle.up = tintOrFallback(base, new Color(0.92f, 0.90f, 0.92f, 1f), shellTheme.getPaper());
+        this.closeChipStyle.over = tintOrFallback(base, new Color(0.92f, 0.78f, 0.78f, 1f), shellTheme.getPaper());
+        this.closeChipStyle.down = this.closeChipStyle.over;
     }
 
-    private static TextureRegionDrawable findBaseWhite(WtiDemoShellTheme shellTheme) {
-        if (shellTheme.getPaper() instanceof TextureRegionDrawable) {
-            return (TextureRegionDrawable) shellTheme.getPaper();
-        }
-        if (shellTheme.getDivider() instanceof TextureRegionDrawable) {
-            return (TextureRegionDrawable) shellTheme.getDivider();
+    private static Drawable findTintableBase(WtiDemoShellTheme shellTheme) {
+        final Drawable[] candidates = new Drawable[]{
+                shellTheme.getPaper(),
+                shellTheme.getDivider(),
+                shellTheme.getBar(),
+                shellTheme.getPanel()
+        };
+        for (int i = 0; i < candidates.length; i++) {
+            if (candidates[i] instanceof TextureRegionDrawable
+                    || candidates[i] instanceof SpriteDrawable) {
+                return candidates[i];
+            }
         }
         return null;
     }
 
-    private static Drawable tintOrFallback(TextureRegionDrawable base, Color color, Drawable fallback) {
-        if (base != null) {
-            return base.tint(color);
+    private static Drawable tintOrFallback(Drawable base, Color color, Drawable fallback) {
+        if (base instanceof TextureRegionDrawable) {
+            return ((TextureRegionDrawable) base).tint(color);
+        }
+        if (base instanceof SpriteDrawable) {
+            return ((SpriteDrawable) base).tint(color);
         }
         return fallback;
     }
@@ -124,16 +177,24 @@ public final class WtiLiveEditorTheme {
         return mutedStyle;
     }
 
-    public LabelStyle getStatusStyle() {
-        return statusStyle;
+    public LabelStyle getDarkStatusStyle() {
+        return darkStatusStyle;
     }
 
-    public LabelStyle getWarningStyle() {
-        return warningStyle;
+    public LabelStyle getDarkMutedStyle() {
+        return darkMutedStyle;
+    }
+
+    public LabelStyle getDarkWarningStyle() {
+        return darkWarningStyle;
     }
 
     public TextButtonStyle getButtonStyle() {
         return buttonStyle;
+    }
+
+    public TextButtonStyle getLightToolbarButtonStyle() {
+        return lightToolbarButtonStyle;
     }
 
     public TextButtonStyle getActiveChipStyle() {
@@ -142,6 +203,10 @@ public final class WtiLiveEditorTheme {
 
     public TextButtonStyle getInactiveChipStyle() {
         return inactiveChipStyle;
+    }
+
+    public TextButtonStyle getCloseChipStyle() {
+        return closeChipStyle;
     }
 
     public TextFieldStyle getFieldStyle() {
@@ -154,6 +219,10 @@ public final class WtiLiveEditorTheme {
 
     public Drawable getPaperBg() {
         return paperBg;
+    }
+
+    public Drawable getToolbarBg() {
+        return toolbarBg;
     }
 
     public Drawable getSectionBodyBg() {
@@ -200,6 +269,14 @@ public final class WtiLiveEditorTheme {
         return chipBg;
     }
 
+    public Drawable getCodePillBg() {
+        return codePillBg;
+    }
+
+    public Drawable getLinkUnderlineDrawable() {
+        return linkUnderlineDrawable;
+    }
+
     public Color getTextInk() {
         return textInk;
     }
@@ -210,6 +287,22 @@ public final class WtiLiveEditorTheme {
 
     public Color getExternalLinkInk() {
         return externalLinkInk;
+    }
+
+    public Color getCodeInk() {
+        return codeInk;
+    }
+
+    public Color getReferenceInk() {
+        return referenceInk;
+    }
+
+    public Color getHeadingInk() {
+        return headingInk;
+    }
+
+    public Color getFormatMarkInk() {
+        return formatMarkInk;
     }
 
     public Color getPlaceholderInk() {
