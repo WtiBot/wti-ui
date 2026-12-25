@@ -479,6 +479,122 @@ public final class WtiLiveEditorSession {
         return WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset) != null;
     }
 
+    /// Renames an embed's label text atomically, leaving delimiters, arrow, and body untouched.
+    public boolean renameEmbedLabel(long embedId, String newRawLabel) {
+        if (newRawLabel == null) {
+            return false;
+        }
+        final String trimmed = newRawLabel.replace("\r", "").replace("\n", "").trim();
+        if (trimmed.isEmpty()) {
+            statusMessage = "Section label cannot be empty";
+            publish();
+            return false;
+        }
+        final SyntaxNode embedNode = embedsById.get(embedId);
+        final TextSpan labelSpan = WtiParserContextHelper.labelSpan(embedNode);
+        if (embedNode == null || labelSpan == null) {
+            return false;
+        }
+        final String current = source.substring(labelSpan.start(), labelSpan.end());
+        if (current.equals(trimmed)) {
+            return false;
+        }
+        final int delta = trimmed.length() - (labelSpan.end() - labelSpan.start());
+        final int newCaret = caretOffset <= labelSpan.start()
+                ? caretOffset
+                : Math.max(labelSpan.start() + trimmed.length(), caretOffset + delta);
+        undoStack.recordBeforeEdit(captureUndoFrame(WtiLiveUndoStack.EditKind.STRUCTURAL),
+                WtiLiveUndoStack.EditKind.STRUCTURAL, embedId);
+        applySpliceAndReparse(new TextEdit(labelSpan.start(), labelSpan.end(), trimmed), newCaret, true);
+        statusMessage = "Renamed section to " + trimmed;
+        bumpStructureAndPublish();
+        return true;
+    }
+
+    public List<WtiTextSearcher.MatchSpan> findMatches(String query, boolean caseSensitive) {
+        return WtiTextSearcher.findAll(source, query, caseSensitive);
+    }
+
+    /// Selects `[start, end)` and auto-expands any collapsed enclosing embeds so the match is visible.
+    public void jumpToMatch(int start, int end) {
+        final int safeStart = WtiParserContextHelper.clampToCodePointBoundary(source, start, true);
+        final int safeEnd = WtiParserContextHelper.clampToCodePointBoundary(source, end, false);
+        boolean expandedAny = false;
+        if (!source.isEmpty()) {
+            final int probe = Math.max(0, Math.min(safeStart, source.length() - 1));
+            final List<SyntaxNode> ancestors = parseResult.root().ancestorsAtOrEnd(probe);
+            for (int i = 0; i < ancestors.size(); i++) {
+                final SyntaxNode n = ancestors.get(i);
+                if (n.kind() == SyntaxKind.EMBED) {
+                    final Long id = idsByEmbed.get(n);
+                    if (id != null && openEmbedIds.add(id)) {
+                        expandedAny = true;
+                    }
+                }
+            }
+        }
+        this.selectionAnchor = safeStart;
+        this.caretOffset = safeEnd;
+        this.justExitedEmbedId = -1L;
+        this.justExitedSide = null;
+        undoStack.breakCoalescing();
+        syncFocusStackWithCaret();
+        clearLinkIntent();
+        if (expandedAny) {
+            bumpStructureAndPublish();
+        } else {
+            publish();
+        }
+    }
+
+    /// Replaces the currently selected match if it equals `query` and returns true.
+    public boolean replaceSelectionIfMatches(String query, String replacement, boolean caseSensitive) {
+        if (query == null || query.isEmpty()) {
+            return false;
+        }
+        final int s = Math.min(caretOffset, selectionAnchor);
+        final int e = Math.max(caretOffset, selectionAnchor);
+        if (s == e) {
+            return false;
+        }
+        final String selected = source.substring(s, e);
+        final boolean matches = caseSensitive ? selected.equals(query) : selected.equalsIgnoreCase(query);
+        if (!matches) {
+            return false;
+        }
+        final String rep = replacement == null ? "" : replacement;
+        applyEdit(new TextEdit(s, e, rep), s + rep.length(), WtiLiveUndoStack.EditKind.STRUCTURAL, true);
+        statusMessage = "Replaced 1 match";
+        publish();
+        return true;
+    }
+
+    /// Replaces all non-overlapping matches in a single atomic undoable edit.
+    public int replaceAllMatches(String query, String replacement, boolean caseSensitive) {
+        final List<WtiTextSearcher.MatchSpan> matches = WtiTextSearcher.findAll(source, query, caseSensitive);
+        if (matches.isEmpty()) {
+            return 0;
+        }
+        final String rep = replacement == null ? "" : replacement;
+        final StringBuilder sb = new StringBuilder(source.length() + matches.size() * rep.length());
+        int cursor = 0;
+        for (int i = 0; i < matches.size(); i++) {
+            final WtiTextSearcher.MatchSpan m = matches.get(i);
+            sb.append(source, cursor, m.getStart());
+            sb.append(rep);
+            cursor = m.getEnd();
+        }
+        sb.append(source, cursor, source.length());
+        final String updated = sb.toString();
+        undoStack.recordBeforeEdit(captureUndoFrame(WtiLiveUndoStack.EditKind.STRUCTURAL),
+                WtiLiveUndoStack.EditKind.STRUCTURAL, activeEmbedId());
+        applySpliceAndReparse(new TextEdit(0, source.length(), updated),
+                Math.min(caretOffset, updated.length()), true);
+        statusMessage = "Replaced " + matches.size() + " match" + (matches.size() == 1 ? "" : "es");
+        bumpStructureAndPublish();
+        return matches.size();
+    }
+
     public String getSelectedText() {
         final int start = Math.min(caretOffset, selectionAnchor);
         final int end = Math.max(caretOffset, selectionAnchor);

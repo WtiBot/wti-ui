@@ -252,24 +252,25 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
                     return true;
                 }
             }
-            if (shell.isLiveEditorEnabled() && !isEditingText() && shell.getLiveEditorView() != null) {
+            if (shell.isLiveEditorEnabled() && !isEditingText() && shell.getWorkspaceHost() != null) {
                 final boolean shiftDown = Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
                         || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT));
                 if (keycode == Input.Keys.S) {
-                    shell.getLiveEditorView().saveDocument();
-                    return true;
+                    return shell.getWorkspaceHost().saveActive();
                 }
                 if (keycode == Input.Keys.Z) {
-                    if (shiftDown) {
-                        shell.getLiveEditorView().redo();
-                    } else {
-                        shell.getLiveEditorView().undo();
-                    }
-                    return true;
+                    return shiftDown
+                            ? shell.getWorkspaceHost().redoActive()
+                            : shell.getWorkspaceHost().undoActive();
                 }
                 if (keycode == Input.Keys.Y) {
-                    shell.getLiveEditorView().redo();
-                    return true;
+                    return shell.getWorkspaceHost().redoActive();
+                }
+                if (keycode == Input.Keys.F) {
+                    return shell.getWorkspaceHost().openFindInActive(false);
+                }
+                if (keycode == Input.Keys.H) {
+                    return shell.getWorkspaceHost().openFindInActive(true);
                 }
             }
         }

@@ -36,6 +36,10 @@ import net.wti.ui.demo.wtilang.editor.WtiRegionLocator;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorBridge;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorPanel;
 import net.wti.ui.demo.wtilang.live.model.InMemoryWtiLinkTargetProvider;
+import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
+import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
+import net.wti.ui.demo.wtilang.live.ui.WtiEditorWorkspaceHost;
+import net.wti.ui.demo.wtilang.live.ui.WtiMultiPanelBoardView;
 import net.wti.ui.demo.wtilang.live.ui.WtiStructuredDocumentView;
 import net.wti.ui.demo.wtilang.r2.WtiR2DemoRendererAdapter;
 import net.wti.ui.demo.wtilang.r2.WtiR2DocSource;
@@ -106,7 +110,11 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final WtiDemoInteractionListener hostListener;
     private final WtiScopedEditorBridge editorBridge;
     private final WtiDocumentStore documentStoreRef;
+    private final WtiEditorWorkspaceHost workspaceHost;
     private final WtiStructuredDocumentView liveEditorView;
+    private final WtiMultiPanelBoardView multiPanelView;
+    private final WtiDirtySwitchBanner dirtySwitchBanner;
+    private final TextButton multiPanelModeButton;
     private final TextButton detailsToggleButton;
     private final TextButton sourceToggleButton;
     private Table metadataSlot;
@@ -116,6 +124,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private Table splitDividerRef;
     private Table rightPaneRef;
     private boolean liveEditorEnabled;
+    private boolean multiPanelEnabled;
     private boolean detailsVisible;
     private boolean sourcePaneVisible = true;
 
@@ -323,15 +332,57 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 toggleLiveEditorMode();
             }
         });
+        this.multiPanelModeButton = new TextButton("Multi-Panel", theme.getButton());
+        this.multiPanelModeButton.setVisible(useR2);
+        this.multiPanelModeButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleMultiPanelMode();
+            }
+        });
+        this.dirtySwitchBanner = new WtiDirtySwitchBanner(theme, new WtiDirtySwitchBanner.Callbacks() {
+            @Override
+            public void onSaveAndSwitch(int targetIndex) {
+                if (liveEditorView != null) {
+                    final WtiLiveEditorSession.SaveResult res = liveEditorView.getSession().save(documentStoreRef);
+                    if (!res.isSaved()) {
+                        lastEventMessage = res.getMessage();
+                        refreshStatusMessage();
+                        return;
+                    }
+                }
+                selectIndex(targetIndex);
+            }
+
+            @Override
+            public void onDiscardAndSwitch(int targetIndex) {
+                if (liveEditorView != null) {
+                    liveEditorView.getSession().revertToSaved();
+                }
+                selectIndex(targetIndex);
+            }
+
+            @Override
+            public void onCancel() {
+                lastEventMessage = "Kept current draft";
+                refreshStatusMessage();
+                if (liveEditorEnabled && liveEditorView != null) {
+                    liveEditorView.focusCaretBlock();
+                }
+            }
+        });
         if (useR2) {
+            final WtiLinkTargetProvider provider = new InMemoryWtiLinkTargetProvider(this.entries);
+            this.workspaceHost = new WtiEditorWorkspaceHost(theme);
             this.liveEditorView = new WtiStructuredDocumentView(
-                    new InMemoryWtiLinkTargetProvider(this.entries),
+                    this.workspaceHost,
+                    WtiStructuredDocumentView.ToolbarMode.ALWAYS_VISIBLE,
+                    provider,
                     this.documentStoreRef,
-                    theme,
                     new WtiStructuredDocumentView.HostListener() {
                         @Override
                         public void onSourceChanged(String newSource, String liveStatus) {
-                            if (!liveEditorEnabled) {
+                            if (!liveEditorEnabled || multiPanelEnabled) {
                                 return;
                             }
                             displayedSourceText = newSource == null ? "" : newSource;
@@ -346,8 +397,32 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                         }
                     });
             this.liveEditorView.setEnclosingScrollPane(this.renderedScrollPane);
+            this.multiPanelView = new WtiMultiPanelBoardView(
+                    this.workspaceHost,
+                    provider,
+                    this.documentStoreRef,
+                    new WtiMultiPanelBoardView.HostListener() {
+                        @Override
+                        public void onActiveSourceChanged(String panelTitle, String newSource, String liveStatus) {
+                            if (!multiPanelEnabled) {
+                                return;
+                            }
+                            displayedSourceText = newSource == null ? "" : newSource;
+                            lineEndingSummary = detectLineEndings(displayedSourceText);
+                            final int bytes = displayedSourceText.getBytes(StandardCharsets.UTF_8).length;
+                            sourceHeaderStatsLabel.setText(panelTitle + " \u2022 " + bytes + " B \u2022 " + lineEndingSummary);
+                            sourceLabel.setText(displayedSourceText);
+                            if (liveStatus != null && !liveStatus.isEmpty()) {
+                                lastEventMessage = panelTitle + ": " + liveStatus;
+                                refreshStatusMessage();
+                            }
+                        }
+                    });
+            this.multiPanelView.setEnclosingScrollPane(this.renderedScrollPane);
         } else {
+            this.workspaceHost = null;
             this.liveEditorView = null;
+            this.multiPanelView = null;
         }
 
         buildLayout();
@@ -629,7 +704,8 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         }
         rightHeader.pad(5f, 12f, 5f, 12f);
         rightHeader.add(new Label("Rendered Output", theme.getUi())).left().padRight(10f);
-        rightHeader.add(liveEditorModeButton).height(34f).padRight(8f);
+        rightHeader.add(liveEditorModeButton).height(34f).padRight(6f);
+        rightHeader.add(multiPanelModeButton).height(34f).padRight(8f);
         rightHeader.add(editEmbedButton).height(34f).padRight(10f);
         rightHeader.add(renderHeaderStatsLabel).growX().minWidth(0f).right();
 
@@ -641,6 +717,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         rightPane.top().left();
         rightPane.add(rightHeader).growX().minWidth(0f).row();
         rightPane.add(buildDivider(1f, true)).height(1f).growX().row();
+        rightPane.add(dirtySwitchBanner).growX().minWidth(0f).row();
         rightPane.add(warningSlot).growX().minWidth(0f).row();
         rightPane.add(renderedScrollPane).grow().minWidth(0f).row();
         rightPane.add(editorBridge.getPanel()).growX().minWidth(0f);
@@ -779,10 +856,12 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             if (entry == selectedEntry) {
                 return true;
             }
+            dirtySwitchBanner.showFor(selectedEntry.getTitle(), wrapped);
             lastEventMessage = "Save or revert your draft in Live Editor before switching examples";
             refreshStatusMessage();
             return false;
         }
+        dirtySwitchBanner.hideBanner();
         overlay.closeOverlay();
 
         selectedIndex = wrapped;
@@ -1102,16 +1181,54 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         return liveEditorView != null;
     }
 
+    public WtiEditorWorkspaceHost getWorkspaceHost() {
+        return workspaceHost;
+    }
+
+    public boolean isMultiPanelEnabled() {
+        return multiPanelEnabled && multiPanelView != null;
+    }
+
     public boolean isLiveEditorEnabled() {
-        return liveEditorEnabled && liveEditorView != null;
+        return (liveEditorEnabled && liveEditorView != null) || isMultiPanelEnabled();
     }
 
     public WtiStructuredDocumentView getLiveEditorView() {
-        return liveEditorView;
+        return workspaceHost != null && workspaceHost.getActiveView() != null
+                ? workspaceHost.getActiveView()
+                : liveEditorView;
     }
 
     public boolean isLiveEditorActor(Actor actor) {
-        return liveEditorEnabled && liveEditorView != null && liveEditorView.isEditingActor(actor);
+        return (liveEditorEnabled || multiPanelEnabled)
+                && workspaceHost != null
+                && workspaceHost.isEditingActor(actor);
+    }
+
+    public void toggleMultiPanelMode() {
+        if (multiPanelView == null) {
+            return;
+        }
+        multiPanelEnabled = !multiPanelEnabled;
+        if (multiPanelEnabled) {
+            dirtySwitchBanner.hideBanner();
+            if (editorBridge.getPanel().isPanelOpen()) {
+                editorBridge.closeEditor();
+            }
+            editEmbedButton.setVisible(false);
+            multiPanelModeButton.setText("Single Doc");
+            liveEditorModeButton.setText("Reader View");
+            paperCard.clearChildren();
+            paperCard.add(multiPanelView).growX().minWidth(0f).top().left().pad(8f);
+            lastEventMessage = "Multi-panel board (" + multiPanelView.getPanelCount() + " live panels sharing one host)";
+            renderedScrollPane.setScrollY(0f);
+            refreshStatusMessage();
+            invalidateHierarchy();
+        } else {
+            multiPanelModeButton.setText("Multi-Panel");
+            liveEditorEnabled = false;
+            toggleLiveEditorMode();
+        }
     }
 
     private void loadLiveExample(WtiExampleEntry entry) {
@@ -1133,6 +1250,11 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     public void toggleLiveEditorMode() {
         if (liveEditorView == null || selectedEntry == null) {
             return;
+        }
+        if (multiPanelEnabled) {
+            multiPanelEnabled = false;
+            multiPanelModeButton.setText("Multi-Panel");
+            liveEditorEnabled = false;
         }
         liveEditorEnabled = !liveEditorEnabled;
         liveEditorModeButton.setText(liveEditorEnabled ? "Reader View" : "Live Editor");
