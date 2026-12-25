@@ -99,7 +99,7 @@ public final class WtiSectionEditorBox extends Table {
         closeButton.addListener(new ClickListener() {
             @Override
             public void clicked(InputEvent event, float x, float y) {
-                session.collapseEmbed(WtiSectionEditorBox.this.embedId);
+                requestAnimatedClose();
             }
         });
 
@@ -215,9 +215,22 @@ public final class WtiSectionEditorBox extends Table {
         row.addListener(new ClickListener() {
             @Override
             public void clicked(InputEvent event, float x, float y) {
-                session.collapseEmbed(embedId);
+                requestAnimatedClose();
             }
         });
         return row;
+    }
+
+    private void requestAnimatedClose() {
+        if (getParent() instanceof WtiAnimatedCollapseBox) {
+            ((WtiAnimatedCollapseBox) getParent()).animateClose(new Runnable() {
+                @Override
+                public void run() {
+                    session.collapseEmbed(embedId);
+                }
+            });
+        } else {
+            session.collapseEmbed(embedId);
+        }
     }
 }

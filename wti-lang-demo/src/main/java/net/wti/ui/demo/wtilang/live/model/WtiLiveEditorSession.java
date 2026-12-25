@@ -14,6 +14,7 @@ import de.mocra.cy.lang.syntax.TextSpan;
 import net.wti.ui.components.wti.doc.WtiDocResult;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.BlockNode;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.BreadcrumbEntry;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.DocumentSnapshot;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineLinkSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
@@ -305,6 +306,177 @@ public final class WtiLiveEditorSession {
         undoStack.breakCoalescing();
         clearLinkIntent();
         publish();
+    }
+
+    public void selectRange(int anchor, int caret) {
+        final int safeAnchor = WtiParserContextHelper.clampToCodePointBoundary(source, anchor, true);
+        final int safeCaret = WtiParserContextHelper.clampToCodePointBoundary(source, caret, true);
+        this.selectionAnchor = safeAnchor;
+        this.caretOffset = safeCaret;
+        undoStack.breakCoalescing();
+        syncFocusStackWithCaret();
+        clearLinkIntent();
+        publish();
+    }
+
+    public void selectWordAt(int offset) {
+        final int[] span = WtiWordNavigator.wordSpanAt(source, offset);
+        selectRange(span[0], span[1]);
+    }
+
+    public void selectLineAt(int offset) {
+        final int[] span = WtiWordNavigator.lineSpanAt(source, offset);
+        selectRange(span[0], span[1]);
+    }
+
+    public void moveCaretByWord(int dir, boolean extendSelection) {
+        if (dir < 0) {
+            setCaret(WtiWordNavigator.wordStartLeft(source, caretOffset), extendSelection);
+        } else if (dir > 0) {
+            setCaret(WtiWordNavigator.wordEndRight(source, caretOffset), extendSelection);
+        }
+    }
+
+    public void deleteWordBackward() {
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        if (selStart != selEnd) {
+            backspace();
+            return;
+        }
+        final int target = WtiWordNavigator.wordStartLeft(source, caretOffset);
+        if (target < caretOffset) {
+            applyEdit(
+                    new TextEdit(target, caretOffset, ""),
+                    target,
+                    WtiLiveUndoStack.EditKind.STRUCTURAL,
+                    true);
+        }
+    }
+
+    public void deleteWordForward() {
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        if (selStart != selEnd) {
+            deleteForward();
+            return;
+        }
+        final int target = WtiWordNavigator.wordEndRight(source, caretOffset);
+        if (target > caretOffset) {
+            applyEdit(
+                    new TextEdit(caretOffset, target, ""),
+                    caretOffset,
+                    WtiLiveUndoStack.EditKind.STRUCTURAL,
+                    true);
+        }
+    }
+
+    /// Cuts the current selection, returning exact deleted text (or empty string if none).
+    public String cutSelection() {
+        final String selected = getSelectedText();
+        if (selected.isEmpty()) {
+            return "";
+        }
+        backspace();
+        statusMessage = "Cut " + selected.length() + " chars";
+        publish();
+        return selected;
+    }
+
+    /// Explicit opt-in paste that escapes `{` and `}` so literal braces never affect section syntax.
+    public void pasteEscapingBraces(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        final String escaped = text.replace("{", "\\{").replace("}", "\\}");
+        paste(escaped);
+        statusMessage = "Pasted " + text.length() + " chars (braces escaped)";
+        publish();
+    }
+
+    /// Wraps the current selection into a new open Section Editor in one atomic undoable step.
+    public void extractSelectionToSection(WtiEmbedVariant variant, String defaultLabel) {
+        final WtiEmbedVariant v = variant == null ? WtiEmbedVariant.SEPARATE_LARGE : variant;
+        final String label = (defaultLabel == null || defaultLabel.trim().isEmpty()) ? "section" : defaultLabel.trim();
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        final String inner = source.substring(selStart, selEnd);
+        final String header = v.getOpenDelim() + label + v.getCloseDelim() + v.getArrow() + "{";
+        final String replacement = header + inner + "}";
+        final int bodyCaret = selStart + header.length() + inner.length();
+
+        undoStack.recordBeforeEdit(captureUndoFrame(WtiLiveUndoStack.EditKind.STRUCTURAL),
+                WtiLiveUndoStack.EditKind.STRUCTURAL, activeEmbedId());
+        clearLinkIntent();
+        justExitedEmbedId = -1L;
+        justExitedSide = null;
+        applySpliceAndReparse(new TextEdit(selStart, selEnd, replacement), bodyCaret, true);
+
+        final SyntaxNode embedNode = WtiParserContextHelper.findEnclosingEmbedForBody(parseResult, bodyCaret);
+        if (embedNode != null) {
+            final Long id = idsByEmbed.get(embedNode);
+            if (id != null) {
+                openEmbedIds.add(id);
+                pushFocus(id);
+            }
+        }
+        statusMessage = inner.isEmpty()
+                ? "Inserted " + v.getBadge() + " section"
+                : "Extracted selection to " + v.getBadge() + " section";
+        bumpStructureAndPublish();
+    }
+
+    /// Inserts a fresh empty Section Editor at caret and opens it immediately with focus inside.
+    public void insertSectionAtCaret(WtiEmbedVariant variant, String defaultLabel) {
+        final int pos = Math.min(caretOffset, selectionAnchor);
+        selectionAnchor = pos;
+        caretOffset = pos;
+        extractSelectionToSection(variant, defaultLabel);
+    }
+
+    /// Restores the last saved snapshot as an undoable structural step (so revert itself can be undone).
+    public boolean revertToSaved() {
+        if (source.equals(savedSource)) {
+            return false;
+        }
+        undoStack.recordBeforeEdit(captureUndoFrame(WtiLiveUndoStack.EditKind.STRUCTURAL),
+                WtiLiveUndoStack.EditKind.STRUCTURAL, activeEmbedId());
+        this.source = this.savedSource;
+        this.parseResult = WtiParser.parse(this.source);
+        this.caretOffset = WtiParserContextHelper.clampToCodePointBoundary(this.source, this.caretOffset, true);
+        this.selectionAnchor = this.caretOffset;
+        this.openEmbedIds.clear();
+        this.focusStackIds.clear();
+        this.justExitedEmbedId = -1L;
+        this.justExitedSide = null;
+        clearLinkIntent();
+        reindexEmbedsFresh();
+        statusMessage = "Reverted to saved version";
+        bumpStructureAndPublish();
+        return true;
+    }
+
+    /// Exits all nested open sections back to the root document cleanly.
+    public void exitToRoot() {
+        if (focusStackIds.isEmpty()) {
+            return;
+        }
+        final long outermost = focusStackIds.get(0);
+        final SyntaxNode node = embedsById.get(outermost);
+        focusStackIds.clear();
+        justExitedEmbedId = -1L;
+        justExitedSide = null;
+        clearLinkIntent();
+        if (node != null) {
+            caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, node.endOffset(), true);
+            selectionAnchor = caretOffset;
+        }
+        statusMessage = "Returned to document root";
+        bumpStructureAndPublish();
+    }
+
+    public boolean hasLinkAtCaret() {
+        return WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset) != null;
     }
 
     public String getSelectedText() {
@@ -1335,6 +1507,18 @@ public final class WtiLiveEditorSession {
                         intentEmbedId,
                         latestSuggestions);
 
+        final List<BreadcrumbEntry> focusTrail = new ArrayList<BreadcrumbEntry>(focusStackIds.size());
+        for (int i = 0; i < focusStackIds.size(); i++) {
+            final Long id = focusStackIds.get(i);
+            final SyntaxNode node = embedsById.get(id);
+            if (node != null) {
+                focusTrail.add(new BreadcrumbEntry(
+                        id.longValue(),
+                        WtiParserContextHelper.rawLabelText(node),
+                        WtiParserContextHelper.variantOf(node)));
+            }
+        }
+
         this.currentSnapshot = new DocumentSnapshot(
                 version,
                 structureEpoch,
@@ -1349,6 +1533,7 @@ public final class WtiLiveEditorSession {
                 activeEmbedId(),
                 justExitedEmbedId,
                 justExitedSide,
+                focusTrail,
                 rootBlock,
                 linkSpans,
                 styleSpans,

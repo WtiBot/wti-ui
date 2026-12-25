@@ -9,11 +9,14 @@ import com.badlogic.gdx.scenes.scene2d.ui.WidgetGroup;
 /// height as soon as complete, avoiding any permanent overhead while typing.
 public final class WtiAnimatedCollapseBox extends WidgetGroup {
 
-    private static final float DURATION_SECONDS = 0.14f;
+    private static final float OPEN_DURATION_SECONDS = 0.14f;
+    private static final float CLOSE_DURATION_SECONDS = 0.11f;
 
     private final WtiSectionEditorBox content;
     private float progress = 1f;
     private boolean animating;
+    private boolean closing;
+    private Runnable onCloseFinished;
 
     public WtiAnimatedCollapseBox(WtiSectionEditorBox content, boolean animateOpen) {
         this.content = content;
@@ -29,7 +32,17 @@ public final class WtiAnimatedCollapseBox extends WidgetGroup {
     }
 
     public void triggerOpenAnimation() {
+        this.closing = false;
+        this.onCloseFinished = null;
         this.progress = 0.12f;
+        this.animating = true;
+        invalidateHierarchy();
+    }
+
+    public void animateClose(Runnable onFinished) {
+        this.closing = true;
+        this.onCloseFinished = onFinished;
+        this.progress = 1f;
         this.animating = true;
         invalidateHierarchy();
     }
@@ -37,16 +50,29 @@ public final class WtiAnimatedCollapseBox extends WidgetGroup {
     @Override
     public void act(float delta) {
         super.act(delta);
-        if (!animating) {
+        if (!animating || delta <= 0f) {
             return;
         }
-        if (delta <= 0f) {
-            return;
-        }
-        progress = Math.min(1f, progress + delta / DURATION_SECONDS);
-        if (progress >= 1f) {
-            progress = 1f;
-            animating = false;
+        if (closing) {
+            progress = Math.max(0f, progress - delta / CLOSE_DURATION_SECONDS);
+            if (progress <= 0f) {
+                progress = 0f;
+                animating = false;
+                closing = false;
+                final Runnable cb = onCloseFinished;
+                onCloseFinished = null;
+                invalidateHierarchy();
+                if (cb != null) {
+                    cb.run();
+                }
+                return;
+            }
+        } else {
+            progress = Math.min(1f, progress + delta / OPEN_DURATION_SECONDS);
+            if (progress >= 1f) {
+                progress = 1f;
+                animating = false;
+            }
         }
         invalidateHierarchy();
     }

@@ -26,8 +26,11 @@ public final class WtiLiveEditorTheme {
     private final LabelStyle darkStatusStyle;
     private final LabelStyle darkMutedStyle;
     private final LabelStyle darkWarningStyle;
+    private final LabelStyle savedBadgeStyle;
+    private final LabelStyle unsavedBadgeStyle;
     private final TextButtonStyle buttonStyle;
     private final TextButtonStyle lightToolbarButtonStyle;
+    private final TextButtonStyle breadcrumbButtonStyle;
     private final TextButtonStyle activeChipStyle;
     private final TextButtonStyle inactiveChipStyle;
     private final TextButtonStyle closeChipStyle;
@@ -36,6 +39,10 @@ public final class WtiLiveEditorTheme {
 
     private final Drawable paperBg;
     private final Drawable toolbarBg;
+    private final Drawable breadcrumbBg;
+    private final Drawable contextMenuBg;
+    private final Drawable contextMenuHoverBg;
+    private final Drawable contextMenuDivider;
     private final Drawable sectionBodyBg;
     private final Drawable sectionHeaderBg;
     private final Drawable borderFocused;
@@ -71,6 +78,10 @@ public final class WtiLiveEditorTheme {
 
         // Soft light-paper palette (zero dark-on-dark fallback mismatch).
         this.toolbarBg = tintOrFallback(base, new Color(0.92f, 0.93f, 0.95f, 1f), shellTheme.getPaper());
+        this.breadcrumbBg = tintOrFallback(base, new Color(0.90f, 0.92f, 0.96f, 1f), shellTheme.getPaper());
+        this.contextMenuBg = tintOrFallback(base, new Color(0.99f, 0.99f, 1.00f, 0.99f), shellTheme.getPaper());
+        this.contextMenuHoverBg = tintOrFallback(base, new Color(0.84f, 0.90f, 0.98f, 1f), shellTheme.getPaper());
+        this.contextMenuDivider = tintOrFallback(base, new Color(0.82f, 0.85f, 0.90f, 1f), shellTheme.getDivider());
         this.sectionBodyBg = tintOrFallback(base, new Color(0.95f, 0.96f, 0.98f, 1f), shellTheme.getPaper());
         this.sectionHeaderBg = tintOrFallback(base, new Color(0.87f, 0.90f, 0.95f, 1f), shellTheme.getPaper());
         this.borderFocused = tintOrFallback(base, new Color(0.16f, 0.44f, 0.84f, 1f), shellTheme.getDivider());
@@ -104,6 +115,19 @@ public final class WtiLiveEditorTheme {
         final Drawable warnBg = tintOrFallback(base, new Color(0.99f, 0.91f, 0.78f, 1f), shellTheme.getPaper());
         this.darkWarningStyle = new LabelStyle(chromeFont, new Color(0.56f, 0.24f, 0.08f, 1f));
         this.darkWarningStyle.background = warnBg;
+
+        this.savedBadgeStyle = new LabelStyle(chromeFont, new Color(0.11f, 0.42f, 0.22f, 1f));
+        this.savedBadgeStyle.background = tintOrFallback(base, new Color(0.84f, 0.95f, 0.87f, 1f), shellTheme.getPaper());
+        this.unsavedBadgeStyle = new LabelStyle(chromeFont, new Color(0.54f, 0.30f, 0.06f, 1f));
+        this.unsavedBadgeStyle.background = tintOrFallback(base, new Color(0.99f, 0.90f, 0.74f, 1f), shellTheme.getPaper());
+
+        this.breadcrumbButtonStyle = new TextButtonStyle();
+        this.breadcrumbButtonStyle.font = chromeFont;
+        this.breadcrumbButtonStyle.fontColor = new Color(0.12f, 0.32f, 0.62f, 1f);
+        this.breadcrumbButtonStyle.overFontColor = new Color(0.06f, 0.20f, 0.46f, 1f);
+        this.breadcrumbButtonStyle.up = tintOrFallback(base, new Color(0.90f, 0.92f, 0.96f, 1f), shellTheme.getPaper());
+        this.breadcrumbButtonStyle.over = tintOrFallback(base, new Color(0.82f, 0.87f, 0.95f, 1f), shellTheme.getPaper());
+        this.breadcrumbButtonStyle.down = this.breadcrumbButtonStyle.over;
 
         this.lightToolbarButtonStyle = new TextButtonStyle();
         this.lightToolbarButtonStyle.font = chromeFont;
@@ -189,6 +213,18 @@ public final class WtiLiveEditorTheme {
         return darkWarningStyle;
     }
 
+    public LabelStyle getSavedBadgeStyle() {
+        return savedBadgeStyle;
+    }
+
+    public LabelStyle getUnsavedBadgeStyle() {
+        return unsavedBadgeStyle;
+    }
+
+    public TextButtonStyle getBreadcrumbButtonStyle() {
+        return breadcrumbButtonStyle;
+    }
+
     public TextButtonStyle getButtonStyle() {
         return buttonStyle;
     }
@@ -223,6 +259,22 @@ public final class WtiLiveEditorTheme {
 
     public Drawable getToolbarBg() {
         return toolbarBg;
+    }
+
+    public Drawable getBreadcrumbBg() {
+        return breadcrumbBg;
+    }
+
+    public Drawable getContextMenuBg() {
+        return contextMenuBg;
+    }
+
+    public Drawable getContextMenuHoverBg() {
+        return contextMenuHoverBg;
+    }
+
+    public Drawable getContextMenuDivider() {
+        return contextMenuDivider;
     }
 
     public Drawable getSectionBodyBg() {

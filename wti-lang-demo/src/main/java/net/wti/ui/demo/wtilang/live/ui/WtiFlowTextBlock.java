@@ -49,6 +49,8 @@ public final class WtiFlowTextBlock extends Widget {
         void onVisualLineCountChanged(WtiFlowTextBlock block, int visualLineCount);
 
         void onMoveToAdjacentBlock(WtiFlowTextBlock fromBlock, int deltaDir, float preferredLocalX);
+
+        void onContextMenuRequested(float stageX, float stageY);
     }
 
     private static final class VisualLine {
@@ -92,6 +94,17 @@ public final class WtiFlowTextBlock extends Widget {
     private int lastReportedLineCount = -1;
     private float caretBlinkTimer;
     private boolean caretBlinkOn = true;
+
+    // Multi-click & 500ms touch long-press state
+    private long lastClickTimeMs;
+    private int lastClickCount;
+    private int lastClickSourceOffset = -1;
+    private boolean longPressPending;
+    private float longPressElapsed;
+    private float longPressDownX;
+    private float longPressDownY;
+    private float longPressStageX;
+    private float longPressStageY;
 
     public WtiFlowTextBlock(
             String blockKey,
@@ -218,6 +231,15 @@ public final class WtiFlowTextBlock extends Widget {
     @Override
     public void act(float delta) {
         super.act(delta);
+        if (longPressPending) {
+            longPressElapsed += delta;
+            if (longPressElapsed >= 0.50f) {
+                longPressPending = false;
+                if (callbacks != null) {
+                    callbacks.onContextMenuRequested(longPressStageX, longPressStageY);
+                }
+            }
+        }
         if (hasKeyboardFocus()) {
             caretBlinkTimer += delta;
             if (caretBlinkTimer >= 0.53f) {
@@ -328,24 +350,78 @@ public final class WtiFlowTextBlock extends Widget {
         addListener(new InputListener() {
             @Override
             public boolean touchDown(InputEvent event, float x, float y, int pointer, int button) {
+                final Stage stage = getStage();
+                if (event.getButton() == Input.Buttons.RIGHT) {
+                    if (stage != null) {
+                        stage.setKeyboardFocus(WtiFlowTextBlock.this);
+                    }
+                    final int rel = hitTestOffset(x, y);
+                    final int offset = sourceStart + rel;
+                    final int selStart = session.getSnapshot().getSelectionStart();
+                    final int selEnd = session.getSnapshot().getSelectionEnd();
+                    if (!(offset >= selStart && offset <= selEnd && selEnd > selStart)) {
+                        session.setCaret(offset, false);
+                    }
+                    tmpVec.set(x, y);
+                    localToStageCoordinates(tmpVec);
+                    if (callbacks != null) {
+                        callbacks.onContextMenuRequested(tmpVec.x, tmpVec.y);
+                    }
+                    return true;
+                }
                 if (event.getButton() != Input.Buttons.LEFT) {
                     return false;
                 }
-                final Stage stage = getStage();
                 if (stage != null) {
                     stage.setKeyboardFocus(WtiFlowTextBlock.this);
                 }
                 final int rel = hitTestOffset(x, y);
+                final int offset = sourceStart + rel;
                 final boolean shift = isShiftDown();
-                session.setCaret(sourceStart + rel, shift);
-                notifyCaretAnchor();
+
+                // Arm 500ms touch long-press context menu.
+                longPressPending = true;
+                longPressElapsed = 0f;
+                longPressDownX = x;
+                longPressDownY = y;
+                tmpVec.set(x, y);
+                localToStageCoordinates(tmpVec);
+                longPressStageX = tmpVec.x;
+                longPressStageY = tmpVec.y;
+
+                // Double-click selects word; triple-click selects line.
+                final long now = System.currentTimeMillis();
+                if (!shift && lastClickSourceOffset == offset && (now - lastClickTimeMs) <= 380L) {
+                    lastClickCount = Math.min(3, lastClickCount + 1);
+                } else {
+                    lastClickCount = 1;
+                }
+                lastClickTimeMs = now;
+                lastClickSourceOffset = offset;
+                if (lastClickCount == 2) {
+                    session.selectWordAt(offset);
+                } else if (lastClickCount == 3) {
+                    session.selectLineAt(offset);
+                } else {
+                    session.setCaret(offset, shift);
+                }
                 return true;
             }
 
             @Override
             public void touchDragged(InputEvent event, float x, float y, int pointer) {
-                final int rel = hitTestOffset(x, y);
-                session.setCaret(sourceStart + rel, true);
+                if (longPressPending && (Math.abs(x - longPressDownX) > 8f || Math.abs(y - longPressDownY) > 8f)) {
+                    longPressPending = false;
+                }
+                if (lastClickCount == 1) {
+                    final int rel = hitTestOffset(x, y);
+                    session.setCaret(sourceStart + rel, true);
+                }
+            }
+
+            @Override
+            public void touchUp(InputEvent event, float x, float y, int pointer, int button) {
+                longPressPending = false;
             }
 
             @Override
@@ -449,6 +525,13 @@ public final class WtiFlowTextBlock extends Widget {
                     }
                 }
 
+                if (keycode == Input.Keys.MENU || (shift && keycode == Input.Keys.F10)) {
+                    if (callbacks != null) {
+                        final StageAnchor anchor = getStageAnchorForSourceOffset(session.getSnapshot().getCaretOffset());
+                        callbacks.onContextMenuRequested(anchor.x, anchor.y);
+                    }
+                    return true;
+                }
                 if (keycode == Input.Keys.TAB) {
                     return session.engageLinkPopover(true);
                 }
@@ -456,11 +539,19 @@ public final class WtiFlowTextBlock extends Widget {
                     return session.escape();
                 }
                 if (keycode == Input.Keys.BACKSPACE) {
-                    session.backspace();
+                    if (ctrl) {
+                        session.deleteWordBackward();
+                    } else {
+                        session.backspace();
+                    }
                     return true;
                 }
                 if (keycode == Input.Keys.FORWARD_DEL) {
-                    session.deleteForward();
+                    if (ctrl) {
+                        session.deleteWordForward();
+                    } else {
+                        session.deleteForward();
+                    }
                     return true;
                 }
                 if (keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
@@ -468,11 +559,19 @@ public final class WtiFlowTextBlock extends Widget {
                     return true;
                 }
                 if (keycode == Input.Keys.LEFT) {
-                    session.moveCaret(WtiLiveEditorSession.Direction.LEFT, shift);
+                    if (ctrl) {
+                        session.moveCaretByWord(-1, shift);
+                    } else {
+                        session.moveCaret(WtiLiveEditorSession.Direction.LEFT, shift);
+                    }
                     return true;
                 }
                 if (keycode == Input.Keys.RIGHT) {
-                    session.moveCaret(WtiLiveEditorSession.Direction.RIGHT, shift);
+                    if (ctrl) {
+                        session.moveCaretByWord(1, shift);
+                    } else {
+                        session.moveCaret(WtiLiveEditorSession.Direction.RIGHT, shift);
+                    }
                     return true;
                 }
                 if (keycode == Input.Keys.UP) {
@@ -484,11 +583,19 @@ public final class WtiFlowTextBlock extends Widget {
                     return true;
                 }
                 if (keycode == Input.Keys.HOME) {
-                    jumpLineEdge(false, shift);
+                    if (ctrl) {
+                        session.setCaret(0, shift);
+                    } else {
+                        jumpLineEdge(false, shift);
+                    }
                     return true;
                 }
                 if (keycode == Input.Keys.END) {
-                    jumpLineEdge(true, shift);
+                    if (ctrl) {
+                        session.setCaret(session.getSource().length(), shift);
+                    } else {
+                        jumpLineEdge(true, shift);
+                    }
                     return true;
                 }
                 return false;

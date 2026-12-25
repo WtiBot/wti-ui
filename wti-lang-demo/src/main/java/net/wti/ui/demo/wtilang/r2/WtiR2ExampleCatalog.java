@@ -22,7 +22,9 @@ import java.util.List;
 public final class WtiR2ExampleCatalog implements WtiExampleCatalog {
 
     public static final String R2_MVP_EXAMPLE_ID = "14-r2-fenced-code-blocks";
+    public static final String SCRATCH_REPORT_EXAMPLE_ID = "local-playtest-report";
     private static final String R2_MVP_RESOURCE = "/wti-lang-demo/examples/14-r2-fenced-code-blocks.wti";
+    private static final String SCRATCH_REPORT_SOURCE = "# Playtest Notes\n\nWrite notes here. Type [tag] for links or [topic]->{ for inline sections.\n";
 
     private final List<WtiExampleEntry> entries;
 
@@ -38,6 +40,16 @@ public final class WtiR2ExampleCatalog implements WtiExampleCatalog {
                 "Strict edit validation rejects error diagnostics, unclosed quotes, and unclosed code spans so malformed drafts never overwrite the last good document.",
                 "WtiR2BridgeSpec; WtiLangR2MvpAcceptanceSpec",
                 loadExactUtf8Resource(R2_MVP_RESOURCE)));
+        combined.add(new WtiExampleEntry(
+                SCRATCH_REPORT_EXAMPLE_ID,
+                "01. Local Playtest Report (Scratch)",
+                "Disposable scratch document for local dogfooding",
+                "LOCAL-GIT-EDITOR-DOGFOOD-01",
+                WtiFeatureStatus.WORKS,
+                "Clean editable starter for recording playtest notes, testing Save/reopen exact UTF-8 bytes, and switching examples safely.",
+                "Saves go only to the configured disposable store directory (never LifeQuest or live boards).",
+                "Playtest dogfooding",
+                SCRATCH_REPORT_SOURCE));
         combined.addAll(new BuiltInWtiExampleCatalog().getEntries());
         this.entries = Collections.unmodifiableList(combined);
     }

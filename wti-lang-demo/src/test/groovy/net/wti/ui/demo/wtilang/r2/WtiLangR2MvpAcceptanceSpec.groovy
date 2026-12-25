@@ -206,6 +206,57 @@ class WtiLangR2MvpAcceptanceSpec extends Specification {
         reopenedShell.displayedSourceText.endsWith(originalSource.substring(region.bodySpan.end))
     }
 
+    def "switching examples in Reader View keeps the live save bound to the selected example"() {
+        given:
+        def store = new FileWtiDocumentStore(tempDir)
+        def shell = new WtiDemoSplitShell(new WtiR2ExampleCatalog(), new WtiR2DemoRendererAdapter(theme.docStyle), theme, store)
+        def first = shell.selectedExample.id
+        def session = shell.liveEditorView.session
+        session.save(store)
+        def baseline = store.load(first)
+
+        when:
+        shell.toggleLiveEditorMode()
+        shell.selectNext()
+        def second = shell.selectedExample.id
+        def expectedSource = shell.displayedSourceText
+        shell.toggleLiveEditorMode()
+        def loadedId = session.documentId
+        def loadedSource = session.source
+        session.setCaret(0, false)
+        session.paste('Navigation proof ')
+        def saved = session.save(store)
+
+        then:
+        first != second
+        loadedId == second
+        loadedSource == expectedSource
+        saved.saved
+        new String(store.load(second), StandardCharsets.UTF_8) == 'Navigation proof ' + expectedSource
+        Arrays.equals(store.load(first), baseline)
+    }
+
+    def "changing examples cannot silently discard a live draft"() {
+        given:
+        def store = new FileWtiDocumentStore(tempDir)
+        def shell = new WtiDemoSplitShell(new WtiR2ExampleCatalog(), new WtiR2DemoRendererAdapter(theme.docStyle), theme, store)
+        def first = shell.selectedExample.id
+        def session = shell.liveEditorView.session
+        session.setCaret(0, false)
+        session.paste('Keep this draft ')
+        def draft = session.source
+
+        when:
+        def changed = shell.selectIndex(1)
+
+        then:
+        !changed
+        shell.selectedExample.id == first
+        session.source == draft
+        session.snapshot.dirty
+        session.undo()
+    }
+
     private static List<Object> allItems(doc) {
         def out = []
         doc.sections.each { s ->

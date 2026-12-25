@@ -244,6 +244,14 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
                 shell.toggleLiveEditorMode();
                 return true;
             }
+            if (keycode == Input.Keys.V && Gdx.input != null
+                    && (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
+                            || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT))) {
+                if (!isEditingText()) {
+                    shell.toggleSourcePaneVisible();
+                    return true;
+                }
+            }
             if (shell.isLiveEditorEnabled() && !isEditingText() && shell.getLiveEditorView() != null) {
                 final boolean shiftDown = Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
                         || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT));

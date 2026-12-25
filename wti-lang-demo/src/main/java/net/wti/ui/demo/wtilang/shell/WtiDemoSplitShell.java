@@ -107,7 +107,17 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final WtiScopedEditorBridge editorBridge;
     private final WtiDocumentStore documentStoreRef;
     private final WtiStructuredDocumentView liveEditorView;
+    private final TextButton detailsToggleButton;
+    private final TextButton sourceToggleButton;
+    private Table metadataSlot;
+    private Table metadataBarRef;
+    private Table splitTableRef;
+    private Table leftPaneRef;
+    private Table splitDividerRef;
+    private Table rightPaneRef;
     private boolean liveEditorEnabled;
+    private boolean detailsVisible;
+    private boolean sourcePaneVisible = true;
 
     private ZoomListener zoomListener;
     private boolean updatingSelection;
@@ -290,6 +300,21 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             }
         });
         this.liveEditorEnabled = useR2;
+        this.detailsVisible = !useR2;
+        this.detailsToggleButton = new TextButton(detailsVisible ? "Hide Details" : "Details", theme.getButton());
+        this.detailsToggleButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleDetailsVisible();
+            }
+        });
+        this.sourceToggleButton = new TextButton("Hide Source", theme.getButton());
+        this.sourceToggleButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleSourcePaneVisible();
+            }
+        });
         this.liveEditorModeButton = new TextButton(useR2 ? "Reader View" : "Live Editor", theme.getButton());
         this.liveEditorModeButton.setVisible(useR2);
         this.liveEditorModeButton.addListener(new ClickListener() {
@@ -441,12 +466,16 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     }
 
     private void buildLayout() {
+        this.metadataBarRef = buildMetadataBar();
+        this.metadataSlot = new Table();
+        this.metadataSlot.top().left();
+        refreshMetadataSlot();
+
         final Table content = new Table();
         content.top().left();
         content.add(buildTopBar()).growX().row();
         content.add(buildDivider(1f, true)).height(1f).growX().row();
-        content.add(buildMetadataBar()).growX().row();
-        content.add(buildDivider(1f, true)).height(1f).growX().row();
+        content.add(metadataSlot).growX().row();
         content.add(buildSplitArea()).grow().row();
         content.add(buildDivider(1f, true)).height(1f).growX().row();
         content.add(buildFooterBar()).growX();
@@ -490,7 +519,9 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 }
                 final WtiExampleEntry chosen = selectBox.getSelected();
                 if (chosen != null) {
-                    selectExample(chosen.getId());
+                    if (!selectExample(chosen.getId())) {
+                        event.cancel();
+                    }
                     focusSelectBox();
                 }
             }
@@ -537,10 +568,12 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         final Table controls = new Table();
         controls.add(prevButton).width(42f).height(38f).padRight(6f);
         controls.add(selectBox).growX().minWidth(140f).height(38f).padRight(6f);
-        controls.add(nextButton).width(42f).height(38f).padRight(10f);
+        controls.add(nextButton).width(42f).height(38f).padRight(8f);
+        controls.add(sourceToggleButton).height(38f).padRight(4f);
+        controls.add(detailsToggleButton).height(38f).padRight(8f);
         controls.add(zoomOutButton).height(38f).padRight(4f);
         controls.add(zoomResetButton).height(38f).padRight(4f);
-        controls.add(zoomInButton).height(38f).padRight(10f);
+        controls.add(zoomInButton).height(38f).padRight(8f);
         controls.add(collapseButton).height(38f);
 
         final Table topBar = new Table();
@@ -613,10 +646,59 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         rightPane.add(editorBridge.getPanel()).growX().minWidth(0f);
 
         final Table split = new Table();
-        split.add(leftPane).grow().uniformX().minWidth(0f);
-        split.add(buildDivider(2f, false)).width(2f).growY();
-        split.add(rightPane).grow().uniformX().minWidth(0f);
+        this.splitTableRef = split;
+        this.leftPaneRef = leftPane;
+        this.splitDividerRef = buildDivider(2f, false);
+        this.rightPaneRef = rightPane;
+        rebuildSplitPanes();
         return split;
+    }
+
+    private void rebuildSplitPanes() {
+        if (splitTableRef == null || rightPaneRef == null) {
+            return;
+        }
+        splitTableRef.clearChildren();
+        if (sourcePaneVisible && leftPaneRef != null) {
+            splitTableRef.add(leftPaneRef).grow().uniformX().minWidth(0f);
+            splitTableRef.add(splitDividerRef).width(2f).growY();
+            splitTableRef.add(rightPaneRef).grow().uniformX().minWidth(0f);
+        } else {
+            splitTableRef.add(rightPaneRef).grow().minWidth(0f);
+        }
+        invalidateHierarchy();
+    }
+
+    private void refreshMetadataSlot() {
+        if (metadataSlot == null || metadataBarRef == null) {
+            return;
+        }
+        metadataSlot.clearChildren();
+        if (detailsVisible) {
+            metadataSlot.add(metadataBarRef).growX().row();
+            metadataSlot.add(buildDivider(1f, true)).height(1f).growX();
+        }
+        invalidateHierarchy();
+    }
+
+    public void toggleDetailsVisible() {
+        detailsVisible = !detailsVisible;
+        detailsToggleButton.setText(detailsVisible ? "Hide Details" : "Details");
+        refreshMetadataSlot();
+    }
+
+    public void toggleSourcePaneVisible() {
+        sourcePaneVisible = !sourcePaneVisible;
+        sourceToggleButton.setText(sourcePaneVisible ? "Hide Source" : "Show Source");
+        rebuildSplitPanes();
+    }
+
+    public boolean isSourcePaneVisible() {
+        return sourcePaneVisible;
+    }
+
+    public boolean isDetailsVisible() {
+        return detailsVisible;
     }
 
     private Table buildFooterBar() {
@@ -693,6 +775,14 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         }
         final int wrapped = ((index % entries.size()) + entries.size()) % entries.size();
         final WtiExampleEntry entry = entries.get(wrapped);
+        if (selectedEntry != null && liveEditorView != null && liveEditorView.getSession().getSnapshot().isDirty()) {
+            if (entry == selectedEntry) {
+                return true;
+            }
+            lastEventMessage = "Save or revert your draft in Live Editor before switching examples";
+            refreshStatusMessage();
+            return false;
+        }
         overlay.closeOverlay();
 
         selectedIndex = wrapped;
@@ -732,19 +822,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
         paperCard.clearChildren();
         if (liveEditorEnabled && liveEditorView != null) {
-            byte[] savedBytes = null;
-            String initialSource = displayedSourceText;
-            try {
-                if (documentStoreRef.exists(entry.getId())) {
-                    savedBytes = documentStoreRef.load(entry.getId());
-                    if (savedBytes != null) {
-                        initialSource = new String(savedBytes, StandardCharsets.UTF_8);
-                    }
-                }
-            } catch (IOException ignored) {
-                // Fall back to catalog example bytes if saved entry cannot be read.
-            }
-            liveEditorView.loadDocument(entry.getId(), initialSource, savedBytes);
+            loadLiveExample(entry);
             paperCard.add(liveEditorView).growX().minWidth(0f).top().left().pad(8f);
             liveEditorView.focusCaretBlock();
             editEmbedButton.setVisible(false);
@@ -1036,6 +1114,22 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         return liveEditorEnabled && liveEditorView != null && liveEditorView.isEditingActor(actor);
     }
 
+    private void loadLiveExample(WtiExampleEntry entry) {
+        byte[] savedBytes = null;
+        String initialSource = entry.getSourceText();
+        try {
+            if (documentStoreRef.exists(entry.getId())) {
+                savedBytes = documentStoreRef.load(entry.getId());
+                if (savedBytes != null) {
+                    initialSource = new String(savedBytes, StandardCharsets.UTF_8);
+                }
+            }
+        } catch (IOException ignored) {
+            // Fall back to catalog example bytes if saved entry cannot be read.
+        }
+        liveEditorView.loadDocument(entry.getId(), initialSource, savedBytes);
+    }
+
     public void toggleLiveEditorMode() {
         if (liveEditorView == null || selectedEntry == null) {
             return;
@@ -1043,6 +1137,9 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         liveEditorEnabled = !liveEditorEnabled;
         liveEditorModeButton.setText(liveEditorEnabled ? "Reader View" : "Live Editor");
         if (liveEditorEnabled) {
+            if (!selectedEntry.getId().equals(liveEditorView.getSession().getDocumentId())) {
+                loadLiveExample(selectedEntry);
+            }
             if (editorBridge.getPanel().isPanelOpen()) {
                 editorBridge.closeEditor();
             }

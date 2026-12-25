@@ -398,6 +398,32 @@ public final class WtiEditorBlockTree {
         }
     }
 
+    /// One ancestor entry shown in the quiet nested section breadcrumb bar.
+    public static final class BreadcrumbEntry {
+
+        private final long embedId;
+        private final String rawLabel;
+        private final WtiEmbedVariant variant;
+
+        public BreadcrumbEntry(long embedId, String rawLabel, WtiEmbedVariant variant) {
+            this.embedId = embedId;
+            this.rawLabel = rawLabel == null ? "" : rawLabel;
+            this.variant = variant == null ? WtiEmbedVariant.SEPARATE_LARGE : variant;
+        }
+
+        public long getEmbedId() {
+            return embedId;
+        }
+
+        public String getRawLabel() {
+            return rawLabel;
+        }
+
+        public WtiEmbedVariant getVariant() {
+            return variant;
+        }
+    }
+
     /// Complete immutable snapshot published by {@link WtiLiveEditorSession} after each operation.
     public static final class DocumentSnapshot {
 
@@ -414,6 +440,7 @@ public final class WtiEditorBlockTree {
         private final long activeEmbedId;
         private final long justExitedEmbedId;
         private final JustExitedSide justExitedSide;
+        private final List<BreadcrumbEntry> focusTrail;
         private final BlockNode rootBlock;
         private final List<InlineLinkSpan> linkSpans;
         private final List<InlineStyleSpan> styleSpans;
@@ -435,6 +462,7 @@ public final class WtiEditorBlockTree {
                 long activeEmbedId,
                 long justExitedEmbedId,
                 JustExitedSide justExitedSide,
+                List<BreadcrumbEntry> focusTrail,
                 BlockNode rootBlock,
                 List<InlineLinkSpan> linkSpans,
                 List<InlineStyleSpan> styleSpans,
@@ -454,6 +482,9 @@ public final class WtiEditorBlockTree {
             this.activeEmbedId = activeEmbedId;
             this.justExitedEmbedId = justExitedEmbedId;
             this.justExitedSide = justExitedSide;
+            this.focusTrail = focusTrail == null
+                    ? Collections.<BreadcrumbEntry>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<BreadcrumbEntry>(focusTrail));
             this.rootBlock = rootBlock;
             this.linkSpans = linkSpans == null
                     ? Collections.<InlineLinkSpan>emptyList()
@@ -530,6 +561,10 @@ public final class WtiEditorBlockTree {
 
         public JustExitedSide getJustExitedSide() {
             return justExitedSide;
+        }
+
+        public List<BreadcrumbEntry> getFocusTrail() {
+            return focusTrail;
         }
 
         public BlockNode getRootBlock() {

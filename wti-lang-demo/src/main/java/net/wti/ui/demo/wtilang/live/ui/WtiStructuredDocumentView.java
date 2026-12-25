@@ -36,6 +36,9 @@ public final class WtiStructuredDocumentView extends Table {
     private final HostListener hostListener;
     private final WtiStructuredFlowContainer rootFlow;
     private final WtiLinkEditorPopup linkPopup;
+    private final WtiEditorContextMenu contextMenu;
+    private final WtiSectionBreadcrumbBar breadcrumbBar;
+    private final Label savedBadgeLabel;
     private final Label statusLabel;
     private final Label diagLabel;
     private final TextButton saveButton;
@@ -88,10 +91,36 @@ public final class WtiStructuredDocumentView extends Table {
                     }
                 }
             }
+
+            @Override
+            public void onContextMenuRequested(float stageX, float stageY) {
+                showContextMenuAt(stageX, stageY);
+            }
         };
 
         this.rootFlow = new WtiStructuredFlowContainer(session, theme, callbacks);
         this.linkPopup = new WtiLinkEditorPopup(session, theme, new Runnable() {
+            @Override
+            public void run() {
+                focusCaretBlock();
+            }
+        });
+        this.contextMenu = new WtiEditorContextMenu(
+                session,
+                theme,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        saveDocument();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        focusCaretBlock();
+                    }
+                });
+        this.breadcrumbBar = new WtiSectionBreadcrumbBar(session, theme, new Runnable() {
             @Override
             public void run() {
                 focusCaretBlock();
@@ -145,6 +174,9 @@ public final class WtiStructuredDocumentView extends Table {
             }
         });
 
+        this.savedBadgeLabel = new Label(" Saved ", theme.getSavedBadgeStyle());
+        this.savedBadgeLabel.setAlignment(Align.center);
+
         this.statusLabel = new Label("", theme.getDarkStatusStyle());
         this.statusLabel.setEllipsis(true);
         this.statusLabel.setAlignment(Align.left);
@@ -161,7 +193,8 @@ public final class WtiStructuredDocumentView extends Table {
         toolbar.left();
         toolbar.add(saveButton).padRight(4f);
         toolbar.add(undoButton).padRight(4f);
-        toolbar.add(redoButton).padRight(8f);
+        toolbar.add(redoButton).padRight(6f);
+        toolbar.add(savedBadgeLabel).padRight(8f);
         toolbar.add(boldButton).padRight(3f);
         toolbar.add(italicButton).padRight(3f);
         toolbar.add(codeButton).padRight(3f);
@@ -170,6 +203,7 @@ public final class WtiStructuredDocumentView extends Table {
         toolbar.add(diagLabel).right().padLeft(6f);
 
         add(toolbar).growX().row();
+        add(breadcrumbBar).growX().row();
         add(rootFlow).growX().top().left().pad(10f, 14f, 28f, 14f);
 
         session.addListener(new WtiLiveEditorSession.Listener() {
@@ -207,11 +241,23 @@ public final class WtiStructuredDocumentView extends Table {
         this.enclosingScrollPane = scrollPane;
     }
 
+    public WtiEditorContextMenu getContextMenu() {
+        return contextMenu;
+    }
+
     public boolean isEditingActor(Actor actor) {
         if (actor == null) {
             return false;
         }
-        return actor instanceof WtiFlowTextBlock || linkPopup.containsActor(actor);
+        return actor instanceof WtiFlowTextBlock || linkPopup.containsActor(actor) || contextMenu.containsActor(actor);
+    }
+
+    private void showContextMenuAt(float stageX, float stageY) {
+        final Stage stage = getStage();
+        if (stage != null && contextMenu.getStage() != stage) {
+            stage.addActor(contextMenu);
+        }
+        contextMenu.showAtStage(stageX, stageY);
     }
 
     public void loadDocument(String documentId, String sourceText, byte[] diskBytes) {
@@ -248,15 +294,34 @@ public final class WtiStructuredDocumentView extends Table {
         focusCaretBlock();
     }
 
+    private final com.badlogic.gdx.scenes.scene2d.InputListener dismissMenuListener =
+            new com.badlogic.gdx.scenes.scene2d.InputListener() {
+                @Override
+                public boolean touchDown(InputEvent event, float x, float y, int pointer, int button) {
+                    if (contextMenu.isVisible() && !contextMenu.containsActor(event.getTarget())) {
+                        contextMenu.hideMenu(false);
+                    }
+                    return false;
+                }
+            };
+
     @Override
     protected void setStage(Stage stage) {
         final Stage oldStage = getStage();
         if (oldStage != null && oldStage != stage) {
             linkPopup.remove();
+            contextMenu.remove();
+            oldStage.removeCaptureListener(dismissMenuListener);
         }
         super.setStage(stage);
-        if (stage != null && linkPopup.getStage() != stage) {
-            stage.addActor(linkPopup);
+        if (stage != null) {
+            if (linkPopup.getStage() != stage) {
+                stage.addActor(linkPopup);
+            }
+            if (contextMenu.getStage() != stage) {
+                stage.addActor(contextMenu);
+            }
+            stage.addCaptureListener(dismissMenuListener);
         }
     }
 
@@ -272,9 +337,16 @@ public final class WtiStructuredDocumentView extends Table {
             focusCaretBlock();
         }
 
-        final String dirtyDot = snapshot.isDirty() ? "* " : "";
-        statusLabel.setText(dirtyDot + "L" + snapshot.getCaretLine() + ":C" + snapshot.getCaretColumn()
+        if (snapshot.isDirty()) {
+            savedBadgeLabel.setText(" Unsaved ");
+            savedBadgeLabel.setStyle(theme.getUnsavedBadgeStyle());
+        } else {
+            savedBadgeLabel.setText(" Saved ");
+            savedBadgeLabel.setStyle(theme.getSavedBadgeStyle());
+        }
+        statusLabel.setText("L" + snapshot.getCaretLine() + ":C" + snapshot.getCaretColumn()
                 + "  \u00b7  " + snapshot.getStatusMessage());
+        breadcrumbBar.syncTrail(snapshot.getFocusTrail());
         final int diagCount = snapshot.getDiagnostics().size();
         diagLabel.setText(diagCount == 0 ? "" : " " + diagCount + " issue" + (diagCount == 1 ? "" : "s") + " ");
         undoButton.setDisabled(!snapshot.canUndo());
