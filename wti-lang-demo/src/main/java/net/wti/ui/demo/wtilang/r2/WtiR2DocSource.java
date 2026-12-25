@@ -232,7 +232,27 @@ public final class WtiR2DocSource implements WtiDocSource {
                 items.add(new WtiDocEmbed(itemAddress, embed.label(), embed.isInline(), embed.isSmall(), body));
             } else if (inline instanceof Reference) {
                 final Reference ref = (Reference) inline;
-                items.add(new WtiDocUnsupported(itemAddress, "reference", formatReference(ref)));
+                if (ref.isQualified() && ref.link() != null) {
+                    final Link refLink = ref.link();
+                    final Quote refQuote = ref.quote();
+                    items.add(new WtiDocPiece(
+                            itemAddress + ".author",
+                            "@" + ref.identifier() + ": ",
+                            WtiDocFormat.BOLD));
+                    if (refQuote != null) {
+                        items.add(new WtiDocPiece(
+                                itemAddress + ".quote",
+                                "\u201c" + refQuote.text() + "\u201d ",
+                                WtiDocFormat.ITALIC));
+                    }
+                    items.add(new WtiDocLink(
+                            itemAddress + ".link",
+                            refLink.target(),
+                            refQuote != null ? ("\u2197 " + refLink.text()) : refLink.text(),
+                            refLink.isExternal()));
+                } else {
+                    items.add(new WtiDocUnsupported(itemAddress, "reference", formatReference(ref)));
+                }
             } else if (inline instanceof Quote) {
                 final Quote quote = (Quote) inline;
                 items.add(new WtiDocUnsupported(itemAddress, "quote", quote.text()));

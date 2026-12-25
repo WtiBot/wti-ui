@@ -17,17 +17,14 @@ import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Array;
 import net.wti.ui.components.wti.doc.WtiDocEmbed;
-import net.wti.ui.components.wti.doc.WtiDocFailure;
 import net.wti.ui.components.wti.doc.WtiDocLink;
 import net.wti.ui.components.wti.doc.WtiDocSource;
-import net.wti.ui.components.wti.doc.WtiDocUnsupported;
 import net.wti.ui.components.wti.legacy.WtiLegacyDocSource;
 import net.wti.ui.demo.wtilang.api.WtiDemoInteractionListener;
 import net.wti.ui.demo.wtilang.api.WtiDemoRendererAdapter;
 import net.wti.ui.demo.wtilang.api.WtiDemoShellView;
 import net.wti.ui.demo.wtilang.api.WtiExampleCatalog;
 import net.wti.ui.demo.wtilang.api.WtiExampleEntry;
-import net.wti.ui.demo.wtilang.api.WtiFeatureStatus;
 import net.wti.ui.demo.wtilang.api.WtiRenderedDocument;
 import net.wti.ui.demo.wtilang.editor.InMemoryWtiDocumentStore;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
@@ -35,42 +32,37 @@ import net.wti.ui.demo.wtilang.editor.WtiLegacyEmbedSpanScanner;
 import net.wti.ui.demo.wtilang.editor.WtiRegionLocator;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorBridge;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorPanel;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement;
+import net.wti.ui.demo.wtilang.live.ui.WtiEditorWorkspaceHost;
+import net.wti.ui.demo.wtilang.live.ui.WtiStructuredDocumentView;
 import net.wti.ui.demo.wtilang.r2.WtiR2DemoRendererAdapter;
 import net.wti.ui.demo.wtilang.r2.WtiR2DocSource;
 import net.wti.ui.demo.wtilang.r2.WtiR2EmbedRegionLocator;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/// Standalone split-pane Scene2D shell for inspecting built-in WTI-lang examples.
+/// Standalone split-pane Scene2D shell for inspecting and editing WTI-lang documents.
 ///
-/// The left pane displays the exact verbatim source text alongside its UTF-8 byte count and
-/// detected line-ending style without ever trimming or normalizing the string. The right
-/// pane mounts the rendered document actor on a light paper card and surfaces an explicit
-/// banner whenever parsing fails or unsupported/marker-only nodes are present.
+/// Composes {@link WtiDemoMetadataBar}, {@link WtiDemoWarningBanner},
+/// {@link WtiCitationSourceBanner}, {@link WtiDemoLiveModeHost}, {@link WtiSourceStats},
+/// {@link WtiDemoSeparateEmbedOverlay}, and {@link WtiScopedEditorBridge}.
 public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
-    /// Callback interface wired by the host app for interactive UI zoom controls.
     public interface ZoomListener {
-
-        /// Steps effective UI scale down.
         void onZoomOut();
 
-        /// Resets interactive zoom to 100%.
         void onZoomReset();
 
-        /// Steps effective UI scale up.
         void onZoomIn();
     }
 
     private static final String PREV_GLYPH = "\u2039";
     private static final String NEXT_GLYPH = "\u203a";
 
-    private final WtiExampleCatalog catalog;
     private final WtiDemoRendererAdapter renderer;
     private final WtiDemoShellTheme theme;
     private final List<WtiExampleEntry> entries;
@@ -80,26 +72,33 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final TextButton zoomResetButton;
     private final TextButton zoomInButton;
     private final Label dialectPinLabel;
-    private final Label statusBadgeLabel;
-    private final Label featureAreaLabel;
-    private final Label referencesLabel;
-    private final Label expectedLabel;
-    private final Label limitationLabel;
     private final Label sourceHeaderStatsLabel;
     private final Label sourceLabel;
     private final ScrollPane sourceScrollPane;
     private final Label renderHeaderStatsLabel;
+    private final TextButton liveEditorModeButton;
+    private final TextButton multiPanelModeButton;
     private final TextButton editEmbedButton;
-    private final Table warningSlot;
-    private final Table warningBanner;
-    private final Label warningBannerLabel;
-    private final Table limitationSlot;
+    private final TextButton detailsToggleButton;
+    private final TextButton sourceToggleButton;
+    private final WtiDemoMetadataBar metadataBar;
+    private final WtiDemoWarningBanner warningBanner;
+    private final WtiCitationSourceBanner citationSourceBanner;
+    private final WtiDemoLiveModeHost liveModeHost;
     private final Table paperCard;
     private final ScrollPane renderedScrollPane;
     private final Label footerStatusLabel;
     private final WtiDemoSeparateEmbedOverlay overlay;
     private final WtiDemoInteractionListener hostListener;
     private final WtiScopedEditorBridge editorBridge;
+
+    private Table metadataSlot;
+    private Table splitTableRef;
+    private Table leftPaneRef;
+    private Table splitDividerRef;
+    private Table rightPaneRef;
+    private boolean detailsVisible;
+    private boolean sourcePaneVisible = true;
 
     private ZoomListener zoomListener;
     private boolean updatingSelection;
@@ -109,14 +108,12 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private WtiRenderedDocument currentRender;
     private String displayedSourceText = "";
     private String lineEndingSummary = "None";
-    private String warningBannerText = "";
     private String lastEventMessage = "Ready";
     private String statusMessage = "";
     private int openInlineEmbedCount;
     private Set<String> previousOpenInlineAddresses = new LinkedHashSet<String>();
     private String lastOpenedInlineAddress;
 
-    /// Constructs the split shell with an in-memory document store and selects the first entry.
     public WtiDemoSplitShell(
             WtiExampleCatalog catalog,
             WtiDemoRendererAdapter renderer,
@@ -124,7 +121,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         this(catalog, renderer, theme, new InMemoryWtiDocumentStore());
     }
 
-    /// Constructs the split shell with an explicit {@link WtiDocumentStore} for M2 scoped edits.
     public WtiDemoSplitShell(
             WtiExampleCatalog catalog,
             WtiDemoRendererAdapter renderer,
@@ -139,7 +135,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         if (theme == null) {
             throw new IllegalArgumentException("theme must not be null");
         }
-        this.catalog = catalog;
         this.renderer = renderer;
         this.theme = theme;
         final List<WtiExampleEntry> rawEntries = catalog.getEntries();
@@ -151,28 +146,25 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         }
 
         this.selectBox = new SelectBox<WtiExampleEntry>(theme.getSelectBox());
-        this.zoomOutButton = new TextButton("A-", theme.getButton());
-        this.zoomOutButton.addListener(new ClickListener() {
+        this.zoomOutButton = makeZoomButton("A-", new Runnable() {
             @Override
-            public void clicked(InputEvent event, float x, float y) {
+            public void run() {
                 if (zoomListener != null) {
                     zoomListener.onZoomOut();
                 }
             }
         });
-        this.zoomResetButton = new TextButton("100%", theme.getButton());
-        this.zoomResetButton.addListener(new ClickListener() {
+        this.zoomResetButton = makeZoomButton("100%", new Runnable() {
             @Override
-            public void clicked(InputEvent event, float x, float y) {
+            public void run() {
                 if (zoomListener != null) {
                     zoomListener.onZoomReset();
                 }
             }
         });
-        this.zoomInButton = new TextButton("A+", theme.getButton());
-        this.zoomInButton.addListener(new ClickListener() {
+        this.zoomInButton = makeZoomButton("A+", new Runnable() {
             @Override
-            public void clicked(InputEvent event, float x, float y) {
+            public void run() {
                 if (zoomListener != null) {
                     zoomListener.onZoomIn();
                 }
@@ -182,22 +174,8 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         this.dialectPinLabel.setEllipsis(true);
         this.dialectPinLabel.setAlignment(Align.left);
 
-        this.statusBadgeLabel = new Label("", theme.getBadgeWorks());
-        this.statusBadgeLabel.setAlignment(Align.center);
-        this.featureAreaLabel = new Label("", theme.getHeading());
-        this.featureAreaLabel.setAlignment(Align.left);
-        this.referencesLabel = new Label("", theme.getMuted());
-        this.referencesLabel.setAlignment(Align.left);
-        this.referencesLabel.setWrap(true);
-        this.expectedLabel = new Label("", theme.getUi());
-        this.expectedLabel.setWrap(true);
-        this.expectedLabel.setAlignment(Align.topLeft);
-        this.limitationLabel = new Label("", theme.getMuted());
-        this.limitationLabel.setWrap(true);
-        this.limitationLabel.setAlignment(Align.topLeft);
-        this.limitationSlot = new Table();
-        this.limitationSlot.top().left();
-
+        this.metadataBar = new WtiDemoMetadataBar(theme);
+        this.warningBanner = new WtiDemoWarningBanner(theme);
         this.sourceHeaderStatsLabel = new Label("", theme.getMuted());
         this.sourceHeaderStatsLabel.setAlignment(Align.right);
         this.sourceLabel = new Label("", theme.getSource());
@@ -227,17 +205,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             }
         });
 
-        this.warningBannerLabel = new Label("", labelStyleWithoutBackground(theme.getWarning()));
-        this.warningBannerLabel.setWrap(true);
-        this.warningBannerLabel.setAlignment(Align.topLeft);
-        this.warningBanner = new Table();
-        if (theme.getWarning().background != null) {
-            this.warningBanner.setBackground(theme.getWarning().background);
-        }
-        this.warningBanner.add(warningBannerLabel).growX().minWidth(0f).top().left().pad(6f, 10f, 6f, 10f);
-        this.warningSlot = new Table();
-        this.warningSlot.top().left();
-
         this.paperCard = new Table();
         if (theme.getPaper() != null) {
             this.paperCard.setBackground(theme.getPaper());
@@ -254,18 +221,11 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
         this.hostListener = createInteractionListener();
         final boolean useR2 = renderer instanceof WtiR2DemoRendererAdapter;
-        final WtiDocSource editorSource = useR2
-                ? WtiR2DocSource.strictForEditing()
-                : new WtiLegacyDocSource();
-        final WtiRegionLocator editorLocator = useR2
-                ? new WtiR2EmbedRegionLocator()
-                : new WtiLegacyEmbedSpanScanner();
+        final WtiDocSource editorSource = useR2 ? WtiR2DocSource.strictForEditing() : new WtiLegacyDocSource();
+        final WtiRegionLocator editorLocator = useR2 ? new WtiR2EmbedRegionLocator() : new WtiLegacyEmbedSpanScanner();
+        final WtiDocumentStore storeRef = documentStore == null ? new InMemoryWtiDocumentStore() : documentStore;
         this.editorBridge = new WtiScopedEditorBridge(
-                editorSource,
-                editorLocator,
-                documentStore == null ? new InMemoryWtiDocumentStore() : documentStore,
-                theme,
-                createEditorHostCallbacks());
+                editorSource, editorLocator, storeRef, theme, createEditorHostCallbacks());
         this.overlay = new WtiDemoSeparateEmbedOverlay(theme, hostListener, new Runnable() {
             @Override
             public void run() {
@@ -281,6 +241,52 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             }
         });
 
+        this.detailsVisible = !useR2;
+        this.detailsToggleButton = new TextButton(detailsVisible ? "Hide Details" : "Details", theme.getButton());
+        this.detailsToggleButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleDetailsVisible();
+            }
+        });
+        this.sourceToggleButton = new TextButton("Hide Source", theme.getButton());
+        this.sourceToggleButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleSourcePaneVisible();
+            }
+        });
+        this.liveEditorModeButton = new TextButton(useR2 ? "Reader View" : "Live Editor", theme.getButton());
+        this.liveEditorModeButton.setVisible(useR2);
+        this.liveEditorModeButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleLiveEditorMode();
+            }
+        });
+        this.multiPanelModeButton = new TextButton("Multi-Panel", theme.getButton());
+        this.multiPanelModeButton.setVisible(useR2);
+        this.multiPanelModeButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleMultiPanelMode();
+            }
+        });
+
+        this.citationSourceBanner = new WtiCitationSourceBanner(theme, new WtiCitationSourceBanner.OpenPanelListener() {
+            @Override
+            public void onOpenPanel(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+                liveModeHost.jumpToCitationSource(statement, sliceStart, sliceEnd);
+            }
+        });
+        this.liveModeHost = new WtiDemoLiveModeHost(
+                useR2,
+                this.entries,
+                storeRef,
+                theme,
+                this.renderedScrollPane,
+                createLiveModeCallbacks());
+
         buildLayout();
         populateSelectBox();
 
@@ -291,11 +297,108 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         }
     }
 
+    private WtiDemoLiveModeHost.HostCallbacks createLiveModeCallbacks() {
+        return new WtiDemoLiveModeHost.HostCallbacks() {
+            @Override
+            public void onLiveSourceChanged(String optionalPrefix, String newSource, String status) {
+                updateDisplayedSource(optionalPrefix, newSource);
+                if (status != null && !status.isEmpty()) {
+                    lastEventMessage = status;
+                    refreshStatusMessage();
+                }
+            }
+
+            @Override
+            public void onEventMessage(String message) {
+                lastEventMessage = message;
+                refreshStatusMessage();
+            }
+
+            @Override
+            public void onShowCitationBanner(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+                citationSourceBanner.show(statement, sliceStart, sliceEnd);
+                lastEventMessage = "Viewing cited source: @" + statement.getAuthorHandle()
+                        + " (" + statement.getSourceLabel() + ")";
+                refreshStatusMessage();
+                invalidateHierarchy();
+            }
+
+            @Override
+            public void onHideCitationBanner() {
+                citationSourceBanner.hide();
+                invalidateHierarchy();
+            }
+
+            @Override
+            public void onMountLiveActor(Actor actor, boolean showLegacyEditButton) {
+                editEmbedButton.setVisible(showLegacyEditButton);
+                paperCard.clearChildren();
+                paperCard.add(actor).growX().minWidth(0f).top().left().pad(8f);
+                invalidateHierarchy();
+            }
+
+            @Override
+            public void onMountReaderSnapshot(String liveText) {
+                editEmbedButton.setVisible(true);
+                final WtiExampleEntry snapshotEntry = copyEntryWithSource(selectedEntry, liveText);
+                final WtiRenderedDocument rendered = renderer.render(snapshotEntry, hostListener);
+                currentRender = rendered;
+                updateDisplayedSource("", liveText);
+                paperCard.clearChildren();
+                if (rendered.getActor() != null) {
+                    paperCard.add(rendered.getActor()).growX().minWidth(0f).top().left().pad(14f);
+                }
+                warningBanner.update(rendered);
+                renderHeaderStatsLabel.setText(rendered.getStatusSummary());
+                invalidateHierarchy();
+            }
+
+            @Override
+            public void onCloseLegacyEditorIfOpen() {
+                if (editorBridge.getPanel().isPanelOpen()) {
+                    editorBridge.closeEditor();
+                }
+            }
+
+            @Override
+            public void onDirtySwitchConfirmed(int targetIndex) {
+                selectIndex(targetIndex);
+            }
+
+            @Override
+            public void onUpdateModeButtons(String liveLabel, String multiLabel) {
+                liveEditorModeButton.setText(liveLabel);
+                multiPanelModeButton.setText(multiLabel);
+            }
+
+            @Override
+            public void onResetRenderedScroll() {
+                renderedScrollPane.setScrollY(0f);
+                refreshStatusMessage();
+                invalidateHierarchy();
+            }
+        };
+    }
+
+    private TextButton makeZoomButton(String label, final Runnable action) {
+        final TextButton button = new TextButton(label, theme.getButton());
+        button.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                action.run();
+            }
+        });
+        return button;
+    }
+
     private WtiDemoInteractionListener createInteractionListener() {
         return new WtiDemoInteractionListener() {
             @Override
             public void onLinkOpened(WtiDocLink link) {
                 if (link == null) {
+                    return;
+                }
+                if (liveModeHost.handleCitationLink(link.getTarget())) {
                     return;
                 }
                 final String kind = link.isExternal() ? "external" : "internal";
@@ -311,8 +414,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 if (editorBridge.getPanel().isPanelOpen()) {
                     editorBridge.closeEditor();
                 }
-                final String parentRev = resolveCurrentRevision();
-                overlay.showEmbed(parentRev, embed);
+                overlay.showEmbed(resolveCurrentRevision(), embed);
                 final String mode = embed.isSmall() ? "peek" : "page";
                 lastEventMessage = "Opened separate embed (" + mode + "): " + embed.getLabel();
                 refreshStatusMessage();
@@ -326,25 +428,16 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 }
                 openInlineEmbedCount = currentOpen.size();
                 if (!restoringOpenEmbeds) {
-                    final List<String> closed = new ArrayList<String>();
                     for (String addr : previousOpenInlineAddresses) {
                         if (!currentOpen.contains(addr)) {
-                            closed.add(addr);
+                            editorBridge.onInlineEmbedCollapsed(addr);
                         }
                     }
-                    final List<String> opened = new ArrayList<String>();
                     for (String addr : currentOpen) {
                         if (!previousOpenInlineAddresses.contains(addr)) {
-                            opened.add(addr);
+                            lastOpenedInlineAddress = addr;
+                            editorBridge.onInlineEmbedReopened(addr);
                         }
-                    }
-                    for (int i = 0; i < closed.size(); i++) {
-                        editorBridge.onInlineEmbedCollapsed(closed.get(i));
-                    }
-                    for (int i = 0; i < opened.size(); i++) {
-                        final String addr = opened.get(i);
-                        lastOpenedInlineAddress = addr;
-                        editorBridge.onInlineEmbedReopened(addr);
                     }
                 }
                 previousOpenInlineAddresses = currentOpen;
@@ -371,8 +464,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                     String newRevision,
                     String editedAddress,
                     String statusDetail) {
-                final Set<String> toRestore = new LinkedHashSet<String>(previousOpenInlineAddresses);
-                applyUpdatedSource(newSource, statusDetail, toRestore);
+                applyUpdatedSource(newSource, statusDetail, new LinkedHashSet<String>(previousOpenInlineAddresses));
             }
 
             @Override
@@ -381,8 +473,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                     String reopenedSource,
                     String reopenedRevision,
                     String statusDetail) {
-                final Set<String> toRestore = new LinkedHashSet<String>(previousOpenInlineAddresses);
-                applyUpdatedSource(reopenedSource, statusDetail, toRestore);
+                applyUpdatedSource(reopenedSource, statusDetail, new LinkedHashSet<String>(previousOpenInlineAddresses));
             }
 
             @Override
@@ -397,12 +488,15 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     }
 
     private void buildLayout() {
+        this.metadataSlot = new Table();
+        this.metadataSlot.top().left();
+        refreshMetadataSlot();
+
         final Table content = new Table();
         content.top().left();
         content.add(buildTopBar()).growX().row();
         content.add(buildDivider(1f, true)).height(1f).growX().row();
-        content.add(buildMetadataBar()).growX().row();
-        content.add(buildDivider(1f, true)).height(1f).growX().row();
+        content.add(metadataSlot).growX().row();
         content.add(buildSplitArea()).grow().row();
         content.add(buildDivider(1f, true)).height(1f).growX().row();
         content.add(buildFooterBar()).growX();
@@ -421,7 +515,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 selectPrevious();
             }
         });
-
         final TextButton nextButton = new TextButton(NEXT_GLYPH, theme.getButton());
         nextButton.addListener(new ClickListener() {
             @Override
@@ -429,7 +522,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 selectNext();
             }
         });
-
         final TextButton collapseButton = new TextButton("Collapse All", theme.getButton());
         collapseButton.addListener(new ClickListener() {
             @Override
@@ -446,7 +538,9 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 }
                 final WtiExampleEntry chosen = selectBox.getSelected();
                 if (chosen != null) {
-                    selectExample(chosen.getId());
+                    if (!selectExample(chosen.getId())) {
+                        event.cancel();
+                    }
                     focusSelectBox();
                 }
             }
@@ -493,10 +587,12 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         final Table controls = new Table();
         controls.add(prevButton).width(42f).height(38f).padRight(6f);
         controls.add(selectBox).growX().minWidth(140f).height(38f).padRight(6f);
-        controls.add(nextButton).width(42f).height(38f).padRight(10f);
+        controls.add(nextButton).width(42f).height(38f).padRight(8f);
+        controls.add(sourceToggleButton).height(38f).padRight(4f);
+        controls.add(detailsToggleButton).height(38f).padRight(8f);
         controls.add(zoomOutButton).height(38f).padRight(4f);
         controls.add(zoomResetButton).height(38f).padRight(4f);
-        controls.add(zoomInButton).height(38f).padRight(10f);
+        controls.add(zoomInButton).height(38f).padRight(8f);
         controls.add(collapseButton).height(38f);
 
         final Table topBar = new Table();
@@ -507,24 +603,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         topBar.add(controls).growX().row();
         topBar.add(dialectPinLabel).growX().minWidth(0f).padTop(4f);
         return topBar;
-    }
-
-    private Table buildMetadataBar() {
-        final Table headingRow = new Table();
-        headingRow.left();
-        headingRow.add(statusBadgeLabel).padRight(10f);
-        headingRow.add(featureAreaLabel).padRight(12f);
-        headingRow.add(referencesLabel).growX().minWidth(0f);
-
-        final Table metaBar = new Table();
-        if (theme.getPanel() != null) {
-            metaBar.setBackground(theme.getPanel());
-        }
-        metaBar.pad(6f, 12f, 6f, 12f);
-        metaBar.add(headingRow).growX().left().row();
-        metaBar.add(expectedLabel).growX().left().padTop(3f).row();
-        metaBar.add(limitationSlot).growX().left();
-        return metaBar;
     }
 
     private Table buildSplitArea() {
@@ -552,6 +630,8 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         }
         rightHeader.pad(5f, 12f, 5f, 12f);
         rightHeader.add(new Label("Rendered Output", theme.getUi())).left().padRight(10f);
+        rightHeader.add(liveEditorModeButton).height(34f).padRight(6f);
+        rightHeader.add(multiPanelModeButton).height(34f).padRight(8f);
         rightHeader.add(editEmbedButton).height(34f).padRight(10f);
         rightHeader.add(renderHeaderStatsLabel).growX().minWidth(0f).right();
 
@@ -563,15 +643,46 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         rightPane.top().left();
         rightPane.add(rightHeader).growX().minWidth(0f).row();
         rightPane.add(buildDivider(1f, true)).height(1f).growX().row();
-        rightPane.add(warningSlot).growX().minWidth(0f).row();
+        rightPane.add(liveModeHost.getDirtySwitchBanner()).growX().minWidth(0f).row();
+        rightPane.add(citationSourceBanner).growX().minWidth(0f).row();
+        rightPane.add(warningBanner).growX().minWidth(0f).row();
         rightPane.add(renderedScrollPane).grow().minWidth(0f).row();
         rightPane.add(editorBridge.getPanel()).growX().minWidth(0f);
 
         final Table split = new Table();
-        split.add(leftPane).grow().uniformX().minWidth(0f);
-        split.add(buildDivider(2f, false)).width(2f).growY();
-        split.add(rightPane).grow().uniformX().minWidth(0f);
+        this.splitTableRef = split;
+        this.leftPaneRef = leftPane;
+        this.splitDividerRef = buildDivider(2f, false);
+        this.rightPaneRef = rightPane;
+        rebuildSplitPanes();
         return split;
+    }
+
+    private void rebuildSplitPanes() {
+        if (splitTableRef == null || rightPaneRef == null) {
+            return;
+        }
+        splitTableRef.clearChildren();
+        if (sourcePaneVisible && leftPaneRef != null) {
+            splitTableRef.add(leftPaneRef).grow().uniformX().minWidth(0f);
+            splitTableRef.add(splitDividerRef).width(2f).growY();
+            splitTableRef.add(rightPaneRef).grow().uniformX().minWidth(0f);
+        } else {
+            splitTableRef.add(rightPaneRef).grow().minWidth(0f);
+        }
+        invalidateHierarchy();
+    }
+
+    private void refreshMetadataSlot() {
+        if (metadataSlot == null) {
+            return;
+        }
+        metadataSlot.clearChildren();
+        if (detailsVisible) {
+            metadataSlot.add(metadataBar).growX().row();
+            metadataSlot.add(buildDivider(1f, true)).height(1f).growX();
+        }
+        invalidateHierarchy();
     }
 
     private Table buildFooterBar() {
@@ -616,45 +727,38 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         currentRender = null;
         displayedSourceText = "";
         lineEndingSummary = "None";
-        warningBannerText = "";
         openInlineEmbedCount = 0;
         previousOpenInlineAddresses = new LinkedHashSet<String>();
         lastOpenedInlineAddress = null;
         editEmbedButton.setDisabled(true);
 
-        statusBadgeLabel.setText("EMPTY");
-        statusBadgeLabel.setStyle(theme.getBadgeUnsupported());
-        featureAreaLabel.setText("No examples configured");
-        referencesLabel.setText("");
-        expectedLabel.setText("The configured catalog returned no examples.");
-        limitationLabel.setText("");
+        metadataBar.showEmpty();
+        warningBanner.clearWarning();
         sourceHeaderStatsLabel.setText("0 B \u2022 None");
         sourceLabel.setText("");
         renderHeaderStatsLabel.setText("No document");
-        warningSlot.clearChildren();
-        warningBannerLabel.setText("");
-        limitationSlot.clearChildren();
         paperCard.clearChildren();
         lastEventMessage = "Catalog is empty";
         refreshStatusMessage();
     }
 
-    /// Selects an example by its zero-based index, wrapping cleanly within catalog bounds.
-    ///
-    /// @return true when the catalog is non-empty and the index was applied
     public boolean selectIndex(int index) {
         if (entries.isEmpty()) {
             return false;
         }
         final int wrapped = ((index % entries.size()) + entries.size()) % entries.size();
         final WtiExampleEntry entry = entries.get(wrapped);
+        if (liveModeHost.guardDirtySwitch(selectedEntry, entry, wrapped)) {
+            return false;
+        }
+        liveModeHost.hideDirtyBanner();
+        citationSourceBanner.hide();
         overlay.closeOverlay();
 
         selectedIndex = wrapped;
         selectedEntry = entry;
-        displayedSourceText = entry.getSourceText();
-        lineEndingSummary = detectLineEndings(displayedSourceText);
-        final int byteCount = displayedSourceText.getBytes(StandardCharsets.UTF_8).length;
+        updateDisplayedSource("", entry.getSourceText());
+        sourceScrollPane.setScrollY(0f);
 
         updatingSelection = true;
         try {
@@ -663,12 +767,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             updatingSelection = false;
         }
 
-        updateMetadataBar(entry);
-
-        sourceHeaderStatsLabel.setText(byteCount + " B \u2022 " + lineEndingSummary);
-        // Never trim or normalize the source text displayed in the left pane.
-        sourceLabel.setText(displayedSourceText);
-        sourceScrollPane.setScrollY(0f);
+        metadataBar.update(entry);
 
         final WtiRenderedDocument rendered = renderer.render(entry, hostListener);
         if (rendered == null) {
@@ -685,14 +784,16 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         editorBridge.onDocumentLoaded(entry.getId(), displayedSourceText);
         refreshEditButtonState();
 
-        paperCard.clearChildren();
-        final Actor docActor = rendered.getActor();
-        if (docActor != null) {
-            paperCard.add(docActor).growX().minWidth(0f).top().left().pad(14f);
+        if (!liveModeHost.mountLiveIfActive(entry)) {
+            editEmbedButton.setVisible(true);
+            paperCard.clearChildren();
+            if (rendered.getActor() != null) {
+                paperCard.add(rendered.getActor()).growX().minWidth(0f).top().left().pad(14f);
+            }
         }
         renderedScrollPane.setScrollY(0f);
 
-        updateWarningBanner(rendered);
+        warningBanner.update(rendered);
         renderHeaderStatsLabel.setText(rendered.getStatusSummary());
         final String reconcileWarning = editorBridge.getController().getLastReconcileWarning();
         final String loadedMessage = "Loaded " + (wrapped + 1) + "/" + entries.size() + ": " + entry.getTitle();
@@ -704,84 +805,11 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         return true;
     }
 
-    private void updateMetadataBar(WtiExampleEntry entry) {
-        final WtiFeatureStatus status = entry.getStatus();
-        statusBadgeLabel.setText(" " + status.getDisplayLabel().toUpperCase() + " ");
-        if (status == WtiFeatureStatus.WORKS) {
-            statusBadgeLabel.setStyle(theme.getBadgeWorks());
-        } else if (status == WtiFeatureStatus.PARTIAL) {
-            statusBadgeLabel.setStyle(theme.getBadgePartial());
-        } else {
-            statusBadgeLabel.setStyle(theme.getBadgeUnsupported());
-        }
-        featureAreaLabel.setText(entry.getFeatureArea());
-
-        final StringBuilder refs = new StringBuilder();
-        if (!entry.getQuestReferences().isEmpty()) {
-            refs.append(entry.getQuestReferences());
-        }
-        if (!entry.getTestReference().isEmpty()) {
-            if (refs.length() > 0) {
-                refs.append(" \u2022 ");
-            }
-            refs.append(entry.getTestReference());
-        }
-        referencesLabel.setText(refs.toString());
-
-        expectedLabel.setText(entry.getExpectedBehavior().isEmpty()
-                ? ""
-                : "Expected: " + entry.getExpectedBehavior());
-        limitationSlot.clearChildren();
-        if (entry.getDialectLimitation().isEmpty()) {
-            limitationLabel.setText("");
-        } else {
-            limitationLabel.setText("Dialect note: " + entry.getDialectLimitation());
-            limitationSlot.add(limitationLabel).growX().left().padTop(2f);
-        }
-    }
-
-    private void updateWarningBanner(WtiRenderedDocument rendered) {
-        final List<WtiDocUnsupported> unsupported = rendered.getUnsupportedNodes();
-        final boolean hasUnsupported = unsupported != null && !unsupported.isEmpty();
-        if (rendered.isSuccess() && !hasUnsupported) {
-            warningBannerText = "";
-            warningBannerLabel.setText("");
-            warningSlot.clearChildren();
-            return;
-        }
-        final StringBuilder message = new StringBuilder();
-        if (!rendered.isSuccess()) {
-            final WtiDocFailure failure = rendered.getFailure();
-            message.append("Parse failed");
-            if (failure != null && failure.getLine() > 0) {
-                message.append(" at line ").append(failure.getLine());
-                if (failure.getColumn() > 0) {
-                    message.append(":").append(failure.getColumn());
-                }
-            }
-            if (failure != null && !failure.getMessage().isEmpty()) {
-                message.append(" - ").append(failure.getMessage());
-            }
-            message.append(". Raw text is shown below without silent edits.");
-        }
-        if (hasUnsupported) {
-            if (message.length() > 0) {
-                message.append("\n");
-            }
-            final Set<String> kinds = new LinkedHashSet<String>();
-            for (int i = 0; i < unsupported.size(); i++) {
-                kinds.add(unsupported.get(i).getKind());
-            }
-            message.append("Unsupported / marker-only nodes: ")
-                    .append(unsupported.size())
-                    .append(" (")
-                    .append(joinStrings(kinds, ", "))
-                    .append("). Shown inline as faint markers.");
-        }
-        warningBannerText = message.toString();
-        warningBannerLabel.setText(warningBannerText);
-        warningSlot.clearChildren();
-        warningSlot.add(warningBanner).growX();
+    private void updateDisplayedSource(String optionalPrefix, String text) {
+        displayedSourceText = text == null ? "" : text;
+        lineEndingSummary = WtiSourceStats.detectLineEndings(displayedSourceText);
+        sourceHeaderStatsLabel.setText(WtiSourceStats.formatHeaderStats(optionalPrefix, displayedSourceText));
+        sourceLabel.setText(displayedSourceText);
     }
 
     private void refreshStatusMessage() {
@@ -791,7 +819,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             summary.append(" | ").append(currentRender.getStatusSummary());
         }
         summary.append(" | Inline open: ").append(openInlineEmbedCount);
-        if (overlay.isOverlayOpen()) {
+        if (overlay != null && overlay.isOverlayOpen()) {
             summary.append(" | Overlay: ").append(overlay.getCurrentEmbedLabel());
         }
         statusMessage = summary.toString();
@@ -802,29 +830,136 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         if (currentRender != null && currentRender.getDocument() != null) {
             return currentRender.getDocument().getRevision();
         }
-        if (selectedEntry != null) {
-            return selectedEntry.getId();
-        }
-        return "demo";
+        return selectedEntry != null ? selectedEntry.getId() : "demo";
     }
 
-    /// Selects the next example in catalog order, wrapping from last back to first.
+    private String resolveEditableOpenAddress() {
+        if (lastOpenedInlineAddress != null
+                && previousOpenInlineAddresses.contains(lastOpenedInlineAddress)
+                && editorBridge.canEditAddress(lastOpenedInlineAddress)) {
+            return lastOpenedInlineAddress;
+        }
+        if (currentRender != null) {
+            final List<String> open = currentRender.getOpenEmbedAddresses();
+            if (open != null) {
+                for (int i = open.size() - 1; i >= 0; i--) {
+                    final String addr = open.get(i);
+                    if (editorBridge.canEditAddress(addr)) {
+                        return addr;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private void refreshEditButtonState() {
+        editEmbedButton.setDisabled(resolveEditableOpenAddress() == null);
+    }
+
+    private void applyUpdatedSource(String newSource, String statusDetail, Set<String> toRestore) {
+        if (selectedEntry == null || newSource == null) {
+            return;
+        }
+        final WtiExampleEntry updatedEntry = copyEntryWithSource(selectedEntry, newSource);
+        updateDisplayedSource("", newSource);
+
+        final WtiRenderedDocument rendered = renderer.render(updatedEntry, hostListener);
+        if (rendered == null) {
+            throw new IllegalStateException("renderer returned null for example id " + updatedEntry.getId());
+        }
+        currentRender = rendered;
+        paperCard.clearChildren();
+        if (rendered.getActor() != null) {
+            paperCard.add(rendered.getActor()).growX().minWidth(0f).top().left().pad(14f);
+        }
+        warningBanner.update(rendered);
+        renderHeaderStatsLabel.setText(rendered.getStatusSummary());
+
+        restoringOpenEmbeds = true;
+        try {
+            if (toRestore != null) {
+                for (String addr : toRestore) {
+                    rendered.toggleEmbed(addr);
+                }
+            }
+        } finally {
+            restoringOpenEmbeds = false;
+        }
+        final List<String> openNow = rendered.getOpenEmbedAddresses();
+        previousOpenInlineAddresses = new LinkedHashSet<String>();
+        if (openNow != null) {
+            previousOpenInlineAddresses.addAll(openNow);
+        }
+        if (lastOpenedInlineAddress != null && !previousOpenInlineAddresses.contains(lastOpenedInlineAddress)) {
+            lastOpenedInlineAddress = previousOpenInlineAddresses.isEmpty()
+                    ? null
+                    : new ArrayList<String>(previousOpenInlineAddresses)
+                            .get(previousOpenInlineAddresses.size() - 1);
+        }
+        openInlineEmbedCount = previousOpenInlineAddresses.size();
+        refreshEditButtonState();
+        if (statusDetail != null && !statusDetail.isEmpty()) {
+            lastEventMessage = statusDetail;
+        }
+        refreshStatusMessage();
+        invalidateHierarchy();
+    }
+
+    private static WtiExampleEntry copyEntryWithSource(WtiExampleEntry base, String newSource) {
+        return new WtiExampleEntry(
+                base.getId(),
+                base.getTitle(),
+                base.getFeatureArea(),
+                base.getQuestReferences(),
+                base.getStatus(),
+                base.getExpectedBehavior(),
+                base.getDialectLimitation(),
+                base.getTestReference(),
+                newSource);
+    }
+
+    private void focusSelectBox() {
+        final Stage stage = getStage();
+        if (stage != null && !overlay.isOverlayOpen()) {
+            stage.setKeyboardFocus(selectBox);
+        }
+    }
+
+    // ---- public & package-private API ----
+
+    public void toggleDetailsVisible() {
+        detailsVisible = !detailsVisible;
+        detailsToggleButton.setText(detailsVisible ? "Hide Details" : "Details");
+        refreshMetadataSlot();
+    }
+
+    public void toggleSourcePaneVisible() {
+        sourcePaneVisible = !sourcePaneVisible;
+        sourceToggleButton.setText(sourcePaneVisible ? "Hide Source" : "Show Source");
+        rebuildSplitPanes();
+    }
+
+    public boolean isSourcePaneVisible() {
+        return sourcePaneVisible;
+    }
+
+    public boolean isDetailsVisible() {
+        return detailsVisible;
+    }
+
     public void selectNext() {
-        if (entries.isEmpty()) {
-            return;
+        if (!entries.isEmpty()) {
+            selectIndex(selectedIndex + 1);
         }
-        selectIndex(selectedIndex + 1);
     }
 
-    /// Selects the previous example in catalog order, wrapping from first back to last.
     public void selectPrevious() {
-        if (entries.isEmpty()) {
-            return;
+        if (!entries.isEmpty()) {
+            selectIndex(selectedIndex - 1);
         }
-        selectIndex(selectedIndex - 1);
     }
 
-    /// Collapses all open inline embeds in the currently rendered document.
     public void collapseAll() {
         if (currentRender == null) {
             return;
@@ -888,13 +1023,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         return selectBox;
     }
 
-    private void focusSelectBox() {
-        final Stage stage = getStage();
-        if (stage != null && !overlay.isOverlayOpen()) {
-            stage.setKeyboardFocus(selectBox);
-        }
-    }
-
     boolean isSelectBoxOpen() {
         return selectBox.getScrollPane().hasParent();
     }
@@ -904,10 +1032,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             return false;
         }
         final int target = selectedIndex + delta;
-        if (target < 0 || target >= entries.size()) {
-            return false;
-        }
-        return selectIndex(target);
+        return target >= 0 && target < entries.size() && selectIndex(target);
     }
 
     public Label getSourceLabel() {
@@ -915,7 +1040,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     }
 
     public String getWarningBannerText() {
-        return warningBannerText;
+        return warningBanner.getWarningBannerText();
     }
 
     public String getDialectPinText() {
@@ -934,7 +1059,6 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         return sourceScrollPane;
     }
 
-    /// Opens the most recently opened inline embed in the scoped M2 editor.
     public boolean editOpenEmbed() {
         final String target = resolveEditableOpenAddress();
         if (target == null) {
@@ -945,14 +1069,44 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         return editorBridge.openEmbed(target);
     }
 
-    /// Opens a specific embed address in the scoped M2 editor.
     public boolean editEmbed(String address) {
         return editorBridge.openEmbed(address);
     }
 
-    /// Reloads the current example's saved bytes verbatim from the configured document store.
     public boolean reopenSavedDocument() {
         return editorBridge.reopenFromStore();
+    }
+
+    public boolean supportsLiveEditor() {
+        return liveModeHost.supportsLiveEditor();
+    }
+
+    public WtiEditorWorkspaceHost getWorkspaceHost() {
+        return liveModeHost.getWorkspaceHost();
+    }
+
+    public boolean isMultiPanelEnabled() {
+        return liveModeHost.isMultiPanelEnabled();
+    }
+
+    public boolean isLiveEditorEnabled() {
+        return liveModeHost.isLiveEditorEnabled();
+    }
+
+    public WtiStructuredDocumentView getLiveEditorView() {
+        return liveModeHost.getActiveView();
+    }
+
+    public boolean isLiveEditorActor(Actor actor) {
+        return liveModeHost.isLiveEditorActor(actor);
+    }
+
+    public void toggleMultiPanelMode() {
+        liveModeHost.toggleMultiPanelMode(selectedEntry);
+    }
+
+    public void toggleLiveEditorMode() {
+        liveModeHost.toggleLiveEditorMode(selectedEntry);
     }
 
     public WtiScopedEditorBridge getEditorBridge() {
@@ -963,20 +1117,18 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         return editorBridge.getPanel();
     }
 
-    public TextButton getEditEmbedButton() {
-        return editEmbedButton;
-    }
-
-    /// Registers a listener for the top-bar `A-`, `100%`, and `A+` zoom controls.
     public void setZoomListener(ZoomListener zoomListener) {
         this.zoomListener = zoomListener;
     }
 
-    /// Updates the text displayed on the zoom reset button (for example `"150%"`).
     public void updateZoomLabel(String label) {
         if (label != null && !label.isEmpty()) {
             zoomResetButton.setText(label);
         }
+    }
+
+    public TextButton getEditEmbedButton() {
+        return editEmbedButton;
     }
 
     TextButton getZoomOutButton() {
@@ -991,158 +1143,11 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         return zoomInButton;
     }
 
-    private String resolveEditableOpenAddress() {
-        if (lastOpenedInlineAddress != null
-                && previousOpenInlineAddresses.contains(lastOpenedInlineAddress)
-                && editorBridge.canEditAddress(lastOpenedInlineAddress)) {
-            return lastOpenedInlineAddress;
-        }
-        if (currentRender != null) {
-            final List<String> open = currentRender.getOpenEmbedAddresses();
-            if (open != null) {
-                for (int i = open.size() - 1; i >= 0; i--) {
-                    final String addr = open.get(i);
-                    if (editorBridge.canEditAddress(addr)) {
-                        return addr;
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    private void refreshEditButtonState() {
-        editEmbedButton.setDisabled(resolveEditableOpenAddress() == null);
-    }
-
-    private void applyUpdatedSource(String newSource, String statusDetail, Set<String> toRestore) {
-        if (selectedEntry == null || newSource == null) {
-            return;
-        }
-        final WtiExampleEntry updatedEntry = new WtiExampleEntry(
-                selectedEntry.getId(),
-                selectedEntry.getTitle(),
-                selectedEntry.getFeatureArea(),
-                selectedEntry.getQuestReferences(),
-                selectedEntry.getStatus(),
-                selectedEntry.getExpectedBehavior(),
-                selectedEntry.getDialectLimitation(),
-                selectedEntry.getTestReference(),
-                newSource);
-        displayedSourceText = newSource;
-        lineEndingSummary = detectLineEndings(newSource);
-        final int byteCount = newSource.getBytes(StandardCharsets.UTF_8).length;
-        sourceHeaderStatsLabel.setText(byteCount + " B \u2022 " + lineEndingSummary);
-        sourceLabel.setText(newSource);
-
-        final WtiRenderedDocument rendered = renderer.render(updatedEntry, hostListener);
-        if (rendered == null) {
-            throw new IllegalStateException("renderer returned null for example id " + updatedEntry.getId());
-        }
-        currentRender = rendered;
-        paperCard.clearChildren();
-        final Actor docActor = rendered.getActor();
-        if (docActor != null) {
-            paperCard.add(docActor).growX().minWidth(0f).top().left().pad(14f);
-        }
-        updateWarningBanner(rendered);
-        renderHeaderStatsLabel.setText(rendered.getStatusSummary());
-
-        restoringOpenEmbeds = true;
-        try {
-            if (toRestore != null) {
-                for (String addr : toRestore) {
-                    rendered.toggleEmbed(addr);
-                }
-            }
-        } finally {
-            restoringOpenEmbeds = false;
-        }
-        final List<String> openNow = rendered.getOpenEmbedAddresses();
-        previousOpenInlineAddresses = new LinkedHashSet<String>();
-        if (openNow != null) {
-            previousOpenInlineAddresses.addAll(openNow);
-        }
-        if (lastOpenedInlineAddress != null && !previousOpenInlineAddresses.contains(lastOpenedInlineAddress)) {
-            lastOpenedInlineAddress = previousOpenInlineAddresses.isEmpty()
-                    ? null
-                    : new ArrayList<String>(previousOpenInlineAddresses)
-                            .get(previousOpenInlineAddresses.size() - 1);
-        }
-        openInlineEmbedCount = previousOpenInlineAddresses.size();
-        refreshEditButtonState();
-        if (statusDetail != null && !statusDetail.isEmpty()) {
-            lastEventMessage = statusDetail;
-        }
-        refreshStatusMessage();
-        invalidateHierarchy();
-    }
-
     public WtiDemoSeparateEmbedOverlay getOverlay() {
         return overlay;
     }
 
-    /// Detects the exact line-ending convention present in a source string without altering it.
     static String detectLineEndings(String text) {
-        if (text == null || text.isEmpty()) {
-            return "None";
-        }
-        boolean hasCrlf = false;
-        boolean hasLf = false;
-        boolean hasCr = false;
-        final int length = text.length();
-        for (int i = 0; i < length; i++) {
-            final char c = text.charAt(i);
-            if (c == '\r') {
-                if (i + 1 < length && text.charAt(i + 1) == '\n') {
-                    hasCrlf = true;
-                    i++;
-                } else {
-                    hasCr = true;
-                }
-            } else if (c == '\n') {
-                hasLf = true;
-            }
-        }
-        final int kinds = (hasCrlf ? 1 : 0) + (hasLf ? 1 : 0) + (hasCr ? 1 : 0);
-        if (kinds == 0) {
-            return "None";
-        }
-        if (kinds > 1) {
-            final Set<String> found = new LinkedHashSet<String>();
-            if (hasCrlf) {
-                found.add("CRLF");
-            }
-            if (hasLf) {
-                found.add("LF");
-            }
-            if (hasCr) {
-                found.add("CR");
-            }
-            return "Mixed (" + joinStrings(found, "/") + ")";
-        }
-        if (hasCrlf) {
-            return "CRLF";
-        }
-        if (hasLf) {
-            return "LF";
-        }
-        return "CR";
-    }
-
-    /// Builds a warning-banner label style reusing font/color without duplicating the panel background.
-    private static Label.LabelStyle labelStyleWithoutBackground(Label.LabelStyle base) {
-        return new Label.LabelStyle(base.font, base.fontColor);
-    }
-
-    private static String joinStrings(Set<String> values, String separator) {
-        final StringBuilder builder = new StringBuilder();
-        for (String value : values) {
-            if (builder.length() > 0) {
-                builder.append(separator);
-            }
-            builder.append(value);
-        }
-        return builder.toString();
+        return WtiSourceStats.detectLineEndings(text);
     }
 }

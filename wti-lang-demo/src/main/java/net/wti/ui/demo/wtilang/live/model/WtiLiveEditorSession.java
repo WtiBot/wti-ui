@@ -1,0 +1,1274 @@
+package net.wti.ui.demo.wtilang.live.model;
+
+import de.mocra.cy.lang.parse.ParseResult;
+import de.mocra.cy.lang.parse.Reparser;
+import de.mocra.cy.lang.parse.TextEdit;
+import de.mocra.cy.lang.parse.WtiParser;
+import de.mocra.cy.lang.syntax.Diagnostic;
+import de.mocra.cy.lang.syntax.LineIndex;
+import de.mocra.cy.lang.syntax.SyntaxKind;
+import de.mocra.cy.lang.syntax.SyntaxNode;
+import de.mocra.cy.lang.syntax.SyntaxToken;
+import de.mocra.cy.lang.syntax.TextSpan;
+import net.wti.ui.components.wti.doc.WtiDocResult;
+import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.BlockNode;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.DocumentSnapshot;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineLinkSpan;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.JustExitedSide;
+import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.LinkIntentMode;
+import net.wti.ui.demo.wtilang.r2.WtiR2DocSource;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/// Authoritative lossless source buffer and editing session over the vendored r2 parser
+/// ({@code de.mocra.cy.lang.*}, zero LibGDX dependencies).
+///
+/// Single owner of the source buffer, {@link WtiLiveUndoStack}, incremental {@link Reparser},
+/// and snapshot publishing. Composes {@link WtiEmbedFocusTracker},
+/// {@link WtiLinkIntentController}, {@link WtiCitationController}, and stateless
+/// {@link WtiDocumentTransform} policies.
+public final class WtiLiveEditorSession {
+
+    public enum Direction {
+        LEFT,
+        RIGHT,
+        UP,
+        DOWN
+    }
+
+    public static final class SaveResult {
+
+        private final boolean saved;
+        private final boolean conflict;
+        private final boolean invalidSyntax;
+        private final String message;
+
+        private SaveResult(boolean saved, boolean conflict, boolean invalidSyntax, String message) {
+            this.saved = saved;
+            this.conflict = conflict;
+            this.invalidSyntax = invalidSyntax;
+            this.message = message;
+        }
+
+        public static SaveResult ok(String message) {
+            return new SaveResult(true, false, false, message);
+        }
+
+        public static SaveResult conflict(String message) {
+            return new SaveResult(false, true, false, message);
+        }
+
+        public static SaveResult invalid(String message) {
+            return new SaveResult(false, false, true, message);
+        }
+
+        public static SaveResult ioError(String message) {
+            return new SaveResult(false, false, false, message);
+        }
+
+        public boolean isSaved() {
+            return saved;
+        }
+
+        public boolean isConflict() {
+            return conflict;
+        }
+
+        public boolean isInvalidSyntax() {
+            return invalidSyntax;
+        }
+
+        public String getMessage() {
+            return message;
+        }
+    }
+
+    public interface Listener {
+        void onSnapshotChanged(DocumentSnapshot snapshot);
+    }
+
+    private final WtiR2DocSource strictSource = WtiR2DocSource.strictForEditing();
+    private final WtiLiveUndoStack undoStack = new WtiLiveUndoStack();
+    private final WtiEmbedFocusTracker embedTracker = new WtiEmbedFocusTracker();
+    private final WtiLinkIntentController linkController;
+    private final WtiCitationController citationController = new WtiCitationController();
+    private final List<Listener> listeners = new ArrayList<Listener>();
+
+    private WtiSaveTarget defaultSaveTarget;
+    private String documentId = "";
+    private String source = "";
+    private String savedSource = "";
+    private byte[] lastKnownDiskBytes;
+    private WtiSaveReceipt lastSaveReceipt;
+    private boolean readOnly;
+    private ParseResult parseResult;
+
+    private int caretOffset;
+    private int selectionAnchor;
+    private long version = 1L;
+    private long structureEpoch = 1L;
+    private String statusMessage = "Ready \u2014 type [label] or ->{ to author inline";
+    private DocumentSnapshot currentSnapshot;
+
+    public WtiLiveEditorSession(WtiLinkTargetProvider targetProvider) {
+        this.linkController = new WtiLinkIntentController(targetProvider, new WtiLinkIntentController.AsyncHost() {
+            @Override
+            public String getSource() {
+                return source;
+            }
+
+            @Override
+            public void onAsyncResultsUpdated() {
+                publish();
+            }
+        });
+        loadDocument("untitled", "", null);
+    }
+
+    public void setTargetProvider(WtiLinkTargetProvider targetProvider) {
+        linkController.setTargetProvider(targetProvider);
+    }
+
+    public WtiCitationProvider getCitationProvider() {
+        return citationController.getProvider();
+    }
+
+    public void setCitationProvider(WtiCitationProvider citationProvider) {
+        citationController.setProvider(citationProvider);
+    }
+
+    /// Re-scans pin health and publishes a fresh snapshot (e.g. after a sibling panel edits/saves).
+    public void refreshPinHealth() {
+        if (parseResult != null) {
+            publish();
+        }
+    }
+
+    public void setDefaultSaveTarget(WtiSaveTarget saveTarget) {
+        this.defaultSaveTarget = saveTarget;
+    }
+
+    public boolean isReadOnly() {
+        return readOnly;
+    }
+
+    public void setReadOnly(boolean readOnly) {
+        if (this.readOnly == readOnly) {
+            return;
+        }
+        this.readOnly = readOnly;
+        if (readOnly) {
+            linkController.clear();
+            citationController.clear();
+        }
+        statusMessage = readOnly ? "Read-only (Ctrl+Shift+R to edit)" : "Editing enabled";
+        publish();
+    }
+
+    public void toggleReadOnly() {
+        setReadOnly(!readOnly);
+    }
+
+    public List<String> collectSectionLabels() {
+        return embedTracker.collectSectionLabels();
+    }
+
+    public void addListener(Listener listener) {
+        if (listener != null && !listeners.contains(listener)) {
+            listeners.add(listener);
+        }
+    }
+
+    public void removeListener(Listener listener) {
+        listeners.remove(listener);
+    }
+
+    public String getDocumentId() {
+        return documentId;
+    }
+
+    public String getSource() {
+        return source;
+    }
+
+    public DocumentSnapshot getSnapshot() {
+        return currentSnapshot;
+    }
+
+    public boolean isPopoverEngaged() {
+        return linkController.isPopoverEngaged();
+    }
+
+    public boolean isAmbientLinkIntentActive() {
+        return linkController.isAmbientOrInline();
+    }
+
+    public boolean isInlineTargetMode() {
+        return linkController.isInlineTarget();
+    }
+
+    public boolean isCitationPickerActive() {
+        return citationController.isPickerActive();
+    }
+
+    public boolean isCitationResizerActive() {
+        return citationController.isResizerActive();
+    }
+
+    public WtiCitationHelper.CitationNodeInfo getCitationAtCaret() {
+        return WtiCitationHelper.findReferenceAtCaret(parseResult, caretOffset);
+    }
+
+    public static boolean isSingleUrl(String text) {
+        return WtiDocumentTransform.isSingleUrl(text);
+    }
+
+    // ---- document load / selection / cursor ----
+
+    public void loadDocument(String documentId, String newSource, byte[] diskBytes) {
+        this.documentId = documentId == null ? "untitled" : documentId;
+        this.source = newSource == null ? "" : newSource;
+        this.savedSource = this.source;
+        this.lastKnownDiskBytes = diskBytes == null ? null : Arrays.copyOf(diskBytes, diskBytes.length);
+        this.lastSaveReceipt = null;
+        this.parseResult = WtiParser.parse(this.source);
+        this.undoStack.clear();
+        this.caretOffset = 0;
+        this.selectionAnchor = 0;
+        linkController.clear();
+        citationController.clear();
+        embedTracker.reset(this.parseResult);
+        this.statusMessage = "Loaded " + this.documentId + " (" + this.source.length() + " chars)";
+        bumpStructureAndPublish();
+    }
+
+    public void setCaret(int offset, boolean extendSelection) {
+        final int safe = WtiParserContextHelper.clampToCodePointBoundary(source, offset, true);
+        if (safe == caretOffset && extendSelection) {
+            return;
+        }
+        caretOffset = safe;
+        if (!extendSelection) {
+            selectionAnchor = safe;
+        }
+        undoStack.breakCoalescing();
+        embedTracker.syncFocusStackWithCaret(parseResult, caretOffset);
+        linkController.clearIfCaretMovedOutside(safe);
+        citationController.clearIfCaretMovedOutside(safe);
+        publish();
+    }
+
+    public void selectAll() {
+        selectionAnchor = 0;
+        caretOffset = source.length();
+        undoStack.breakCoalescing();
+        linkController.clear();
+        publish();
+    }
+
+    public void selectRange(int anchor, int caret) {
+        this.selectionAnchor = WtiParserContextHelper.clampToCodePointBoundary(source, anchor, true);
+        this.caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, caret, true);
+        undoStack.breakCoalescing();
+        embedTracker.syncFocusStackWithCaret(parseResult, caretOffset);
+        linkController.clear();
+        publish();
+    }
+
+    public void selectWordAt(int offset) {
+        final int[] span = WtiWordNavigator.wordSpanAt(source, offset);
+        selectRange(span[0], span[1]);
+    }
+
+    public void selectLineAt(int offset) {
+        final int[] span = WtiWordNavigator.lineSpanAt(source, offset);
+        selectRange(span[0], span[1]);
+    }
+
+    public void moveCaretByWord(int dir, boolean extendSelection) {
+        if (dir < 0) {
+            setCaret(WtiWordNavigator.wordStartLeft(source, caretOffset), extendSelection);
+        } else if (dir > 0) {
+            setCaret(WtiWordNavigator.wordEndRight(source, caretOffset), extendSelection);
+        }
+    }
+
+    public String getSelectedText() {
+        final int start = Math.min(caretOffset, selectionAnchor);
+        final int end = Math.max(caretOffset, selectionAnchor);
+        return start == end ? "" : source.substring(start, end);
+    }
+
+    public void moveCaret(Direction direction, boolean extendSelection) {
+        if (direction == null) {
+            return;
+        }
+        if (!extendSelection) {
+            final int reentry = embedTracker.resolveJustExitedReentryCaret(direction, caretOffset);
+            if (reentry >= 0) {
+                caretOffset = reentry;
+                selectionAnchor = reentry;
+                statusMessage = "Re-entered section";
+                bumpStructureAndPublish();
+                return;
+            }
+        }
+        if (direction == Direction.LEFT) {
+            if (!extendSelection) {
+                final int stepped = embedTracker.resolveStepAcrossExpandedEmbedCaret(caretOffset, true);
+                if (stepped >= 0) {
+                    setCaret(stepped, false);
+                    return;
+                }
+            }
+            setCaret(WtiParserContextHelper.stepCodePoint(source, caretOffset, -1), extendSelection);
+        } else if (direction == Direction.RIGHT) {
+            if (!extendSelection) {
+                final int stepped = embedTracker.resolveStepAcrossExpandedEmbedCaret(caretOffset, false);
+                if (stepped >= 0) {
+                    setCaret(stepped, false);
+                    return;
+                }
+            }
+            setCaret(WtiParserContextHelper.stepCodePoint(source, caretOffset, 1), extendSelection);
+        }
+    }
+
+    // ---- formatting, clipboard & structural transforms ----
+
+    public void wrapSelection(String prefix, String suffix) {
+        if (!guardWritable()) {
+            return;
+        }
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        executePlan(WtiDocumentTransform.wrapOrUnwrap(source, selStart, selEnd, prefix, suffix));
+    }
+
+    public void wrapSelectionAsLink() {
+        if (!guardWritable()) {
+            return;
+        }
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        executePlan(WtiDocumentTransform.wrapAsLink(source, selStart, selEnd));
+        if (selStart != selEnd) {
+            final SyntaxNode link = WtiParserContextHelper.findLinkEndingAt(parseResult, caretOffset);
+            if (link != null) {
+                citationController.clear();
+                linkController.activate(link, LinkIntentMode.AMBIENT, -1L, "");
+                statusMessage = "Link created \u2014 keep typing ->{ or Tab / Ctrl+Space for options";
+                publish();
+            }
+        }
+    }
+
+    public void deleteWordBackward() {
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        if (selStart != selEnd) {
+            backspace();
+            return;
+        }
+        final int target = WtiWordNavigator.wordStartLeft(source, caretOffset);
+        if (target < caretOffset) {
+            applyEdit(new TextEdit(target, caretOffset, ""), target, WtiLiveUndoStack.EditKind.STRUCTURAL, true);
+        }
+    }
+
+    public void deleteWordForward() {
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        if (selStart != selEnd) {
+            deleteForward();
+            return;
+        }
+        final int target = WtiWordNavigator.wordEndRight(source, caretOffset);
+        if (target > caretOffset) {
+            applyEdit(new TextEdit(caretOffset, target, ""), caretOffset, WtiLiveUndoStack.EditKind.STRUCTURAL, true);
+        }
+    }
+
+    public String cutSelection() {
+        final String selected = getSelectedText();
+        if (selected.isEmpty()) {
+            return "";
+        }
+        backspace();
+        statusMessage = "Cut " + selected.length() + " chars";
+        publish();
+        return selected;
+    }
+
+    public void paste(String text) {
+        if (text == null || text.isEmpty() || !guardWritable()) {
+            return;
+        }
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        final WtiDocumentTransform.EditPlan urlPlan =
+                WtiDocumentTransform.planPasteUrlOverSelection(source, selStart, selEnd, text);
+        if (urlPlan != null) {
+            linkController.clear();
+            executePlan(urlPlan);
+            return;
+        }
+        pasteRaw(text);
+    }
+
+    public void pasteRaw(String text) {
+        if (text == null || text.isEmpty() || !guardWritable()) {
+            return;
+        }
+        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
+            structureEpoch++;
+        }
+        linkController.clear();
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        applyEdit(
+                new TextEdit(selStart, selEnd, text),
+                selStart + text.length(),
+                WtiLiveUndoStack.EditKind.STRUCTURAL,
+                true);
+        statusMessage = (embedTracker.activeEmbedId() > 0 && WtiDocumentTransform.hasMoreClosingBraces(text))
+                ? "Pasted " + text.length()
+                        + " chars (unbalanced '}' \u2014 Ctrl+Z then Right-click -> Paste Escaping Braces if unintended)"
+                : "Pasted " + text.length() + " chars";
+        publish();
+    }
+
+    public void pasteEscapingBraces(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        paste(text.replace("{", "\\{").replace("}", "\\}"));
+        statusMessage = "Pasted " + text.length() + " chars (braces escaped)";
+        publish();
+    }
+
+    public long extractSelectionToSection(WtiEmbedVariant variant, String defaultLabel) {
+        if (!guardWritable()) {
+            return -1L;
+        }
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        final WtiDocumentTransform.EditPlan plan =
+                WtiDocumentTransform.extractToSection(source, selStart, selEnd, variant, defaultLabel);
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        linkController.clear();
+        embedTracker.clearJustExited();
+        applySpliceAndReparse(plan.getEdit(), plan.getNewCaret(), true);
+        embedTracker.openAndFocusEnclosing(parseResult, plan.getNewCaret());
+        final long createdId = embedTracker.activeEmbedId();
+        statusMessage = plan.getStatusMessage();
+        bumpStructureAndPublish();
+        return createdId > 0 ? createdId : -1L;
+    }
+
+    public void insertSectionAtCaret(WtiEmbedVariant variant, String defaultLabel) {
+        final int pos = Math.min(caretOffset, selectionAnchor);
+        selectionAnchor = pos;
+        caretOffset = pos;
+        extractSelectionToSection(variant, defaultLabel);
+    }
+
+    public boolean renameEmbedLabel(long embedId, String newRawLabel) {
+        if (newRawLabel == null) {
+            return false;
+        }
+        if (newRawLabel.replace("\r", "").replace("\n", "").trim().isEmpty()) {
+            statusMessage = "Section label cannot be empty";
+            publish();
+            return false;
+        }
+        final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.renameEmbedLabel(
+                source, embedTracker.getEmbed(embedId), caretOffset, newRawLabel);
+        if (plan == null) {
+            return false;
+        }
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        applySpliceAndReparse(plan.getEdit(), plan.getNewCaret(), true);
+        statusMessage = plan.getStatusMessage();
+        bumpStructureAndPublish();
+        return true;
+    }
+
+    public boolean changeActiveEmbedVariant(WtiEmbedVariant variant) {
+        final long activeId = embedTracker.activeEmbedId();
+        if (activeId <= 0 || variant == null) {
+            return false;
+        }
+        changeEmbedVariant(activeId, variant);
+        return true;
+    }
+
+    public void changeEmbedVariant(long embedId, WtiEmbedVariant newVariant) {
+        final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.changeEmbedVariant(
+                source, embedTracker.getEmbed(embedId), caretOffset, newVariant);
+        if (plan == null) {
+            return;
+        }
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        applySpliceAndReparse(plan.getEdit(), plan.getNewCaret(), true);
+        statusMessage = plan.getStatusMessage();
+        bumpStructureAndPublish();
+    }
+
+    public boolean revertToSaved() {
+        if (source.equals(savedSource)) {
+            return false;
+        }
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        this.source = this.savedSource;
+        this.parseResult = WtiParser.parse(this.source);
+        this.caretOffset = WtiParserContextHelper.clampToCodePointBoundary(this.source, this.caretOffset, true);
+        this.selectionAnchor = this.caretOffset;
+        embedTracker.reset(this.parseResult);
+        linkController.clear();
+        citationController.clear();
+        statusMessage = "Reverted to saved version";
+        bumpStructureAndPublish();
+        return true;
+    }
+
+    // ---- find & replace ----
+
+    public List<WtiTextSearcher.MatchSpan> findMatches(String query, boolean caseSensitive) {
+        return WtiTextSearcher.findAll(source, query, caseSensitive);
+    }
+
+    public void jumpToMatch(int start, int end) {
+        final int safeStart = WtiParserContextHelper.clampToCodePointBoundary(source, start, true);
+        final int safeEnd = WtiParserContextHelper.clampToCodePointBoundary(source, end, false);
+        final boolean expandedAny = embedTracker.expandEnclosingEmbedsForOffset(parseResult, safeStart);
+        this.selectionAnchor = safeStart;
+        this.caretOffset = safeEnd;
+        embedTracker.clearJustExited();
+        undoStack.breakCoalescing();
+        embedTracker.syncFocusStackWithCaret(parseResult, caretOffset);
+        linkController.clear();
+        if (expandedAny) {
+            bumpStructureAndPublish();
+        } else {
+            publish();
+        }
+    }
+
+    public boolean replaceSelectionIfMatches(String query, String replacement, boolean caseSensitive) {
+        final int s = Math.min(caretOffset, selectionAnchor);
+        final int e = Math.max(caretOffset, selectionAnchor);
+        final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.replaceSelectionIfMatches(
+                source, s, e, query, replacement, caseSensitive);
+        if (plan == null) {
+            return false;
+        }
+        executePlan(plan);
+        return true;
+    }
+
+    public int replaceAllMatches(String query, String replacement, boolean caseSensitive) {
+        final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.replaceAllMatches(
+                source, query, replacement, caretOffset, caseSensitive);
+        if (plan == null) {
+            return 0;
+        }
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        applySpliceAndReparse(plan.getEdit(), plan.getNewCaret(), true);
+        statusMessage = plan.getStatusMessage();
+        bumpStructureAndPublish();
+        return parseCountFromStatus(plan.getStatusMessage());
+    }
+
+    // ---- typing / keyboard-first authoring ----
+
+    public void typeChar(char ch) {
+        if (!guardWritable()) {
+            return;
+        }
+        if (ch == '\r' || ch == '\n') {
+            insertNewline();
+            return;
+        }
+        if (ch < 32 || ch == 127) {
+            return;
+        }
+        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
+            structureEpoch++;
+        }
+
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        if (ch == '{' && selStart == selEnd) {
+            final WtiParserContextHelper.EmbedOpenerMatch opener =
+                    WtiParserContextHelper.findEmbedOpenerBeforeBrace(parseResult, source, caretOffset);
+            if (opener != null) {
+                morphIntoSectionEditor(opener);
+                return;
+            }
+            final long activeId = embedTracker.activeEmbedId();
+            if (activeId > 0 && !WtiParserContextHelper.isBraceLiteralAt(parseResult, caretOffset, '{')) {
+                exitActiveEmbed(activeId, JustExitedSide.BEFORE_TOP);
+                return;
+            }
+        }
+        if (ch == '}' && selStart == selEnd) {
+            final long activeId = embedTracker.activeEmbedId();
+            if (activeId > 0 && !WtiParserContextHelper.isBraceLiteralAt(parseResult, caretOffset, '}')) {
+                exitActiveEmbed(activeId, JustExitedSide.AFTER_BOTTOM);
+                return;
+            }
+        }
+
+        final boolean prevIntentInline = linkController.isInlineTarget();
+        final int oldIntentLabelStart = linkController.getLabelStart();
+        applyEdit(
+                new TextEdit(selStart, selEnd, String.valueOf(ch)),
+                selStart + 1,
+                WtiLiveUndoStack.EditKind.TYPING_RUN,
+                false);
+
+        final String linkStatus = linkController.updateAfterTypedChar(
+                ch, prevIntentInline, oldIntentLabelStart, parseResult, source, caretOffset);
+        if (linkStatus != null) {
+            if (!linkStatus.isEmpty()) {
+                statusMessage = linkStatus;
+            }
+            publish();
+            return;
+        }
+        if (!linkController.isActive() && !citationController.isResizerActive()) {
+            if (citationController.refreshTrigger(parseResult, source, caretOffset)) {
+                publish();
+            }
+        }
+    }
+
+    public void insertNewline() {
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        if (selStart == selEnd) {
+            if (linkController.isInlineTarget() && commitInlineSuggestion()) {
+                return;
+            }
+            SyntaxNode atCaret = WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset);
+            if (atCaret == null) {
+                atCaret = embedTracker.findCollapsedEmbedAdjacentTo(caretOffset);
+            }
+            if (atCaret != null && atCaret.kind() == SyntaxKind.EMBED) {
+                final Long id = embedTracker.getIdForNode(atCaret);
+                if (id != null) {
+                    openAndEnterEmbed(id);
+                    return;
+                }
+            }
+            if (atCaret != null && atCaret.kind() == SyntaxKind.LINK) {
+                citationController.clear();
+                linkController.activate(
+                        atCaret,
+                        LinkIntentMode.POPOVER_ENGAGED,
+                        -1L,
+                        WtiLinkIntentController.extractExistingLinkTarget(atCaret));
+                statusMessage = "Link editor \u2014 type to filter, Enter to apply, Esc to cancel";
+                publish();
+                return;
+            }
+        }
+        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
+            structureEpoch++;
+        }
+        linkController.clear();
+        final String newline = WtiParserContextHelper.detectPreferredLineEnding(source);
+        applyEdit(
+                new TextEdit(selStart, selEnd, newline),
+                selStart + newline.length(),
+                WtiLiveUndoStack.EditKind.TYPING_RUN,
+                false);
+    }
+
+    public void backspace() {
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        if (selStart != selEnd) {
+            applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
+            return;
+        }
+        if (caretOffset == 0) {
+            return;
+        }
+        if (tryUnwindEmptyEmbed()) {
+            return;
+        }
+        final int deleteFrom = WtiParserContextHelper.stepCodePoint(source, caretOffset, -1);
+        final char deletedChar = source.charAt(deleteFrom);
+        final boolean structural = deletedChar == '{' || deletedChar == '}';
+        applyEdit(
+                new TextEdit(deleteFrom, caretOffset, ""),
+                deleteFrom,
+                structural ? WtiLiveUndoStack.EditKind.STRUCTURAL : WtiLiveUndoStack.EditKind.DELETE_RUN,
+                structural);
+        if (linkController.updateAfterBackspace(deletedChar, source, caretOffset)) {
+            publish();
+        } else if (!linkController.isActive() && citationController.refreshTrigger(parseResult, source, caretOffset)) {
+            publish();
+        }
+    }
+
+    public void deleteForward() {
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        if (selStart != selEnd) {
+            applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
+            return;
+        }
+        if (caretOffset >= source.length()) {
+            return;
+        }
+        final int deleteTo = WtiParserContextHelper.stepCodePoint(source, caretOffset, 1);
+        final boolean structural = source.charAt(caretOffset) == '{' || source.charAt(caretOffset) == '}';
+        applyEdit(
+                new TextEdit(caretOffset, deleteTo, ""),
+                caretOffset,
+                structural ? WtiLiveUndoStack.EditKind.STRUCTURAL : WtiLiveUndoStack.EditKind.DELETE_RUN,
+                structural);
+    }
+
+    // ---- embed open/close/exit ----
+
+    public void exitToRoot() {
+        final long outermost = embedTracker.outermostEmbedId();
+        if (outermost <= 0) {
+            return;
+        }
+        final SyntaxNode node = embedTracker.getEmbed(outermost);
+        embedTracker.clearFocusStack();
+        linkController.clear();
+        if (node != null) {
+            caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, node.endOffset(), true);
+            selectionAnchor = caretOffset;
+        }
+        statusMessage = "Returned to document root";
+        bumpStructureAndPublish();
+    }
+
+    public void openAndEnterEmbed(long embedId) {
+        final SyntaxNode embedNode = embedTracker.getEmbed(embedId);
+        final TextSpan body = WtiParserContextHelper.embedBodySpan(embedNode);
+        if (embedNode == null || body == null) {
+            return;
+        }
+        linkController.clear();
+        embedTracker.clearJustExited();
+        embedTracker.openAndFocus(embedId);
+        caretOffset = body.end();
+        selectionAnchor = caretOffset;
+        statusMessage = "Editing " + WtiParserContextHelper.variantOf(embedNode).getBadge()
+                + " \u2014 type } to exit bottom, { to exit top";
+        bumpStructureAndPublish();
+    }
+
+    public void collapseEmbed(long embedId) {
+        final SyntaxNode embedNode = embedTracker.getEmbed(embedId);
+        embedTracker.collapse(embedId);
+        if (embedNode != null) {
+            caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, embedNode.endOffset(), true);
+            selectionAnchor = caretOffset;
+        }
+        statusMessage = "Section collapsed";
+        bumpStructureAndPublish();
+    }
+
+    public void toggleEmbed(long embedId) {
+        if (embedTracker.isOpen(embedId)) {
+            collapseEmbed(embedId);
+        } else {
+            openAndEnterEmbed(embedId);
+        }
+    }
+
+    public boolean escape() {
+        if (linkController.isActive()) {
+            dismissLinkPopover();
+            return true;
+        }
+        if (citationController.isActive()) {
+            dismissCitationIntent();
+            return true;
+        }
+        final long activeId = embedTracker.activeEmbedId();
+        if (activeId > 0) {
+            exitActiveEmbed(activeId, JustExitedSide.AFTER_BOTTOM);
+            return true;
+        }
+        return false;
+    }
+
+    // ---- link popover delegation ----
+
+    public boolean hasLinkAtCaret() {
+        return WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset) != null;
+    }
+
+    public boolean stepInlineSuggestion(int delta) {
+        if (!linkController.stepInlineSuggestion(delta)) {
+            return false;
+        }
+        publish();
+        return true;
+    }
+
+    public boolean commitInlineSuggestion() {
+        final WtiLinkSuggestion selected = linkController.selectedInlineSuggestion();
+        if (selected == null) {
+            return false;
+        }
+        applyLinkSuggestion(selected);
+        return true;
+    }
+
+    public boolean engageLinkPopover(boolean fromTab) {
+        if (fromTab) {
+            if (!linkController.engageFromTab()) {
+                return false;
+            }
+            statusMessage = "Link editor \u2014 type to filter, Enter to apply, Esc to cancel";
+            publish();
+            return true;
+        }
+        if (linkController.engageCurrent()) {
+            statusMessage = "Link editor \u2014 type to filter, Enter to apply, Esc to cancel";
+            publish();
+            return true;
+        }
+        final SyntaxNode node = WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset);
+        if (node == null) {
+            return false;
+        }
+        final Long id = embedTracker.getIdForNode(node);
+        citationController.clear();
+        linkController.activate(
+                node,
+                LinkIntentMode.POPOVER_ENGAGED,
+                id == null ? -1L : id.longValue(),
+                WtiLinkIntentController.extractExistingLinkTarget(node));
+        statusMessage = "Link editor \u2014 type to filter, Enter to apply, Esc to cancel";
+        publish();
+        return true;
+    }
+
+    public void updatePopoverQuery(String query) {
+        if (!linkController.isPopoverEngaged()) {
+            return;
+        }
+        linkController.updatePopoverQuery(query);
+        publish();
+    }
+
+    public void dismissLinkPopover() {
+        if (linkController.isActive()) {
+            linkController.clear();
+            statusMessage = "Link editor dismissed";
+            publish();
+        }
+    }
+
+    public void applyLinkSuggestion(WtiLinkSuggestion suggestion) {
+        final WtiLinkIntentController.ApplyPlan plan = linkController.planApplySuggestion(suggestion, source);
+        if (plan == null) {
+            return;
+        }
+        if (plan.changeExistingEmbedVariant) {
+            changeEmbedVariant(plan.existingEmbedId, plan.variant);
+            return;
+        }
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        applySpliceAndReparse(plan.edit, plan.newCaret, true);
+        if (plan.convertedToNewEmbed) {
+            embedTracker.openAndFocusEnclosing(parseResult, plan.newCaret);
+        }
+        statusMessage = plan.statusMessage;
+        bumpStructureAndPublish();
+    }
+
+    // ---- live @citation delegation ----
+
+    public boolean stepCitationSuggestion(int delta) {
+        if (!citationController.stepSuggestion(delta)) {
+            return false;
+        }
+        publish();
+        return true;
+    }
+
+    public boolean commitCitationSelection() {
+        if (!guardWritable()) {
+            return false;
+        }
+        return executeCitationPlan(citationController.planCommitSelected(parseResult, source));
+    }
+
+    public boolean selectCitationAuthor(int index) {
+        if (!guardWritable()) {
+            return false;
+        }
+        return executeCitationPlan(citationController.planSelectAuthor(index, source, false));
+    }
+
+    public boolean commitCitationMatch(int index) {
+        if (!guardWritable()) {
+            return false;
+        }
+        return executeCitationPlan(citationController.planCommitMatch(index, parseResult, source));
+    }
+
+    public boolean engageCitationSearchFocus() {
+        if (!citationController.engageSearchFocus()) {
+            return false;
+        }
+        publish();
+        return true;
+    }
+
+    public void updateCitationSearchQuery(String query) {
+        if (citationController.updateSearchQuery(query)) {
+            publish();
+        }
+    }
+
+    public boolean engageCitationAtCaret() {
+        final WtiCitationController.ActionPlan plan =
+                citationController.planEngageAtCaret(parseResult, source, caretOffset);
+        if (plan == null) {
+            return false;
+        }
+        if (plan.edit != null && !guardWritable()) {
+            return false;
+        }
+        return executeCitationPlan(plan);
+    }
+
+    public boolean resizeActiveCitation(int newSliceStart, int newSliceEnd, boolean structuralUndo) {
+        if (!guardWritable()) {
+            return false;
+        }
+        return executeCitationPlan(
+                citationController.planResize(newSliceStart, newSliceEnd, parseResult, source, structuralUndo));
+    }
+
+    public void dismissCitationIntent() {
+        if (citationController.isActive()) {
+            citationController.clear();
+            statusMessage = "Citation closed";
+            publish();
+        }
+    }
+
+    // ---- undo / redo / save ----
+
+    public boolean undo() {
+        final WtiLiveUndoStack.UndoFrame prev = undoStack.undo(captureUndoFrame(WtiLiveUndoStack.EditKind.STRUCTURAL));
+        if (prev == null) {
+            return false;
+        }
+        restoreUndoFrame(prev);
+        statusMessage = "Undo";
+        bumpStructureAndPublish();
+        return true;
+    }
+
+    public boolean redo() {
+        final WtiLiveUndoStack.UndoFrame next = undoStack.redo(captureUndoFrame(WtiLiveUndoStack.EditKind.STRUCTURAL));
+        if (next == null) {
+            return false;
+        }
+        restoreUndoFrame(next);
+        statusMessage = "Redo";
+        bumpStructureAndPublish();
+        return true;
+    }
+
+    public WtiSaveReceipt save(WtiSaveTarget target) {
+        final WtiSaveTarget active = target != null ? target : defaultSaveTarget;
+        if (active == null) {
+            final WtiSaveReceipt err = WtiSaveReceipt.ioError("No save target configured");
+            this.lastSaveReceipt = err;
+            statusMessage = err.getMessage();
+            publish();
+            return err;
+        }
+        final WtiDocResult check = strictSource.parse("save-check", source);
+        if (!check.isSuccess()) {
+            final String msg = "Save blocked: " + check.getFailure().getMessage()
+                    + " at " + check.getFailure().getLine() + ":" + check.getFailure().getColumn();
+            final WtiSaveReceipt invalid = WtiSaveReceipt.invalid(msg);
+            this.lastSaveReceipt = invalid;
+            statusMessage = msg;
+            publish();
+            return invalid;
+        }
+        final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
+        final WtiSaveReceipt receipt = active.save(documentId, "v" + version, bytes, lastKnownDiskBytes);
+        this.lastSaveReceipt = receipt;
+        if (receipt.isSuccess()) {
+            this.savedSource = source;
+            this.lastKnownDiskBytes = Arrays.copyOf(bytes, bytes.length);
+            this.undoStack.markSavePoint();
+        }
+        this.statusMessage = receipt.getMessage();
+        publish();
+        return receipt;
+    }
+
+    public SaveResult save(WtiDocumentStore store) {
+        final WtiSaveReceipt receipt = save(new LocalStoreWtiSaveTarget(store));
+        switch (receipt.getStatus()) {
+            case SAVED:
+            case SAVED_UNPUBLISHED:
+            case NOTHING_NEW:
+                return SaveResult.ok(receipt.getMessage());
+            case CONFLICT:
+                return SaveResult.conflict(receipt.getMessage());
+            case INVALID_SYNTAX:
+                return SaveResult.invalid(receipt.getMessage());
+            default:
+                return SaveResult.ioError(receipt.getMessage());
+        }
+    }
+
+    // ---- internal editing / reparse / snapshot publication ----
+
+    private boolean guardWritable() {
+        if (readOnly) {
+            statusMessage = "Read-only card \u2014 press Ctrl+Shift+R or click Lock to edit";
+            publish();
+            return false;
+        }
+        return true;
+    }
+
+    private void executePlan(WtiDocumentTransform.EditPlan plan) {
+        if (plan == null) {
+            return;
+        }
+        applyEdit(plan.getEdit(), plan.getNewCaret(), plan.getEditKind(), plan.isStructural());
+        if (!plan.getStatusMessage().isEmpty()) {
+            statusMessage = plan.getStatusMessage();
+            publish();
+        }
+    }
+
+    private boolean executeCitationPlan(WtiCitationController.ActionPlan plan) {
+        if (plan == null) {
+            return false;
+        }
+        if (plan.edit != null) {
+            applyEdit(plan.edit, plan.newCaret, plan.editKind, plan.structural);
+        }
+        citationController.applyPostPlanState(plan);
+        if (!plan.statusMessage.isEmpty()) {
+            statusMessage = plan.statusMessage;
+        }
+        publish();
+        return true;
+    }
+
+    private void morphIntoSectionEditor(WtiParserContextHelper.EmbedOpenerMatch opener) {
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        linkController.clear();
+        embedTracker.clearJustExited();
+        final int newCaret = caretOffset + 1;
+        applySpliceAndReparse(new TextEdit(caretOffset, caretOffset, "{}"), newCaret, true);
+        embedTracker.openAndFocusEnclosing(parseResult, newCaret);
+        statusMessage = "Opened " + opener.getVariant().getBadge()
+                + " section \u2014 type } to exit bottom, { to exit top";
+        bumpStructureAndPublish();
+    }
+
+    private void exitActiveEmbed(long embedId, JustExitedSide side) {
+        final SyntaxNode embedNode = embedTracker.getEmbed(embedId);
+        if (embedNode == null) {
+            embedTracker.collapse(embedId);
+            publish();
+            return;
+        }
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        linkController.clear();
+        embedTracker.markExited(embedId, side);
+        final int targetOffset = side == JustExitedSide.BEFORE_TOP
+                ? embedNode.offset()
+                : embedNode.endOffset();
+        caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, targetOffset, true);
+        selectionAnchor = caretOffset;
+        statusMessage = side == JustExitedSide.BEFORE_TOP
+                ? "Exited top \u2014 Right/Down to re-enter, keep typing to collapse"
+                : "Exited bottom \u2014 Left/Up to re-enter, keep typing to collapse";
+        bumpStructureAndPublish();
+    }
+
+    private boolean tryUnwindEmptyEmbed() {
+        final long activeId = embedTracker.activeEmbedId();
+        if (activeId <= 0) {
+            return false;
+        }
+        final SyntaxNode embedNode = embedTracker.getEmbed(activeId);
+        final TextSpan body = WtiParserContextHelper.embedBodySpan(embedNode);
+        if (embedNode == null || body == null || body.start() != body.end()
+                || caretOffset != body.start() || embedNode.firstChildToken(SyntaxKind.RBRACE) == null) {
+            return false;
+        }
+        final SyntaxToken lbrace = embedNode.firstChildToken(SyntaxKind.LBRACE);
+        final SyntaxToken rbrace = embedNode.firstChildToken(SyntaxKind.RBRACE);
+        if (lbrace == null || rbrace == null) {
+            return false;
+        }
+        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        embedTracker.collapse(activeId);
+        applySpliceAndReparse(new TextEdit(lbrace.offset(), rbrace.endOffset(), ""), lbrace.offset(), true);
+        statusMessage = "Unwound empty section";
+        bumpStructureAndPublish();
+        return true;
+    }
+
+    private void recordUndo(WtiLiveUndoStack.EditKind kind) {
+        undoStack.recordBeforeEdit(captureUndoFrame(kind), kind, embedTracker.activeEmbedId());
+    }
+
+    private void applyEdit(TextEdit edit, int newCaret, WtiLiveUndoStack.EditKind editKind, boolean structural) {
+        recordUndo(editKind);
+        applySpliceAndReparse(edit, newCaret, structural);
+        if (structural) {
+            bumpStructureAndPublish();
+        } else {
+            publish();
+        }
+    }
+
+    private void applySpliceAndReparse(TextEdit edit, int newCaret, boolean forceStructureBump) {
+        final ParseResult oldResult = this.parseResult;
+        final String newSource = edit.applyTo(this.source);
+        final Reparser.Reparse reparse = Reparser.reparse(oldResult, edit);
+        this.source = newSource;
+        this.parseResult = reparse.result();
+        this.caretOffset = WtiParserContextHelper.clampToCodePointBoundary(newSource, newCaret, true);
+        this.selectionAnchor = this.caretOffset;
+        if (embedTracker.trackAndReindex(reparse, this.parseResult, this.caretOffset) || forceStructureBump) {
+            structureEpoch++;
+        }
+    }
+
+    private WtiLiveUndoStack.UndoFrame captureUndoFrame(WtiLiveUndoStack.EditKind kind) {
+        return new WtiLiveUndoStack.UndoFrame(
+                source,
+                caretOffset,
+                selectionAnchor,
+                embedTracker.snapshotOpenIds(),
+                embedTracker.snapshotFocusIds(),
+                embedTracker.getJustExitedEmbedId(),
+                embedTracker.getJustExitedSide(),
+                kind,
+                embedTracker.activeEmbedId());
+    }
+
+    private void restoreUndoFrame(WtiLiveUndoStack.UndoFrame frame) {
+        this.source = frame.getSource();
+        this.parseResult = WtiParser.parse(this.source);
+        this.caretOffset = WtiParserContextHelper.clampToCodePointBoundary(this.source, frame.getCaretOffset(), true);
+        this.selectionAnchor = WtiParserContextHelper.clampToCodePointBoundary(
+                this.source, frame.getSelectionAnchor(), true);
+        embedTracker.restoreFromUndo(
+                this.parseResult,
+                frame.getOpenEmbedIds(),
+                frame.getFocusStackIds(),
+                frame.getJustExitedEmbedId(),
+                frame.getJustExitedSide());
+        linkController.clear();
+        citationController.clear();
+    }
+
+    private void bumpStructureAndPublish() {
+        structureEpoch++;
+        publish();
+    }
+
+    private void publish() {
+        version++;
+        final LineIndex lineIndex = parseResult.lines();
+        final int clampedCaret = Math.max(0, Math.min(caretOffset, source.length()));
+        final int line = lineIndex.line(clampedCaret) + 1;
+        final int col = lineIndex.column(clampedCaret) + 1;
+
+        final List<Diagnostic> diagnostics = parseResult.diagnostics();
+        final BlockNode rootBlock = WtiBlockTreeProjector.buildRoot(
+                parseResult,
+                embedTracker.getIdsByEmbed(),
+                embedTracker.getOpenEmbedIds(),
+                embedTracker.activeEmbedId(),
+                embedTracker.getJustExitedEmbedId(),
+                embedTracker.getJustExitedSide(),
+                diagnostics);
+        final List<InlineLinkSpan> linkSpans = WtiBlockTreeProjector.collectLinkSpans(parseResult.root());
+        final List<InlineStyleSpan> styleSpans = WtiBlockTreeProjector.collectStyleSpans(parseResult.root());
+        final String activeDocPath = embedTracker.buildCanonicalDocPath(documentId, parseResult);
+        final List<WtiPinHealthScanner.PinIssue> pinIssues =
+                WtiPinHealthScanner.scan(parseResult.root(), citationController.getProvider());
+
+        final boolean dirty = !source.equals(savedSource);
+        final boolean behindSave = undoStack.isBehindSavePoint();
+        String effectiveStatus = statusMessage;
+        if (behindSave && dirty && !effectiveStatus.contains("behind save")) {
+            effectiveStatus = "Undo behind save point \u00b7 " + effectiveStatus;
+        }
+
+        this.currentSnapshot = new DocumentSnapshot(
+                version,
+                structureEpoch,
+                source,
+                caretOffset,
+                selectionAnchor,
+                line,
+                col,
+                dirty,
+                readOnly,
+                behindSave,
+                lastSaveReceipt,
+                undoStack.canUndo(),
+                undoStack.canRedo(),
+                embedTracker.activeEmbedId(),
+                embedTracker.getJustExitedEmbedId(),
+                embedTracker.getJustExitedSide(),
+                embedTracker.buildFocusTrail(),
+                rootBlock,
+                linkSpans,
+                styleSpans,
+                diagnostics,
+                linkController.toSnapshot(),
+                citationController.toSnapshot(),
+                activeDocPath,
+                pinIssues,
+                effectiveStatus);
+
+        for (int i = 0; i < listeners.size(); i++) {
+            listeners.get(i).onSnapshotChanged(this.currentSnapshot);
+        }
+    }
+
+    private static int parseCountFromStatus(String status) {
+        if (status == null) {
+            return 0;
+        }
+        final String[] parts = status.split(" ");
+        for (int i = 0; i < parts.length; i++) {
+            try {
+                return Integer.parseInt(parts[i]);
+            } catch (NumberFormatException ignored) {
+                // Keep scanning.
+            }
+        }
+        return 0;
+    }
+}

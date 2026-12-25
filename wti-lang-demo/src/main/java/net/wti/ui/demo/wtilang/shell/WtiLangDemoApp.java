@@ -130,9 +130,13 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         });
     }
 
-    /// @return true when a {@link TextField} (including a scoped text editor) holds keyboard focus
+    /// @return true when a {@link TextField} or live structured editor actor holds keyboard focus
     public boolean isEditingText() {
-        return stage != null && stage.getKeyboardFocus() instanceof TextField;
+        if (stage == null) {
+            return false;
+        }
+        final Actor focused = stage.getKeyboardFocus();
+        return focused instanceof TextField || (shell != null && shell.isLiveEditorActor(focused));
     }
 
     /// Increases the interactive UI zoom multiplier by one preset step and refreshes the viewport.
@@ -235,6 +239,39 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
             if (keycode == Input.Keys.NUM_0 || keycode == Input.Keys.NUMPAD_0) {
                 resetZoom();
                 return true;
+            }
+            if (keycode == Input.Keys.E && shell.supportsLiveEditor()) {
+                shell.toggleLiveEditorMode();
+                return true;
+            }
+            if (keycode == Input.Keys.V && Gdx.input != null
+                    && (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
+                            || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT))) {
+                if (!isEditingText()) {
+                    shell.toggleSourcePaneVisible();
+                    return true;
+                }
+            }
+            if (shell.isLiveEditorEnabled() && !isEditingText() && shell.getWorkspaceHost() != null) {
+                final boolean shiftDown = Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
+                        || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT));
+                if (keycode == Input.Keys.S) {
+                    return shell.getWorkspaceHost().saveActive();
+                }
+                if (keycode == Input.Keys.Z) {
+                    return shiftDown
+                            ? shell.getWorkspaceHost().redoActive()
+                            : shell.getWorkspaceHost().undoActive();
+                }
+                if (keycode == Input.Keys.Y) {
+                    return shell.getWorkspaceHost().redoActive();
+                }
+                if (keycode == Input.Keys.F) {
+                    return shell.getWorkspaceHost().openFindInActive(false);
+                }
+                if (keycode == Input.Keys.H) {
+                    return shell.getWorkspaceHost().openFindInActive(true);
+                }
             }
         }
         if (isEditingText()) {
