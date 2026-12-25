@@ -28,7 +28,9 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
     private final WtiExampleCatalog catalog;
     private final WtiDemoRendererAdapterFactory adapterFactory;
     private final WtiDocumentStore documentStore;
+    private final WtiUiScale uiScale;
 
+    private ScreenViewport viewport;
     private Stage stage;
     private GdxThemeSgx sgxTheme;
     private WtiDemoShellTheme shellTheme;
@@ -36,7 +38,7 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
 
     /// Creates the app host with decoupled catalog and renderer factory collaborators.
     public WtiLangDemoApp(WtiExampleCatalog catalog, WtiDemoRendererAdapterFactory adapterFactory) {
-        this(catalog, adapterFactory, null);
+        this(catalog, adapterFactory, null, WtiUiScale.fromSystemProperty());
     }
 
     /// Creates the app host with an optional {@link WtiDocumentStore} for M2 scoped edits.
@@ -44,6 +46,15 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
             WtiExampleCatalog catalog,
             WtiDemoRendererAdapterFactory adapterFactory,
             WtiDocumentStore documentStore) {
+        this(catalog, adapterFactory, documentStore, WtiUiScale.fromSystemProperty());
+    }
+
+    /// Creates the app host with explicit {@link WtiDocumentStore} and {@link WtiUiScale}.
+    public WtiLangDemoApp(
+            WtiExampleCatalog catalog,
+            WtiDemoRendererAdapterFactory adapterFactory,
+            WtiDocumentStore documentStore,
+            WtiUiScale uiScale) {
         if (catalog == null) {
             throw new IllegalArgumentException("catalog must not be null");
         }
@@ -53,15 +64,37 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         this.catalog = catalog;
         this.adapterFactory = adapterFactory;
         this.documentStore = documentStore;
+        this.uiScale = uiScale == null ? WtiUiScale.fromSystemProperty() : uiScale;
     }
 
     @Override
     public void create() {
-        stage = new Stage(new ScreenViewport());
+        viewport = new ScreenViewport();
+        final int width = Gdx.graphics != null ? Gdx.graphics.getWidth() : 0;
+        final int height = Gdx.graphics != null ? Gdx.graphics.getHeight() : 0;
+        updateViewportScale(width, height);
+        stage = new Stage(viewport);
         sgxTheme = new GdxThemeSgx();
         shellTheme = WtiDemoShellTheme.fromSgx(sgxTheme);
         final WtiDemoRendererAdapter renderer = adapterFactory.create(shellTheme.getDocStyle());
         shell = new WtiDemoSplitShell(catalog, renderer, shellTheme, documentStore);
+        shell.setZoomListener(new WtiDemoSplitShell.ZoomListener() {
+            @Override
+            public void onZoomOut() {
+                zoomOut();
+            }
+
+            @Override
+            public void onZoomReset() {
+                resetZoom();
+            }
+
+            @Override
+            public void onZoomIn() {
+                zoomIn();
+            }
+        });
+        shell.updateZoomLabel(uiScale.formatPercentLabel());
 
         stage.addActor(shell);
         attachScrollFocusListener(shell.getSourceScrollPane());
@@ -75,6 +108,15 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
             }
         }, stage);
         Gdx.input.setInputProcessor(multiplexer);
+
+        if (Gdx.graphics != null) {
+            System.out.println("[wti-lang-demo] uiScale=" + uiScale.formatPercentLabel()
+                    + " | override=" + uiScale.hasExplicitOverride()
+                    + " | density=" + Gdx.graphics.getDensity()
+                    + " | ppiX=" + Gdx.graphics.getPpiX()
+                    + " | backBufferScale=" + Gdx.graphics.getBackBufferScale()
+                    + " | window=" + width + "x" + height);
+        }
     }
 
     private void attachScrollFocusListener(final ScrollPane pane) {
@@ -93,6 +135,37 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         return stage != null && stage.getKeyboardFocus() instanceof TextField;
     }
 
+    /// Increases the interactive UI zoom multiplier by one preset step and refreshes the viewport.
+    public boolean zoomIn() {
+        final boolean changed = uiScale.zoomIn();
+        applyZoomUpdate();
+        return changed;
+    }
+
+    /// Decreases the interactive UI zoom multiplier by one preset step and refreshes the viewport.
+    public boolean zoomOut() {
+        final boolean changed = uiScale.zoomOut();
+        applyZoomUpdate();
+        return changed;
+    }
+
+    /// Resets the interactive UI zoom multiplier back to 100% and refreshes the viewport.
+    public boolean resetZoom() {
+        final boolean changed = uiScale.resetZoom();
+        applyZoomUpdate();
+        return changed;
+    }
+
+    /// @return current combined effective UI scale factor
+    public float getEffectiveUiScale() {
+        return uiScale.getEffectiveScale();
+    }
+
+    /// Test seam returning the underlying {@link WtiUiScale} model.
+    WtiUiScale getUiScale() {
+        return uiScale;
+    }
+
     /// Test seam returning the mounted split shell, or null before {@link #create()}.
     WtiDemoSplitShell getShell() {
         return shell;
@@ -108,6 +181,36 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         return handleKeyDown(keycode);
     }
 
+    private void applyZoomUpdate() {
+        final int width = Gdx.graphics != null ? Gdx.graphics.getWidth() : 0;
+        final int height = Gdx.graphics != null ? Gdx.graphics.getHeight() : 0;
+        updateViewportScale(width, height);
+        if (shell != null) {
+            shell.updateZoomLabel(uiScale.formatPercentLabel());
+            shell.invalidateHierarchy();
+        }
+    }
+
+    private void updateViewportScale(int width, int height) {
+        if (Gdx.graphics != null) {
+            uiScale.updateDisplayMetrics(Gdx.graphics.getDensity(), Gdx.graphics.getBackBufferScale());
+        }
+        ScreenViewport activeViewport = viewport;
+        if (activeViewport == null && stage != null && stage.getViewport() instanceof ScreenViewport) {
+            activeViewport = (ScreenViewport) stage.getViewport();
+        }
+        uiScale.applyTo(activeViewport, width, height);
+    }
+
+    private boolean isCtrlOrCommandDown() {
+        if (Gdx.input == null) {
+            return false;
+        }
+        return Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT)
+                || Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT)
+                || Gdx.input.isKeyPressed(Input.Keys.SYM);
+    }
+
     private boolean handleKeyDown(int keycode) {
         if (shell == null) {
             return false;
@@ -116,11 +219,27 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
             shell.closeOverlay();
             return true;
         }
+        final boolean altDown = Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT)
+                || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT));
+        if (isCtrlOrCommandDown() && !altDown) {
+            if (keycode == Input.Keys.EQUALS
+                    || keycode == Input.Keys.PLUS
+                    || keycode == Input.Keys.NUMPAD_ADD) {
+                zoomIn();
+                return true;
+            }
+            if (keycode == Input.Keys.MINUS || keycode == Input.Keys.NUMPAD_SUBTRACT) {
+                zoomOut();
+                return true;
+            }
+            if (keycode == Input.Keys.NUM_0 || keycode == Input.Keys.NUMPAD_0) {
+                resetZoom();
+                return true;
+            }
+        }
         if (isEditingText()) {
             return false;
         }
-        final boolean altDown = Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT)
-                || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT);
         if (keycode == Input.Keys.LEFT_BRACKET || (altDown && keycode == Input.Keys.LEFT)) {
             shell.selectPrevious();
             return true;
@@ -144,7 +263,10 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
     @Override
     public void resize(int width, int height) {
         if (stage != null) {
-            stage.getViewport().update(width, height, true);
+            updateViewportScale(width, height);
+            if (shell != null) {
+                shell.invalidateHierarchy();
+            }
         }
     }
 

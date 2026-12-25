@@ -88,6 +88,16 @@ tasks.register('runWtiLangDemo', JavaExec) {
         systemProperty 'wti.demo.exitAfterFrames', exitAfterFrames.toString().trim()
     }
 
+    def storeDir = findProperty('wtiDemoStoreDir') ?: System.getProperty('wti.demo.storeDir')
+    if (storeDir != null && !storeDir.toString().trim().isEmpty()) {
+        systemProperty 'wti.demo.storeDir', storeDir.toString().trim()
+    }
+
+    def uiScale = findProperty('wtiDemoUiScale') ?: System.getProperty('wti.demo.uiScale')
+    if (uiScale != null && !uiScale.toString().trim().isEmpty()) {
+        systemProperty 'wti.demo.uiScale', uiScale.toString().trim()
+    }
+
     doFirst {
         def launcherVersion = javaLauncher.get().metadata.languageVersion.asInt()
         logger.lifecycle("[wti-lang-demo] javaLauncher=${launcherVersion} (${javaLauncher.get().executablePath.asFile})")

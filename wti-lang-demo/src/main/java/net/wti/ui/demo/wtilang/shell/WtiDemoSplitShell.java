@@ -45,6 +45,19 @@ import java.util.Set;
 /// banner whenever parsing fails or unsupported/marker-only nodes are present.
 public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
+    /// Callback interface wired by the host app for interactive UI zoom controls.
+    public interface ZoomListener {
+
+        /// Steps effective UI scale down.
+        void onZoomOut();
+
+        /// Resets interactive zoom to 100%.
+        void onZoomReset();
+
+        /// Steps effective UI scale up.
+        void onZoomIn();
+    }
+
     private static final String PREV_GLYPH = "\u2039";
     private static final String NEXT_GLYPH = "\u203a";
 
@@ -54,6 +67,9 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final List<WtiExampleEntry> entries;
 
     private final SelectBox<WtiExampleEntry> selectBox;
+    private final TextButton zoomOutButton;
+    private final TextButton zoomResetButton;
+    private final TextButton zoomInButton;
     private final Label dialectPinLabel;
     private final Label statusBadgeLabel;
     private final Label featureAreaLabel;
@@ -76,6 +92,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final WtiDemoInteractionListener hostListener;
     private final WtiScopedEditorBridge editorBridge;
 
+    private ZoomListener zoomListener;
     private boolean updatingSelection;
     private boolean restoringOpenEmbeds;
     private int selectedIndex = -1;
@@ -125,6 +142,33 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         }
 
         this.selectBox = new SelectBox<WtiExampleEntry>(theme.getSelectBox());
+        this.zoomOutButton = new TextButton("A-", theme.getButton());
+        this.zoomOutButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                if (zoomListener != null) {
+                    zoomListener.onZoomOut();
+                }
+            }
+        });
+        this.zoomResetButton = new TextButton("100%", theme.getButton());
+        this.zoomResetButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                if (zoomListener != null) {
+                    zoomListener.onZoomReset();
+                }
+            }
+        });
+        this.zoomInButton = new TextButton("A+", theme.getButton());
+        this.zoomInButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                if (zoomListener != null) {
+                    zoomListener.onZoomIn();
+                }
+            }
+        });
         this.dialectPinLabel = new Label(catalog.getDialectPin().toSummaryLine(), theme.getMuted());
         this.dialectPinLabel.setEllipsis(true);
         this.dialectPinLabel.setAlignment(Align.left);
@@ -392,10 +436,13 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         });
 
         final Table controls = new Table();
-        controls.add(prevButton).width(38f).height(32f).padRight(6f);
-        controls.add(selectBox).growX().minWidth(180f).height(32f).padRight(6f);
-        controls.add(nextButton).width(38f).height(32f).padRight(10f);
-        controls.add(collapseButton).height(32f);
+        controls.add(prevButton).width(42f).height(38f).padRight(6f);
+        controls.add(selectBox).growX().minWidth(140f).height(38f).padRight(6f);
+        controls.add(nextButton).width(42f).height(38f).padRight(10f);
+        controls.add(zoomOutButton).height(38f).padRight(4f);
+        controls.add(zoomResetButton).height(38f).padRight(4f);
+        controls.add(zoomInButton).height(38f).padRight(10f);
+        controls.add(collapseButton).height(38f);
 
         final Table topBar = new Table();
         if (theme.getBar() != null) {
@@ -450,7 +497,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         }
         rightHeader.pad(5f, 12f, 5f, 12f);
         rightHeader.add(new Label("Rendered Output", theme.getUi())).left().padRight(10f);
-        rightHeader.add(editEmbedButton).height(26f).padRight(10f);
+        rightHeader.add(editEmbedButton).height(34f).padRight(10f);
         rightHeader.add(renderHeaderStatsLabel).growX().minWidth(0f).right();
 
         final Table rightPane = new Table();
@@ -841,6 +888,30 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
     public TextButton getEditEmbedButton() {
         return editEmbedButton;
+    }
+
+    /// Registers a listener for the top-bar `A-`, `100%`, and `A+` zoom controls.
+    public void setZoomListener(ZoomListener zoomListener) {
+        this.zoomListener = zoomListener;
+    }
+
+    /// Updates the text displayed on the zoom reset button (for example `"150%"`).
+    public void updateZoomLabel(String label) {
+        if (label != null && !label.isEmpty()) {
+            zoomResetButton.setText(label);
+        }
+    }
+
+    TextButton getZoomOutButton() {
+        return zoomOutButton;
+    }
+
+    TextButton getZoomResetButton() {
+        return zoomResetButton;
+    }
+
+    TextButton getZoomInButton() {
+        return zoomInButton;
     }
 
     private String resolveEditableOpenAddress() {

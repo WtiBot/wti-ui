@@ -2,6 +2,7 @@ package net.wti.ui.demo.wtilang.jre;
 
 import com.badlogic.gdx.ApplicationListener;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Graphics;
 import com.badlogic.gdx.Version;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
@@ -14,6 +15,7 @@ import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
 import net.wti.ui.demo.wtilang.renderer.WtiLegacyDemoRendererAdapter;
 import net.wti.ui.demo.wtilang.shell.WtiDemoRendererAdapterFactory;
 import net.wti.ui.demo.wtilang.shell.WtiLangDemoApp;
+import net.wti.ui.demo.wtilang.shell.WtiUiScale;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -38,7 +40,8 @@ public final class WtiLangDemoDesktopLauncher {
         final int exitAfterFrames = parseExitAfterFrames();
         final Lwjgl3ApplicationConfiguration config = new Lwjgl3ApplicationConfiguration();
         config.setTitle(WINDOW_TITLE);
-        config.setWindowedMode(WINDOW_WIDTH, WINDOW_HEIGHT);
+        final int[] windowSize = resolveInitialWindowSize();
+        config.setWindowedMode(windowSize[0], windowSize[1]);
         config.setResizable(true);
         config.disableAudio(true);
         config.useVsync(true);
@@ -59,6 +62,18 @@ public final class WtiLangDemoDesktopLauncher {
                 ? new SmokeExitListener(app, exitAfterFrames)
                 : app;
         new Lwjgl3Application(listener, config);
+    }
+
+    private static int[] resolveInitialWindowSize() {
+        try {
+            final Graphics.DisplayMode mode = Lwjgl3ApplicationConfiguration.getDisplayMode();
+            if (mode != null) {
+                return WtiUiScale.computeInitialWindowSize(mode.width, mode.height);
+            }
+        } catch (Throwable ignored) {
+            // Fall back cleanly to default size on headless/stubbed display environments.
+        }
+        return new int[]{WINDOW_WIDTH, WINDOW_HEIGHT};
     }
 
     private static Path resolveStoreDir() {

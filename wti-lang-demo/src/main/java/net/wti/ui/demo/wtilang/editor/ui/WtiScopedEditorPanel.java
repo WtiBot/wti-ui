@@ -218,11 +218,11 @@ public final class WtiScopedEditorPanel extends Table {
         }
         headerBar.pad(6f, 10f, 6f, 10f);
         headerBar.add(headerLabel).growX().minWidth(0f).left().padRight(8f);
-        headerBar.add(undoButton).height(28f).padRight(4f);
-        headerBar.add(redoButton).height(28f).padRight(4f);
-        headerBar.add(saveButton).height(28f).padRight(4f);
-        headerBar.add(reopenButton).height(28f).padRight(4f);
-        headerBar.add(closeButton).height(28f);
+        headerBar.add(undoButton).height(34f).padRight(4f);
+        headerBar.add(redoButton).height(34f).padRight(4f);
+        headerBar.add(saveButton).height(34f).padRight(4f);
+        headerBar.add(reopenButton).height(34f).padRight(4f);
+        headerBar.add(closeButton).height(34f);
 
         add(buildDivider()).height(1f).growX().row();
         add(headerBar).growX().minWidth(0f).row();

@@ -64,19 +64,29 @@ class WtiLangEditorM2AcceptanceSpec extends Specification {
     private WtiDemoShellTheme theme
     private Stage stage
     private boolean altPressed
+    private boolean ctrlPressed
 
     void setup() {
         altPressed = false
+        ctrlPressed = false
         Gdx.app = Stub(Application) {
             getType() >> Application.ApplicationType.HeadlessDesktop
         }
         Gdx.graphics = Stub(Graphics) {
             getWidth() >> 1280
             getHeight() >> 820
+            getDensity() >> 1.0f
+            getBackBufferScale() >> 1.0f
         }
         Gdx.input = Stub(Input) {
             isKeyPressed(_ as Integer) >> { int keycode ->
-                return altPressed && (keycode == Input.Keys.ALT_LEFT || keycode == Input.Keys.ALT_RIGHT)
+                if (altPressed && (keycode == Input.Keys.ALT_LEFT || keycode == Input.Keys.ALT_RIGHT)) {
+                    return true
+                }
+                if (ctrlPressed && (keycode == Input.Keys.CONTROL_LEFT || keycode == Input.Keys.CONTROL_RIGHT)) {
+                    return true
+                }
+                return false
             }
         }
         Gdx.gl = Stub(GL20)
@@ -491,6 +501,79 @@ class WtiLangEditorM2AcceptanceSpec extends Specification {
         then:
         !reopened
         controller.lastErrorMessage.isEmpty()
+    }
+
+    def "zoom shortcuts work while browsing and editing, ignore Alt/plain keys, update label, and survive resize"() {
+        given:
+        def catalog = new BuiltInWtiExampleCatalog()
+        def store = new InMemoryWtiDocumentStore()
+        def renderer = new WtiLegacyDemoRendererAdapter(theme.docStyle)
+        def shell = new WtiDemoSplitShell(catalog, renderer, theme, store)
+        stage.addActor(shell)
+        def app = new WtiLangDemoApp(catalog, Stub(WtiDemoRendererAdapterFactory), store)
+        app.@stage = stage
+        app.@shell = shell
+        shell.updateZoomLabel(app.uiScale.formatPercentLabel())
+
+        expect:
+        shell.zoomResetButton.text.toString() == "100%"
+
+        when: "plain or Ctrl+Alt keys are ignored"
+        def plainEq = app.dispatchKeyDown(Input.Keys.EQUALS)
+        ctrlPressed = true
+        altPressed = true
+        def ctrlAltEq = app.dispatchKeyDown(Input.Keys.EQUALS)
+        ctrlPressed = false
+        altPressed = false
+
+        then:
+        !plainEq
+        !ctrlAltEq
+        shell.zoomResetButton.text.toString() == "100%"
+
+        when: "Ctrl+= zooms in while browsing"
+        ctrlPressed = true
+        def zoomedIn = app.dispatchKeyDown(Input.Keys.EQUALS)
+        ctrlPressed = false
+
+        then:
+        zoomedIn
+        shell.zoomResetButton.text.toString() == "115%"
+        Math.abs((stage.viewport as ScreenViewport).unitsPerPixel - (1.0f / 1.15f)) < 0.001f
+
+        when: "zoom shortcuts still work while editing text in ScopedWtiTextArea"
+        assert shell.selectExample('06-nested-inline-small')
+        def outerEmbed = firstInlineEmbed(shell.currentRender.document)
+        assert shell.currentRender.toggleEmbed(outerEmbed.address)
+        assert shell.editOpenEmbed()
+        assert app.isEditingText()
+        ctrlPressed = true
+        def editZoomIn = app.dispatchKeyDown(Input.Keys.PLUS)
+        ctrlPressed = false
+
+        then:
+        editZoomIn
+        shell.zoomResetButton.text.toString() == "125%"
+
+        when: "resize preserves user zoom"
+        app.resize(1600, 900)
+
+        then:
+        Math.abs(app.effectiveUiScale - 1.25f) < 0.001f
+        Math.abs((stage.viewport as ScreenViewport).unitsPerPixel - (1.0f / 1.25f)) < 0.001f
+
+        when: "Ctrl+- zooms out and Ctrl+0 resets"
+        ctrlPressed = true
+        def zoomedOut = app.dispatchKeyDown(Input.Keys.MINUS)
+        def labelAfterOut = shell.zoomResetButton.text.toString()
+        def reset = app.dispatchKeyDown(Input.Keys.NUM_0)
+        ctrlPressed = false
+
+        then:
+        zoomedOut
+        labelAfterOut == "115%"
+        reset
+        shell.zoomResetButton.text.toString() == "100%"
     }
 
     private static WtiDocEmbed firstInlineEmbed(WtiDoc doc) {

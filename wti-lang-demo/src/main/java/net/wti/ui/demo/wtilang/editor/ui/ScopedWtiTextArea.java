@@ -79,9 +79,14 @@ public final class ScopedWtiTextArea extends TextArea {
                 final float limit = MAX_ROWS * getStyleFontHeight() + padding;
                 final ScrollPane parentPane = parentScrollPane();
                 // Leave breathing room inside an enclosing ScrollPane when mounted in a short window.
-                final float available = parentPane == null
-                        ? limit
-                        : Math.max(80f, parentPane.getHeight() - 72f);
+                final float available;
+                if (parentPane != null) {
+                    available = Math.max(80f, parentPane.getHeight() - 72f);
+                } else if (getStage() != null && getStage().getHeight() > 0f) {
+                    available = Math.max(MIN_ROWS * getStyleFontHeight() + padding, getStage().getHeight() * 0.42f);
+                } else {
+                    available = limit;
+                }
                 return Math.min(super.getPrefHeight(), Math.min(limit, available));
             }
 
