@@ -35,9 +35,13 @@ import net.wti.ui.demo.wtilang.editor.WtiLegacyEmbedSpanScanner;
 import net.wti.ui.demo.wtilang.editor.WtiRegionLocator;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorBridge;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorPanel;
+import net.wti.ui.demo.wtilang.live.model.InMemoryWtiLinkTargetProvider;
+import net.wti.ui.demo.wtilang.live.ui.WtiStructuredDocumentView;
 import net.wti.ui.demo.wtilang.r2.WtiR2DemoRendererAdapter;
 import net.wti.ui.demo.wtilang.r2.WtiR2DocSource;
 import net.wti.ui.demo.wtilang.r2.WtiR2EmbedRegionLocator;
+
+import java.io.IOException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -89,6 +93,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final Label sourceLabel;
     private final ScrollPane sourceScrollPane;
     private final Label renderHeaderStatsLabel;
+    private final TextButton liveEditorModeButton;
     private final TextButton editEmbedButton;
     private final Table warningSlot;
     private final Table warningBanner;
@@ -100,6 +105,9 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final WtiDemoSeparateEmbedOverlay overlay;
     private final WtiDemoInteractionListener hostListener;
     private final WtiScopedEditorBridge editorBridge;
+    private final WtiDocumentStore documentStoreRef;
+    private final WtiStructuredDocumentView liveEditorView;
+    private boolean liveEditorEnabled;
 
     private ZoomListener zoomListener;
     private boolean updatingSelection;
@@ -260,12 +268,48 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         final WtiRegionLocator editorLocator = useR2
                 ? new WtiR2EmbedRegionLocator()
                 : new WtiLegacyEmbedSpanScanner();
+        this.documentStoreRef = documentStore == null ? new InMemoryWtiDocumentStore() : documentStore;
         this.editorBridge = new WtiScopedEditorBridge(
                 editorSource,
                 editorLocator,
-                documentStore == null ? new InMemoryWtiDocumentStore() : documentStore,
+                this.documentStoreRef,
                 theme,
                 createEditorHostCallbacks());
+        this.liveEditorEnabled = useR2;
+        this.liveEditorModeButton = new TextButton(useR2 ? "Reader View" : "Live Editor", theme.getButton());
+        this.liveEditorModeButton.setVisible(useR2);
+        this.liveEditorModeButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleLiveEditorMode();
+            }
+        });
+        if (useR2) {
+            this.liveEditorView = new WtiStructuredDocumentView(
+                    new InMemoryWtiLinkTargetProvider(this.entries),
+                    this.documentStoreRef,
+                    theme,
+                    new WtiStructuredDocumentView.HostListener() {
+                        @Override
+                        public void onSourceChanged(String newSource, String liveStatus) {
+                            if (!liveEditorEnabled) {
+                                return;
+                            }
+                            displayedSourceText = newSource == null ? "" : newSource;
+                            lineEndingSummary = detectLineEndings(displayedSourceText);
+                            final int bytes = displayedSourceText.getBytes(StandardCharsets.UTF_8).length;
+                            sourceHeaderStatsLabel.setText(bytes + " B \u2022 " + lineEndingSummary);
+                            sourceLabel.setText(displayedSourceText);
+                            if (liveStatus != null && !liveStatus.isEmpty()) {
+                                lastEventMessage = liveStatus;
+                                refreshStatusMessage();
+                            }
+                        }
+                    });
+            this.liveEditorView.setEnclosingScrollPane(this.renderedScrollPane);
+        } else {
+            this.liveEditorView = null;
+        }
         this.overlay = new WtiDemoSeparateEmbedOverlay(theme, hostListener, new Runnable() {
             @Override
             public void run() {
@@ -552,6 +596,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         }
         rightHeader.pad(5f, 12f, 5f, 12f);
         rightHeader.add(new Label("Rendered Output", theme.getUi())).left().padRight(10f);
+        rightHeader.add(liveEditorModeButton).height(34f).padRight(8f);
         rightHeader.add(editEmbedButton).height(34f).padRight(10f);
         rightHeader.add(renderHeaderStatsLabel).growX().minWidth(0f).right();
 
@@ -686,9 +731,29 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         refreshEditButtonState();
 
         paperCard.clearChildren();
-        final Actor docActor = rendered.getActor();
-        if (docActor != null) {
-            paperCard.add(docActor).growX().minWidth(0f).top().left().pad(14f);
+        if (liveEditorEnabled && liveEditorView != null) {
+            byte[] savedBytes = null;
+            String initialSource = displayedSourceText;
+            try {
+                if (documentStoreRef.exists(entry.getId())) {
+                    savedBytes = documentStoreRef.load(entry.getId());
+                    if (savedBytes != null) {
+                        initialSource = new String(savedBytes, StandardCharsets.UTF_8);
+                    }
+                }
+            } catch (IOException ignored) {
+                // Fall back to catalog example bytes if saved entry cannot be read.
+            }
+            liveEditorView.loadDocument(entry.getId(), initialSource, savedBytes);
+            paperCard.add(liveEditorView).growX().minWidth(0f).top().left().pad(8f);
+            liveEditorView.focusCaretBlock();
+            editEmbedButton.setVisible(false);
+        } else {
+            editEmbedButton.setVisible(true);
+            final Actor docActor = rendered.getActor();
+            if (docActor != null) {
+                paperCard.add(docActor).growX().minWidth(0f).top().left().pad(14f);
+            }
         }
         renderedScrollPane.setScrollY(0f);
 
@@ -953,6 +1018,67 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     /// Reloads the current example's saved bytes verbatim from the configured document store.
     public boolean reopenSavedDocument() {
         return editorBridge.reopenFromStore();
+    }
+
+    public boolean supportsLiveEditor() {
+        return liveEditorView != null;
+    }
+
+    public boolean isLiveEditorEnabled() {
+        return liveEditorEnabled && liveEditorView != null;
+    }
+
+    public boolean isLiveEditorActor(Actor actor) {
+        return liveEditorEnabled && liveEditorView != null && liveEditorView.isEditingActor(actor);
+    }
+
+    public void toggleLiveEditorMode() {
+        if (liveEditorView == null || selectedEntry == null) {
+            return;
+        }
+        liveEditorEnabled = !liveEditorEnabled;
+        liveEditorModeButton.setText(liveEditorEnabled ? "Reader View" : "Live Editor");
+        if (liveEditorEnabled) {
+            if (editorBridge.getPanel().isPanelOpen()) {
+                editorBridge.closeEditor();
+            }
+            editEmbedButton.setVisible(false);
+            paperCard.clearChildren();
+            paperCard.add(liveEditorView).growX().minWidth(0f).top().left().pad(8f);
+            liveEditorView.focusCaretBlock();
+            lastEventMessage = "Live structured editor active (Ctrl+E for reader view)";
+        } else {
+            liveEditorView.getLinkPopup().setVisible(false);
+            editEmbedButton.setVisible(true);
+            final String liveText = liveEditorView.getSession().getSource();
+            final WtiExampleEntry snapshotEntry = new WtiExampleEntry(
+                    selectedEntry.getId(),
+                    selectedEntry.getTitle(),
+                    selectedEntry.getFeatureArea(),
+                    selectedEntry.getQuestReferences(),
+                    selectedEntry.getStatus(),
+                    selectedEntry.getExpectedBehavior(),
+                    selectedEntry.getDialectLimitation(),
+                    selectedEntry.getTestReference(),
+                    liveText);
+            final WtiRenderedDocument rendered = renderer.render(snapshotEntry, hostListener);
+            currentRender = rendered;
+            displayedSourceText = liveText;
+            lineEndingSummary = detectLineEndings(liveText);
+            sourceHeaderStatsLabel.setText(
+                    liveText.getBytes(StandardCharsets.UTF_8).length + " B \u2022 " + lineEndingSummary);
+            sourceLabel.setText(liveText);
+            paperCard.clearChildren();
+            if (rendered.getActor() != null) {
+                paperCard.add(rendered.getActor()).growX().minWidth(0f).top().left().pad(14f);
+            }
+            updateWarningBanner(rendered);
+            renderHeaderStatsLabel.setText(rendered.getStatusSummary());
+            lastEventMessage = "Reader view active (Ctrl+E for live editor)";
+        }
+        renderedScrollPane.setScrollY(0f);
+        refreshStatusMessage();
+        invalidateHierarchy();
     }
 
     public WtiScopedEditorBridge getEditorBridge() {

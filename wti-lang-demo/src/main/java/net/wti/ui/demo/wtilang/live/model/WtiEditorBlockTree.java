@@ -1,0 +1,508 @@
+package net.wti.ui.demo.wtilang.live.model;
+
+import de.mocra.cy.lang.syntax.Diagnostic;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/// Immutable projected snapshot consumed by the dynamic Scene2D structured editor surface.
+///
+/// Built from the single authoritative lossless r2 {@code ParseResult} plus the session's
+/// open embed IDs, active focus stack, and optional lingering {@code JUST_EXITED} state.
+public final class WtiEditorBlockTree {
+
+    public enum JustExitedSide {
+        AFTER_BOTTOM,
+        BEFORE_TOP
+    }
+
+    public enum LinkIntentMode {
+        AMBIENT,
+        POPOVER_ENGAGED,
+        INLINE_TARGET
+    }
+
+    /// Active link-editor intent anchored to a `[label]` link or embed header in source.
+    public static final class LinkIntentSnapshot {
+
+        private final LinkIntentMode mode;
+        private final int nodeStart;
+        private final int nodeEnd;
+        private final int labelStart;
+        private final int labelEnd;
+        private final String rawLabel;
+        private final String queryText;
+        private final long queryRevision;
+        private final boolean existingEmbed;
+        private final long embedId;
+        private final List<WtiLinkSuggestion> suggestions;
+
+        public LinkIntentSnapshot(
+                LinkIntentMode mode,
+                int nodeStart,
+                int nodeEnd,
+                int labelStart,
+                int labelEnd,
+                String rawLabel,
+                String queryText,
+                long queryRevision,
+                boolean existingEmbed,
+                long embedId,
+                List<WtiLinkSuggestion> suggestions) {
+            this.mode = mode;
+            this.nodeStart = nodeStart;
+            this.nodeEnd = nodeEnd;
+            this.labelStart = labelStart;
+            this.labelEnd = labelEnd;
+            this.rawLabel = rawLabel == null ? "" : rawLabel;
+            this.queryText = queryText == null ? "" : queryText;
+            this.queryRevision = queryRevision;
+            this.existingEmbed = existingEmbed;
+            this.embedId = embedId;
+            this.suggestions = suggestions == null
+                    ? Collections.<WtiLinkSuggestion>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<WtiLinkSuggestion>(suggestions));
+        }
+
+        public LinkIntentMode getMode() {
+            return mode;
+        }
+
+        public int getNodeStart() {
+            return nodeStart;
+        }
+
+        public int getNodeEnd() {
+            return nodeEnd;
+        }
+
+        public int getLabelStart() {
+            return labelStart;
+        }
+
+        public int getLabelEnd() {
+            return labelEnd;
+        }
+
+        public String getRawLabel() {
+            return rawLabel;
+        }
+
+        public String getQueryText() {
+            return queryText;
+        }
+
+        public long getQueryRevision() {
+            return queryRevision;
+        }
+
+        public boolean isExistingEmbed() {
+            return existingEmbed;
+        }
+
+        public long getEmbedId() {
+            return embedId;
+        }
+
+        public List<WtiLinkSuggestion> getSuggestions() {
+            return suggestions;
+        }
+    }
+
+    /// One contiguous slice inside a {@link BlockNode}.
+    public static final class SliceItem {
+
+        public enum Kind {
+            EDITABLE_TEXT,
+            EMBED_ANCHOR
+        }
+
+        private final Kind kind;
+        private final String blockKey;
+        private final int startOffset;
+        private final int endOffset;
+        private final EmbedEntry embed;
+
+        public static SliceItem text(String blockKey, int startOffset, int endOffset) {
+            return new SliceItem(Kind.EDITABLE_TEXT, blockKey, startOffset, endOffset, null);
+        }
+
+        public static SliceItem embed(EmbedEntry embed) {
+            return new SliceItem(
+                    Kind.EMBED_ANCHOR,
+                    "embed:" + embed.getEmbedId(),
+                    embed.getFullStart(),
+                    embed.getFullEnd(),
+                    embed);
+        }
+
+        private SliceItem(
+                Kind kind,
+                String blockKey,
+                int startOffset,
+                int endOffset,
+                EmbedEntry embed) {
+            this.kind = kind;
+            this.blockKey = blockKey;
+            this.startOffset = startOffset;
+            this.endOffset = endOffset;
+            this.embed = embed;
+        }
+
+        public Kind getKind() {
+            return kind;
+        }
+
+        public String getBlockKey() {
+            return blockKey;
+        }
+
+        public int getStartOffset() {
+            return startOffset;
+        }
+
+        public int getEndOffset() {
+            return endOffset;
+        }
+
+        public EmbedEntry getEmbed() {
+            return embed;
+        }
+    }
+
+    /// Projected view of one r2 {@code SyntaxKind.EMBED} occurrence.
+    public static final class EmbedEntry {
+
+        private final long embedId;
+        private final int depth;
+        private final int fullStart;
+        private final int fullEnd;
+        private final int bodyStart;
+        private final int bodyEnd;
+        private final String rawLabel;
+        private final WtiEmbedVariant variant;
+        private final boolean closed;
+        private final boolean expanded;
+        private final boolean focused;
+        private final boolean justExited;
+        private final JustExitedSide justExitedSide;
+        private final boolean hasDiagnostics;
+        private final BlockNode bodyBlock;
+
+        public EmbedEntry(
+                long embedId,
+                int depth,
+                int fullStart,
+                int fullEnd,
+                int bodyStart,
+                int bodyEnd,
+                String rawLabel,
+                WtiEmbedVariant variant,
+                boolean closed,
+                boolean expanded,
+                boolean focused,
+                boolean justExited,
+                JustExitedSide justExitedSide,
+                boolean hasDiagnostics,
+                BlockNode bodyBlock) {
+            this.embedId = embedId;
+            this.depth = depth;
+            this.fullStart = fullStart;
+            this.fullEnd = fullEnd;
+            this.bodyStart = bodyStart;
+            this.bodyEnd = bodyEnd;
+            this.rawLabel = rawLabel == null ? "" : rawLabel;
+            this.variant = variant == null ? WtiEmbedVariant.SEPARATE_LARGE : variant;
+            this.closed = closed;
+            this.expanded = expanded;
+            this.focused = focused;
+            this.justExited = justExited;
+            this.justExitedSide = justExitedSide;
+            this.hasDiagnostics = hasDiagnostics;
+            this.bodyBlock = bodyBlock;
+        }
+
+        public long getEmbedId() {
+            return embedId;
+        }
+
+        public int getDepth() {
+            return depth;
+        }
+
+        public int getFullStart() {
+            return fullStart;
+        }
+
+        public int getFullEnd() {
+            return fullEnd;
+        }
+
+        public int getBodyStart() {
+            return bodyStart;
+        }
+
+        public int getBodyEnd() {
+            return bodyEnd;
+        }
+
+        public String getRawLabel() {
+            return rawLabel;
+        }
+
+        public WtiEmbedVariant getVariant() {
+            return variant;
+        }
+
+        public boolean isClosed() {
+            return closed;
+        }
+
+        public boolean isExpanded() {
+            return expanded;
+        }
+
+        public boolean isFocused() {
+            return focused;
+        }
+
+        public boolean isJustExited() {
+            return justExited;
+        }
+
+        public JustExitedSide getJustExitedSide() {
+            return justExitedSide;
+        }
+
+        public boolean hasDiagnostics() {
+            return hasDiagnostics;
+        }
+
+        public BlockNode getBodyBlock() {
+            return bodyBlock;
+        }
+    }
+
+    /// Recursive block node representing either the root document or an expanded embed body.
+    public static final class BlockNode {
+
+        private final String blockId;
+        private final long ownerEmbedId;
+        private final int startOffset;
+        private final int endOffset;
+        private final List<SliceItem> slices;
+
+        public BlockNode(
+                String blockId,
+                long ownerEmbedId,
+                int startOffset,
+                int endOffset,
+                List<SliceItem> slices) {
+            this.blockId = blockId;
+            this.ownerEmbedId = ownerEmbedId;
+            this.startOffset = startOffset;
+            this.endOffset = endOffset;
+            this.slices = Collections.unmodifiableList(new ArrayList<SliceItem>(slices));
+        }
+
+        public String getBlockId() {
+            return blockId;
+        }
+
+        public long getOwnerEmbedId() {
+            return ownerEmbedId;
+        }
+
+        public int getStartOffset() {
+            return startOffset;
+        }
+
+        public int getEndOffset() {
+            return endOffset;
+        }
+
+        public List<SliceItem> getSlices() {
+            return slices;
+        }
+    }
+
+    /// Highlight span for a `[label]` link inside an editable text block.
+    public static final class InlineLinkSpan {
+
+        private final int startOffset;
+        private final int endOffset;
+        private final boolean external;
+
+        public InlineLinkSpan(int startOffset, int endOffset, boolean external) {
+            this.startOffset = startOffset;
+            this.endOffset = endOffset;
+            this.external = external;
+        }
+
+        public int getStartOffset() {
+            return startOffset;
+        }
+
+        public int getEndOffset() {
+            return endOffset;
+        }
+
+        public boolean isExternal() {
+            return external;
+        }
+    }
+
+    /// Complete immutable snapshot published by {@link WtiLiveEditorSession} after each operation.
+    public static final class DocumentSnapshot {
+
+        private final long version;
+        private final long structureEpoch;
+        private final String source;
+        private final int caretOffset;
+        private final int selectionAnchor;
+        private final int caretLine;
+        private final int caretColumn;
+        private final boolean dirty;
+        private final boolean canUndo;
+        private final boolean canRedo;
+        private final long activeEmbedId;
+        private final long justExitedEmbedId;
+        private final JustExitedSide justExitedSide;
+        private final BlockNode rootBlock;
+        private final List<InlineLinkSpan> linkSpans;
+        private final List<Diagnostic> diagnostics;
+        private final LinkIntentSnapshot linkIntent;
+        private final String statusMessage;
+
+        public DocumentSnapshot(
+                long version,
+                long structureEpoch,
+                String source,
+                int caretOffset,
+                int selectionAnchor,
+                int caretLine,
+                int caretColumn,
+                boolean dirty,
+                boolean canUndo,
+                boolean canRedo,
+                long activeEmbedId,
+                long justExitedEmbedId,
+                JustExitedSide justExitedSide,
+                BlockNode rootBlock,
+                List<InlineLinkSpan> linkSpans,
+                List<Diagnostic> diagnostics,
+                LinkIntentSnapshot linkIntent,
+                String statusMessage) {
+            this.version = version;
+            this.structureEpoch = structureEpoch;
+            this.source = source == null ? "" : source;
+            this.caretOffset = caretOffset;
+            this.selectionAnchor = selectionAnchor;
+            this.caretLine = caretLine;
+            this.caretColumn = caretColumn;
+            this.dirty = dirty;
+            this.canUndo = canUndo;
+            this.canRedo = canRedo;
+            this.activeEmbedId = activeEmbedId;
+            this.justExitedEmbedId = justExitedEmbedId;
+            this.justExitedSide = justExitedSide;
+            this.rootBlock = rootBlock;
+            this.linkSpans = linkSpans == null
+                    ? Collections.<InlineLinkSpan>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<InlineLinkSpan>(linkSpans));
+            this.diagnostics = diagnostics == null
+                    ? Collections.<Diagnostic>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<Diagnostic>(diagnostics));
+            this.linkIntent = linkIntent;
+            this.statusMessage = statusMessage == null ? "" : statusMessage;
+        }
+
+        public long getVersion() {
+            return version;
+        }
+
+        public long getStructureEpoch() {
+            return structureEpoch;
+        }
+
+        public String getSource() {
+            return source;
+        }
+
+        public int getCaretOffset() {
+            return caretOffset;
+        }
+
+        public int getSelectionAnchor() {
+            return selectionAnchor;
+        }
+
+        public int getSelectionStart() {
+            return Math.min(caretOffset, selectionAnchor);
+        }
+
+        public int getSelectionEnd() {
+            return Math.max(caretOffset, selectionAnchor);
+        }
+
+        public boolean hasSelection() {
+            return caretOffset != selectionAnchor;
+        }
+
+        public int getCaretLine() {
+            return caretLine;
+        }
+
+        public int getCaretColumn() {
+            return caretColumn;
+        }
+
+        public boolean isDirty() {
+            return dirty;
+        }
+
+        public boolean canUndo() {
+            return canUndo;
+        }
+
+        public boolean canRedo() {
+            return canRedo;
+        }
+
+        public long getActiveEmbedId() {
+            return activeEmbedId;
+        }
+
+        public long getJustExitedEmbedId() {
+            return justExitedEmbedId;
+        }
+
+        public JustExitedSide getJustExitedSide() {
+            return justExitedSide;
+        }
+
+        public BlockNode getRootBlock() {
+            return rootBlock;
+        }
+
+        public List<InlineLinkSpan> getLinkSpans() {
+            return linkSpans;
+        }
+
+        public List<Diagnostic> getDiagnostics() {
+            return diagnostics;
+        }
+
+        public LinkIntentSnapshot getLinkIntent() {
+            return linkIntent;
+        }
+
+        public String getStatusMessage() {
+            return statusMessage;
+        }
+    }
+
+    private WtiEditorBlockTree() {
+    }
+}
