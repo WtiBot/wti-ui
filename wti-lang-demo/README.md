@@ -1,57 +1,56 @@
-# WTI-lang Standalone Demo (Milestone 1)
+# WTI-lang standalone demo
 
-Standalone LibGDX desktop shell that displays built-in WTI-lang examples side by side:
-the **exact verbatim source** on the left and the **rendered `WtiDocPage`** on a light paper
-card on the right, using the pinned legacy parser and renderer in this repository.
+The left pane shows the exact WTI-lang source. The right pane shows the same
+document using the pinned r2 parser and `WtiDocPage`. The dropdown includes a
+guided example first, followed by the original legacy fixture catalog.
 
-## Launch
+## Run it
+
+From this stack's checkout, with the project's local Maven dependencies
+available:
 
 ```bash
 ./gradlew :wti-lang-demo-jre:runWtiLangDemo
-```
-
-- Uses the Gradle JVM by default (override with `-PwtiDemoJavaVersion=8` or `-PwtiDemoJavaVersion=17`); `--add-opens=java.base/java.lang.invoke=ALL-UNNAMED` is added conditionally only when launching on Java 9+.
-- UI scale auto-detects display density (avoiding double-scaling when `backBufferScale > 1`); override with `-PwtiDemoUiScale=1.5` (or `-Dwti.demo.uiScale=1.5`).
-- Override the M2 saved-edits directory with `-PwtiDemoStoreDir=/path/to/dir` (or `-Dwti.demo.storeDir=/path/to/dir`).
-- Optional headless smoke-exit check (under `xvfb-run` with software GL): `-PwtiDemoExitAfterFrames=5`
-- Preflight check: `com.badlogicgames.gdx:gdx-platform:2.13.2-SNAPSHOT:natives-desktop` must resolve to a populated jar containing OS native libraries (`.so` / `.dll` / `.dylib`). Empty stub jars fail fast with the resolved path and byte size.
-
-Window defaults: `1280x820`, resizable, audio disabled, vsync enabled.
-
-## Focused Spock Tests
-
-```bash
 ./gradlew :wti-lang-demo-main:test
 ```
 
-## Pinned Dialect & Revisions
+The window is resizable (1280×820 by default). The launcher uses the Gradle JVM
+by default; select Java 8 or 17 with `-PwtiDemoJavaVersion=8` or
+`-PwtiDemoJavaVersion=17`. Desktop launch also requires the populated
+`gdx-platform:2.13.2-SNAPSHOT:natives-desktop` artifact, not its empty stub.
 
-| Component | Pin |
-| --- | --- |
-| `wti-ui` checkout | `e537ad0e2a65a6a6d18ad55fddc3f8572c5f8ddc` (`e537ad0e`) |
-| Vendored legacy parser | `WtiBot/wti@e80dc43f` |
-| Grammar commit | `WtiBot/wti@a28cd19` |
-| Grammar SHA-256 | `ab13f0184f4c7dbf8228ac5d9b7d5bd8df50acae3c3a447f02f370e985154191` |
-| Dialect source | `wti-legacy (Wti.jjt a28cd19 via WtiLegacyDocSource)` |
-| Renderer | `WtiDocPage (wti-ui components-ui)` |
+## Two-minute playtest
 
-## Keyboard Shortcuts
+1. Open **00. R2 Structured Document (MVP)**. Verify the citation's quoted words,
+   the comma after the first expandable note, and the indented Java snippet.
+2. Expand **review note**, then **inner detail**. Collapse the inner detail if
+   needed so the outer note is the selected open region. Click **Edit Open Embed**.
+3. Change “nine” to “ten,” then click **Save**. The source and rendered page
+   should agree; the nested detail and surrounding sentence should not change.
+4. Open the same region again, add an unclosed double quote, and try to save.
+   The editor should show a diagnostic and keep the last valid source intact.
+5. To check persistence, use the same disposable directory on two launches:
+   pass `-PwtiDemoStoreDir=/absolute/path/to/the/test-directory`, save a valid
+   edit, quit, relaunch and confirm that the edit reopens.
 
-- `[` or `Alt+Left`: previous example (wraps around)
-- `]` or `Alt+Right`: next example (wraps around)
-- `Up` / `Down` (when the example dropdown is focused after selecting an item): select the previous / next example (clamps at ends)
-- `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (or top-bar `A+` / `A-` / `100%` buttons): zoom UI scale in, out, or reset (works while browsing and while editing)
-- `Esc`: close an active separate-embed (`[x]`) peek/page overlay
-- Mouse wheel: scrolls whichever pane is under the pointer (defaults to Rendered Output; switches to overlay while open)
+Use `[` / `]` or `Alt+Left` / `Alt+Right` to cycle examples when not editing.
+The focused dropdown responds to Up/Down. `Ctrl+=`, `Ctrl+-`, and `Ctrl+0`
+adjust zoom. `Esc` dismisses a page/peek overlay. The wheel scrolls the pane
+under the pointer.
 
-## Honest Dialect & Rendering Notes
+## What this build does and doesn't do
 
-- This demo exercises **today's legacy dialect parser** (`WtiLegacyDocSource`), not a future parser rewrite.
-- Source text shown in the left pane is never trimmed, normalized, or rewritten. Because LibGDX's `BitmapFont` layout may hide bare `\r` characters visually, the source pane header always shows the UTF-8 byte count and detected line-ending style (`LF`, `CRLF`, `CR`, `Mixed`, or `None`).
-- When an example fails to parse or contains unsupported / marker-only AST nodes, the right pane displays an explicit warning banner alongside the inline faint markers or raw fallback text.
-- Separate `[x]<-{}` (peek) and `[x]->{}` (page) embeds open inside the modal overlay using a real `WtiDocPage`.
-
-## Milestone Scope
-
-- **Milestone 1 (current):** read-only split-pane showcase, built-in example picker, honest status/warning banners, inline embed collapse-all, separate-embed overlay.
-- **Milestone 2 (deferred):** interactive live editing, scratchpad editing, and file I/O are intentionally deferred.
+- Default parser: vendored r2 at `WtiBot/wti@d2dd13e4`; see
+  [provenance](src/wtiR2/PROVENANCE.md). The legacy parser remains available
+  to regression tests, not as a dropdown mode.
+- The demo edits one existing expanded embed at a time in a scoped text field.
+  Save reparses the document, rejects malformed drafts and only replaces the
+  selected body. It does not edit directly in the rendered flow, create embeds
+  as you type or provide inline link editing.
+- Display is forgiving. A construct the renderer cannot display may appear as
+  a marker or warning instead of interactive content. The original legacy
+  entries keep their legacy metadata; those badges are not r2 parity claims.
+- This is a standalone demo, not the production ModelWtiDoc or LifeQuest
+  editor. The original [coverage map](docs/coverage-map.md) and
+  [desktop checklist](docs/desktop-smoke-checklist.md) describe the legacy
+  milestone, not this r2 default.
