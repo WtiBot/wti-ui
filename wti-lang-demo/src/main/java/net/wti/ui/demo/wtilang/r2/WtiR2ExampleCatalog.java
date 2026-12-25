@@ -24,7 +24,7 @@ public final class WtiR2ExampleCatalog implements WtiExampleCatalog {
     public static final String R2_MVP_EXAMPLE_ID = "14-r2-fenced-code-blocks";
     public static final String SCRATCH_REPORT_EXAMPLE_ID = "local-playtest-report";
     private static final String R2_MVP_RESOURCE = "/wti-lang-demo/examples/14-r2-fenced-code-blocks.wti";
-    private static final String SCRATCH_REPORT_SOURCE = "# Playtest Notes\n\nWrite notes here. Type [tag] for links or [topic]->{ for inline sections.\n";
+    private static final String SCRATCH_REPORT_SOURCE = "# Playtest Notes\n\nWrite notes here. Use the toolbar for links, or type a label in brackets followed by an arrow and a matched pair of braces for an inline section.\n";
 
     private final List<WtiExampleEntry> entries;
 
