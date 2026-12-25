@@ -110,7 +110,10 @@ class RolloverServiceSpec extends Specification {
 
         liveQuest.setDeadlineMillis(deadlineMillis)
         liveQuest.setSkip(skip)
-        liveQuest.setGracePeriodMinutes(graceMinutes)
+        final ModelDuration grace = X_Model.create(ModelDuration)
+        grace.setAmount(graceMinutes)
+        grace.setUnit(net.wti.time.api.DurationUnit.MINUTE)
+        liveQuest.setGracePeriodDuration(grace)
         liveQuest.setStatus(QuestStatus.ACTIVE)
         final long now = System.currentTimeMillis()
         liveQuest.setCreatedAtMillis(now)
@@ -248,8 +251,19 @@ class RolloverServiceSpec extends Specification {
         rolloverStore.failures.size() == 1
     }
 
+    def "computeGraceMillis is 0 when no grace duration is set"() {
+        given:
+        final DayIndex fromIndex = DayIndex.of(0)
+        final ModelDay fromDay = dayService.getOrCreateModelDay(fromIndex)
+        final LiveQuest liveQuest = newLiveQuest(fromDay, fromDay.endTimestamp(), false, 5)
+        liveQuest.setGracePeriodDuration(null)
+
+        expect:
+        rolloverService.computeGraceMillis(liveQuest) == 0L
+    }
+
     @Unroll
-    def "computeGraceMillis uses liveQuest.gracePeriodMinutes=#minutes"() {
+    def "computeGraceMillis converts a duration of #minutes minutes"() {
         given:
         final DayIndex fromIndex = DayIndex.of(0)
         final ModelDay fromDay = dayService.getOrCreateModelDay(fromIndex)

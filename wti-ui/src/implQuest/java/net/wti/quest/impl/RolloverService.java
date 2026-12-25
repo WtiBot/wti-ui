@@ -3,6 +3,7 @@ package net.wti.quest.impl;
 import net.wti.quest.api.*;
 import net.wti.time.api.DayIndex;
 import net.wti.time.api.ModelDay;
+import net.wti.time.api.ModelDuration;
 import net.wti.time.impl.DayIndexService;
 import net.wti.time.impl.ModelDayService;
 import xapi.model.api.ModelKey;
@@ -136,13 +137,17 @@ public class RolloverService {
     /// Computes grace period in millis for a LiveQuest.
     ///
     /// CURRENT BEHAVIOR:
-    ///  - If LiveQuest.gracePeriodMinutes is non-null, use that.
-    ///  - Otherwise, 0 (no grace).
+    ///  - If LiveQuest.gracePeriodDuration has an amount and a unit, use it.
+    ///  - A missing duration, amount or unit means 0 (no grace).
+    ///  - A negative duration also means 0, so a quest never fails before its deadline.
     ///
     /// TODO: Integrate user/definition defaults when those policies are defined.
     protected long computeGraceMillis(LiveQuest liveQuest) {
-        return liveQuest.getGracePeriodDuration().toMillis();
-
+        final ModelDuration grace = liveQuest.getGracePeriodDuration();
+        if (grace == null || grace.getAmount() == null || grace.getUnit() == null) {
+            return 0L;
+        }
+        return Math.max(0L, grace.toMillis());
     }
 
     /// Helper for callers that do not have a ModelDay instance and want to run
