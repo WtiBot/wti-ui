@@ -39,6 +39,7 @@ Window defaults: `1280x820`, resizable, audio disabled, vsync enabled.
 
 - `[` or `Alt+Left`: previous example (wraps around)
 - `]` or `Alt+Right`: next example (wraps around)
+- `Up` / `Down` (when the example dropdown is focused after selecting an item): select the previous / next example (clamps at ends)
 - `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (or top-bar `A+` / `A-` / `100%` buttons): zoom UI scale in, out, or reset (works while browsing and while editing)
 - `Esc`: close an active separate-embed (`[x]`) peek/page overlay
 - Mouse wheel: scrolls whichever pane is under the pointer (defaults to Rendered Output; switches to overlay while open)

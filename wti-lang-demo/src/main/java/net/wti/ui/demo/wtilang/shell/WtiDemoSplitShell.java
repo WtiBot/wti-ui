@@ -1,7 +1,11 @@
 package net.wti.ui.demo.wtilang.shell;
 
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
+import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.SelectBox;
@@ -431,7 +435,46 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 final WtiExampleEntry chosen = selectBox.getSelected();
                 if (chosen != null) {
                     selectExample(chosen.getId());
+                    focusSelectBox();
                 }
+            }
+        });
+        selectBox.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                focusSelectBox();
+            }
+        });
+        selectBox.getList().addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                focusSelectBox();
+            }
+        });
+        selectBox.addListener(new InputListener() {
+            @Override
+            public boolean keyDown(InputEvent event, int keycode) {
+                if (entries.isEmpty() || overlay.isOverlayOpen() || isSelectBoxOpen()) {
+                    return false;
+                }
+                if (Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT)
+                        || Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT)
+                        || Gdx.input.isKeyPressed(Input.Keys.SYM)
+                        || Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT)
+                        || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))) {
+                    return false;
+                }
+                if (keycode == Input.Keys.UP) {
+                    selectAdjacent(-1);
+                    focusSelectBox();
+                    return true;
+                }
+                if (keycode == Input.Keys.DOWN) {
+                    selectAdjacent(1);
+                    focusSelectBox();
+                    return true;
+                }
+                return false;
             }
         });
 
@@ -831,6 +874,28 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
     public SelectBox<WtiExampleEntry> getSelectBox() {
         return selectBox;
+    }
+
+    private void focusSelectBox() {
+        final Stage stage = getStage();
+        if (stage != null && !overlay.isOverlayOpen()) {
+            stage.setKeyboardFocus(selectBox);
+        }
+    }
+
+    boolean isSelectBoxOpen() {
+        return selectBox.getScrollPane().hasParent();
+    }
+
+    boolean selectAdjacent(int delta) {
+        if (entries.isEmpty() || selectedIndex < 0) {
+            return false;
+        }
+        final int target = selectedIndex + delta;
+        if (target < 0 || target >= entries.size()) {
+            return false;
+        }
+        return selectIndex(target);
     }
 
     public Label getSourceLabel() {

@@ -9,7 +9,9 @@ import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.utils.ClickListener
 import com.badlogic.gdx.scenes.scene2d.ui.Label
 import com.badlogic.gdx.scenes.scene2d.ui.List as GdxList
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
@@ -574,6 +576,99 @@ class WtiLangEditorM2AcceptanceSpec extends Specification {
         labelAfterOut == "115%"
         reset
         shell.zoomResetButton.text.toString() == "100%"
+    }
+
+    def "combobox keeps focus after selection and Up/Down arrows step cleanly without wrapping or stealing other shortcuts"() {
+        given:
+        def catalog = new BuiltInWtiExampleCatalog()
+        def store = new InMemoryWtiDocumentStore()
+        def renderer = new WtiLegacyDemoRendererAdapter(theme.docStyle)
+        def shell = new WtiDemoSplitShell(catalog, renderer, theme, store)
+        stage.addActor(shell)
+        def entries = catalog.entries
+        assert entries.size() >= 3
+
+        when: "selecting an example through the combobox"
+        shell.selectBox.setSelected(entries[1])
+
+        then:
+        shell.selectedExample.id == entries[1].id
+        stage.keyboardFocus.is(shell.selectBox)
+
+        when: "pressing Down and Up while the combobox holds focus"
+        def downHandled = stage.keyDown(Input.Keys.DOWN)
+        def afterDown = shell.selectedExample.id
+        def upHandled = stage.keyDown(Input.Keys.UP)
+        def afterUp = shell.selectedExample.id
+
+        then:
+        downHandled
+        afterDown == entries[2].id
+        upHandled
+        afterUp == entries[1].id
+
+        when: "clamping at index 0 and at the last index without wrapping"
+        assert stage.keyDown(Input.Keys.UP)
+        def atFirst = shell.selectedExample.id
+        def pastFirstHandled = stage.keyDown(Input.Keys.UP)
+        def stillFirst = shell.selectedExample.id
+        shell.selectBox.setSelected(entries[entries.size() - 1])
+        def pastLastHandled = stage.keyDown(Input.Keys.DOWN)
+        def stillLast = shell.selectedExample.id
+
+        then:
+        atFirst == entries[0].id
+        pastFirstHandled
+        stillFirst == entries[0].id
+        pastLastHandled
+        stillLast == entries[entries.size() - 1].id
+
+        when: "clicking the popup list item (re-selecting index 0 so no ChangeEvent fires) restores focus to selectBox"
+        shell.selectBox.setSelected(entries[0])
+        stage.setKeyboardFocus(null)
+        def listClicks = shell.selectBox.list.listeners.findAll { it instanceof ClickListener }
+        assert !listClicks.isEmpty()
+        listClicks.each { ClickListener click ->
+            click.clicked(new InputEvent(target: shell.selectBox.list, listenerActor: shell.selectBox.list), 0f, 0f)
+        }
+
+        then:
+        shell.selectedExample.id == entries[0].id
+        stage.keyboardFocus.is(shell.selectBox)
+
+        when: "Ctrl or Alt modifiers are held"
+        ctrlPressed = true
+        def ctrlUp = stage.keyDown(Input.Keys.UP)
+        ctrlPressed = false
+        altPressed = true
+        def altUp = stage.keyDown(Input.Keys.UP)
+        altPressed = false
+
+        then:
+        !ctrlUp
+        !altUp
+        shell.selectedExample.id == entries[0].id
+
+        when: "popup ScrollPane is open (has a parent), selectBox listener defers to the popup list"
+        stage.addActor(shell.selectBox.scrollPane)
+        def popupUpHandled = stage.keyDown(Input.Keys.UP)
+        shell.selectBox.scrollPane.remove()
+
+        then:
+        !popupUpHandled
+        shell.selectedExample.id == entries[0].id
+
+        when: "editor holds keyboard focus, Up/Down do not change the selected example"
+        assert shell.selectExample('06-nested-inline-small')
+        def outerEmbed = firstInlineEmbed(shell.currentRender.document)
+        assert shell.currentRender.toggleEmbed(outerEmbed.address)
+        assert shell.editOpenEmbed()
+        stage.keyDown(Input.Keys.DOWN)
+        stage.keyDown(Input.Keys.UP)
+
+        then:
+        shell.selectedExample.id == '06-nested-inline-small'
+        stage.keyboardFocus.is(shell.editorPanel.textArea)
     }
 
     private static WtiDocEmbed firstInlineEmbed(WtiDoc doc) {
