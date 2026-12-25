@@ -11,6 +11,7 @@ import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Widget;
+import de.mocra.cy.lang.syntax.Diagnostic;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineLinkSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant;
@@ -55,6 +56,8 @@ public final class WtiFlowTextBlock extends Widget {
         void onFindRequested(boolean showReplace);
 
         void onRenameActiveSectionRequested();
+
+        void onExtractToSectionAndRename();
     }
 
     private static final class VisualLine {
@@ -92,6 +95,8 @@ public final class WtiFlowTextBlock extends Widget {
     private boolean showCaret;
     private List<InlineLinkSpan> localLinks = Collections.emptyList();
     private List<InlineStyleSpan> localStyles = Collections.emptyList();
+    private List<Diagnostic> localDiagnostics = Collections.emptyList();
+    private float caretBeaconAlpha;
 
     private float lastMeasureWidth = -1f;
     private List<VisualLine> visualLines = new ArrayList<VisualLine>();
@@ -143,6 +148,10 @@ public final class WtiFlowTextBlock extends Widget {
         this.placeholder = placeholder == null ? "" : placeholder;
     }
 
+    public void triggerCaretBeacon() {
+        this.caretBeaconAlpha = 1f;
+    }
+
     /// Updates this block in place from the latest session snapshot without rebuilding actors.
     public void syncFromSnapshot(
             int newSourceStart,
@@ -152,7 +161,8 @@ public final class WtiFlowTextBlock extends Widget {
             int selectionStart,
             int selectionEnd,
             List<InlineLinkSpan> allLinks,
-            List<InlineStyleSpan> allStyles) {
+            List<InlineStyleSpan> allStyles,
+            List<Diagnostic> allDiagnostics) {
         final int safeStart = Math.max(0, Math.min(newSourceStart, fullSource.length()));
         final int safeEnd = Math.max(safeStart, Math.min(newSourceEnd, fullSource.length()));
         final String newText = fullSource.substring(safeStart, safeEnd);
@@ -185,6 +195,17 @@ public final class WtiFlowTextBlock extends Widget {
             }
         }
         this.localStyles = filteredStyles;
+
+        final List<Diagnostic> filteredDiags = new ArrayList<Diagnostic>();
+        if (allDiagnostics != null) {
+            for (int i = 0; i < allDiagnostics.size(); i++) {
+                final Diagnostic d = allDiagnostics.get(i);
+                if (d.span().start() < safeEnd && d.span().end() > safeStart) {
+                    filteredDiags.add(d);
+                }
+            }
+        }
+        this.localDiagnostics = filteredDiags;
 
         final boolean textChanged = !newText.equals(this.text);
         this.text = newText;
@@ -244,6 +265,9 @@ public final class WtiFlowTextBlock extends Widget {
                 }
             }
         }
+        if (caretBeaconAlpha > 0f && delta > 0f) {
+            caretBeaconAlpha = Math.max(0f, caretBeaconAlpha - delta / 0.38f);
+        }
         if (hasKeyboardFocus()) {
             caretBlinkTimer += delta;
             if (caretBlinkTimer >= 0.53f) {
@@ -300,7 +324,16 @@ public final class WtiFlowTextBlock extends Widget {
             }
         }
 
-        // 2. Styled text runs (zero-width-drift syntax tinting + code pills + link underlines)
+        // 1.5 Exit-caret beacon pulse (helps eye track landing spot after exiting tall section)
+        if (showCaret && caretBeaconAlpha > 0.01f && theme.getCaretBeaconDrawable() != null) {
+            final int rel = Math.max(0, Math.min(caretSourceOffset - sourceStart, text.length()));
+            final int lineIdx = lineIndexForRelOffset(rel);
+            final float by = topY - (lineIdx + 1) * lineHeight;
+            batch.setColor(1f, 1f, 1f, caretBeaconAlpha * parentAlpha);
+            theme.getCaretBeaconDrawable().draw(batch, getX(), by, getWidth(), lineHeight);
+        }
+
+        // 2. Styled text runs (zero-width-drift syntax tinting + code pills + link/diagnostic underlines)
         batch.setColor(prevColor);
         if (text.isEmpty() && !placeholder.isEmpty()) {
             final Color p = theme.getPlaceholderInk();
@@ -329,6 +362,18 @@ public final class WtiFlowTextBlock extends Widget {
                         lineHeight,
                         parentAlpha,
                         localStyles,
+                        measurer);
+                WtiStyledRunPainter.drawDiagnosticUnderlines(
+                        batch,
+                        theme,
+                        sourceStart,
+                        line.startRel,
+                        line.endRel,
+                        baseX,
+                        drawY,
+                        lineHeight,
+                        parentAlpha,
+                        localDiagnostics,
                         measurer);
             }
         }
@@ -459,6 +504,20 @@ public final class WtiFlowTextBlock extends Widget {
                 }
                 if (ctrl && keycode == Input.Keys.I) {
                     session.wrapSelection("_", "_");
+                    return true;
+                }
+                if (ctrl && keycode == Input.Keys.U) {
+                    session.wrapSelection("__", "__");
+                    return true;
+                }
+                if (ctrl && shift && keycode == Input.Keys.E) {
+                    if (callbacks != null) {
+                        callbacks.onExtractToSectionAndRename();
+                    }
+                    return true;
+                }
+                if (ctrl && shift && keycode == Input.Keys.R) {
+                    session.toggleReadOnly();
                     return true;
                 }
                 if (ctrl && keycode == Input.Keys.K) {

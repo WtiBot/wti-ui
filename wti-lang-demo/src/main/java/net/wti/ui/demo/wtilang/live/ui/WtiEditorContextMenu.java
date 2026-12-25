@@ -171,13 +171,21 @@ public final class WtiEditorContextMenu extends Table {
                 writeClipboard(session.getSelectedText());
             }
         }));
-        items.add(MenuItem.action("Paste", "Ctrl+V", hasClip, new Runnable() {
+        items.add(MenuItem.action("Paste", "Ctrl+V", hasClip && !snap.isReadOnly(), new Runnable() {
             @Override
             public void run() {
                 session.paste(clip);
             }
         }));
-        if (insideSection && clipHasBraces) {
+        if (hasSel && hasClip && WtiLiveEditorSession.isSingleUrl(clip.trim()) && !snap.isReadOnly()) {
+            items.add(MenuItem.action("Paste raw URL text", "", true, new Runnable() {
+                @Override
+                public void run() {
+                    session.pasteRaw(clip);
+                }
+            }));
+        }
+        if (insideSection && clipHasBraces && !snap.isReadOnly()) {
             items.add(MenuItem.action("Paste (escape braces)", "", true, new Runnable() {
                 @Override
                 public void run() {
@@ -226,16 +234,28 @@ public final class WtiEditorContextMenu extends Table {
                     session.extractSelectionToSection(WtiEmbedVariant.INLINE_SMALL, "note");
                 }
             }));
-            items.add(MenuItem.action("Bold (*...*)", "Ctrl+B", true, new Runnable() {
+            items.add(MenuItem.action("Extract & Rename", "Ctrl+Shift+E", !snap.isReadOnly(), new Runnable() {
+                @Override
+                public void run() {
+                    session.extractSelectionToSection(WtiEmbedVariant.INLINE_SMALL, "note");
+                }
+            }));
+            items.add(MenuItem.action("Bold (*...*)", "Ctrl+B", !snap.isReadOnly(), new Runnable() {
                 @Override
                 public void run() {
                     session.wrapSelection("*", "*");
                 }
             }));
-            items.add(MenuItem.action("Italic (_..._)", "Ctrl+I", true, new Runnable() {
+            items.add(MenuItem.action("Italic (_..._)", "Ctrl+I", !snap.isReadOnly(), new Runnable() {
                 @Override
                 public void run() {
                     session.wrapSelection("_", "_");
+                }
+            }));
+            items.add(MenuItem.action("Underline (__...__)", "Ctrl+U", !snap.isReadOnly(), new Runnable() {
+                @Override
+                public void run() {
+                    session.wrapSelection("__", "__");
                 }
             }));
             items.add(MenuItem.action("Inline Code (`...`)", "Ctrl+Shift+C", true, new Runnable() {
@@ -327,6 +347,16 @@ public final class WtiEditorContextMenu extends Table {
                 }
             }
         }));
+        items.add(MenuItem.action(
+                snap.isReadOnly() ? "Unlock Card (Edit)" : "Lock Card (Read-only)",
+                "Ctrl+Shift+R",
+                true,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        session.toggleReadOnly();
+                    }
+                }));
         items.add(MenuItem.action("Undo", "Ctrl+Z", snap.canUndo(), new Runnable() {
             @Override
             public void run() {

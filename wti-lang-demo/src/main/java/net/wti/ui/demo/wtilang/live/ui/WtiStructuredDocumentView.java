@@ -14,8 +14,11 @@ import com.badlogic.gdx.utils.Align;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.DocumentSnapshot;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.LinkIntentSnapshot;
+import net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant;
 import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
+import net.wti.ui.demo.wtilang.live.model.WtiSaveReceipt;
+import net.wti.ui.demo.wtilang.live.model.WtiSaveTarget;
 import net.wti.ui.demo.wtilang.shell.WtiDemoShellTheme;
 
 /// Complete dynamic Scene2D host for one live structured WTI-lang editor panel.
@@ -49,15 +52,19 @@ public final class WtiStructuredDocumentView extends Table {
     private final Table toolbarSlot;
     private final Table toolbarContent;
     private final Label savedBadgeLabel;
+    private final Label readOnlyBadgeLabel;
     private final Label statusLabel;
     private final Label diagLabel;
     private final TextButton saveButton;
     private final TextButton undoButton;
     private final TextButton redoButton;
 
+    private String panelTitle = "";
+    private WtiSaveTarget saveTarget;
     private ScrollPane enclosingScrollPane;
     private boolean panelActive = true;
     private long lastStructureEpoch = -1L;
+    private long lastJustExitedEmbedId = -1L;
     private int lastRevealedCaretOffset = -1;
     private String lastPublishedSource;
     private boolean scrollRevealQueued;
@@ -135,6 +142,17 @@ public final class WtiStructuredDocumentView extends Table {
             @Override
             public void onRenameActiveSectionRequested() {
                 beginRenameActiveSection();
+            }
+
+            @Override
+            public void onExtractToSectionAndRename() {
+                final long newId = session.extractSelectionToSection(WtiEmbedVariant.INLINE_SMALL, "note");
+                if (newId > 0) {
+                    final WtiSectionEditorBox box = rootFlow.findSectionBox(newId);
+                    if (box != null) {
+                        box.beginInlineRename();
+                    }
+                }
             }
         };
 
@@ -235,6 +253,17 @@ public final class WtiStructuredDocumentView extends Table {
         this.savedBadgeLabel = new Label(" Saved ", theme.getSavedBadgeStyle());
         this.savedBadgeLabel.setAlignment(Align.center);
 
+        this.readOnlyBadgeLabel = new Label(" Read-only ", theme.getReadOnlyBadgeStyle());
+        this.readOnlyBadgeLabel.setAlignment(Align.center);
+        this.readOnlyBadgeLabel.setVisible(false);
+        this.readOnlyBadgeLabel.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                session.toggleReadOnly();
+                focusCaretBlock();
+            }
+        });
+
         this.statusLabel = new Label("", theme.getDarkStatusStyle());
         this.statusLabel.setEllipsis(true);
         this.statusLabel.setAlignment(Align.left);
@@ -252,7 +281,8 @@ public final class WtiStructuredDocumentView extends Table {
         toolbarContent.add(saveButton).padRight(4f);
         toolbarContent.add(undoButton).padRight(4f);
         toolbarContent.add(redoButton).padRight(6f);
-        toolbarContent.add(savedBadgeLabel).padRight(8f);
+        toolbarContent.add(savedBadgeLabel).padRight(6f);
+        toolbarContent.add(readOnlyBadgeLabel).padRight(8f);
         toolbarContent.add(boldButton).padRight(3f);
         toolbarContent.add(italicButton).padRight(3f);
         toolbarContent.add(codeButton).padRight(3f);
@@ -307,6 +337,19 @@ public final class WtiStructuredDocumentView extends Table {
 
     public WtiEditorWorkspaceHost getWorkspaceHost() {
         return workspaceHost;
+    }
+
+    public String getPanelTitle() {
+        return panelTitle;
+    }
+
+    public void setPanelTitle(String panelTitle) {
+        this.panelTitle = panelTitle == null ? "" : panelTitle;
+    }
+
+    public void setSaveTarget(WtiSaveTarget saveTarget) {
+        this.saveTarget = saveTarget;
+        this.session.setDefaultSaveTarget(saveTarget);
     }
 
     public void setEnclosingScrollPane(ScrollPane scrollPane) {
@@ -398,7 +441,11 @@ public final class WtiStructuredDocumentView extends Table {
     }
 
     public void saveDocument() {
-        session.save(documentStore);
+        if (saveTarget != null) {
+            session.save(saveTarget);
+        } else {
+            session.save(documentStore);
+        }
         focusCaretBlock();
     }
 
@@ -444,9 +491,23 @@ public final class WtiStructuredDocumentView extends Table {
             focusCaretBlock();
         }
 
+        final long currentExited = snapshot.getJustExitedEmbedId();
+        if (panelActive && currentExited > 0 && currentExited != lastJustExitedEmbedId) {
+            final WtiFlowTextBlock landed = rootFlow.findTextBlockForOffset(snapshot.getCaretOffset());
+            if (landed != null) {
+                landed.triggerCaretBeacon();
+            }
+        }
+        lastJustExitedEmbedId = currentExited;
+
+        readOnlyBadgeLabel.setVisible(snapshot.isReadOnly());
+        final WtiSaveReceipt receipt = snapshot.getLastSaveReceipt();
         if (snapshot.isDirty()) {
-            savedBadgeLabel.setText(" Unsaved ");
+            savedBadgeLabel.setText(snapshot.isBehindSavePoint() ? " Behind Save " : " Unsaved ");
             savedBadgeLabel.setStyle(theme.getUnsavedBadgeStyle());
+        } else if (receipt != null && receipt.isSuccess()) {
+            savedBadgeLabel.setText(receipt.toBadgeLabel());
+            savedBadgeLabel.setStyle(theme.getSavedBadgeStyle());
         } else {
             savedBadgeLabel.setText(" Saved ");
             savedBadgeLabel.setStyle(theme.getSavedBadgeStyle());

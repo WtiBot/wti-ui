@@ -69,6 +69,10 @@ public final class WtiEditorWorkspaceHost {
         return activeView;
     }
 
+    public List<WtiStructuredDocumentView> getViews() {
+        return java.util.Collections.unmodifiableList(views);
+    }
+
     public void addActivePanelListener(ActivePanelListener listener) {
         if (listener != null && !listeners.contains(listener)) {
             listeners.add(listener);

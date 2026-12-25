@@ -28,6 +28,7 @@ public final class WtiLiveEditorTheme {
     private final LabelStyle darkWarningStyle;
     private final LabelStyle savedBadgeStyle;
     private final LabelStyle unsavedBadgeStyle;
+    private final LabelStyle readOnlyBadgeStyle;
     private final TextButtonStyle buttonStyle;
     private final TextButtonStyle lightToolbarButtonStyle;
     private final TextButtonStyle breadcrumbButtonStyle;
@@ -56,6 +57,8 @@ public final class WtiLiveEditorTheme {
     private final Drawable chipBg;
     private final Drawable codePillBg;
     private final Drawable linkUnderlineDrawable;
+    private final Drawable diagnosticUnderlineDrawable;
+    private final Drawable caretBeaconDrawable;
 
     private final Color textInk;
     private final Color linkInk;
@@ -95,6 +98,8 @@ public final class WtiLiveEditorTheme {
         this.chipBg = tintOrFallback(base, new Color(0.84f, 0.89f, 0.96f, 1f), shellTheme.getPaper());
         this.codePillBg = tintOrFallback(base, new Color(0.88f, 0.90f, 0.93f, 1f), shellTheme.getPaper());
         this.linkUnderlineDrawable = tintOrFallback(base, new Color(0.14f, 0.40f, 0.78f, 0.80f), shellTheme.getDivider());
+        this.diagnosticUnderlineDrawable = tintOrFallback(base, new Color(0.82f, 0.20f, 0.20f, 0.90f), shellTheme.getDivider());
+        this.caretBeaconDrawable = tintOrFallback(base, new Color(0.22f, 0.56f, 0.96f, 0.28f), shellTheme.getDivider());
 
         this.textInk = new Color(0.11f, 0.13f, 0.18f, 1f);
         this.linkInk = new Color(0.09f, 0.35f, 0.72f, 1f);
@@ -120,6 +125,8 @@ public final class WtiLiveEditorTheme {
         this.savedBadgeStyle.background = tintOrFallback(base, new Color(0.84f, 0.95f, 0.87f, 1f), shellTheme.getPaper());
         this.unsavedBadgeStyle = new LabelStyle(chromeFont, new Color(0.54f, 0.30f, 0.06f, 1f));
         this.unsavedBadgeStyle.background = tintOrFallback(base, new Color(0.99f, 0.90f, 0.74f, 1f), shellTheme.getPaper());
+        this.readOnlyBadgeStyle = new LabelStyle(chromeFont, new Color(0.20f, 0.29f, 0.46f, 1f));
+        this.readOnlyBadgeStyle.background = tintOrFallback(base, new Color(0.85f, 0.89f, 0.96f, 1f), shellTheme.getPaper());
 
         this.breadcrumbButtonStyle = new TextButtonStyle();
         this.breadcrumbButtonStyle.font = chromeFont;
@@ -219,6 +226,10 @@ public final class WtiLiveEditorTheme {
 
     public LabelStyle getUnsavedBadgeStyle() {
         return unsavedBadgeStyle;
+    }
+
+    public LabelStyle getReadOnlyBadgeStyle() {
+        return readOnlyBadgeStyle;
     }
 
     public TextButtonStyle getBreadcrumbButtonStyle() {
@@ -327,6 +338,14 @@ public final class WtiLiveEditorTheme {
 
     public Drawable getLinkUnderlineDrawable() {
         return linkUnderlineDrawable;
+    }
+
+    public Drawable getDiagnosticUnderlineDrawable() {
+        return diagnosticUnderlineDrawable;
+    }
+
+    public Drawable getCaretBeaconDrawable() {
+        return caretBeaconDrawable;
     }
 
     public Color getTextInk() {

@@ -3,6 +3,8 @@ package net.wti.ui.demo.wtilang.live.ui;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import de.mocra.cy.lang.syntax.Diagnostic;
+import de.mocra.cy.lang.syntax.TextSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
 
 import java.util.List;
@@ -91,6 +93,40 @@ final class WtiStyledRunPainter {
                         1.5f);
             }
             cursor = next;
+        }
+    }
+
+    static void drawDiagnosticUnderlines(
+            Batch batch,
+            WtiLiveEditorTheme theme,
+            int blockSourceStart,
+            int lineStartRel,
+            int lineEndRel,
+            float baseX,
+            float drawY,
+            float lineHeight,
+            float parentAlpha,
+            List<Diagnostic> localDiagnostics,
+            WidthMeasurer measurer) {
+        if (localDiagnostics == null || localDiagnostics.isEmpty()
+                || theme.getDiagnosticUnderlineDrawable() == null) {
+            return;
+        }
+        batch.setColor(1f, 1f, 1f, parentAlpha);
+        for (int i = 0; i < localDiagnostics.size(); i++) {
+            final TextSpan span = localDiagnostics.get(i).span();
+            final int ds = Math.max(lineStartRel, span.start() - blockSourceStart);
+            final int de = Math.min(lineEndRel, span.end() - blockSourceStart);
+            if (de > ds) {
+                final float x0 = baseX + measurer.measure(lineStartRel, ds);
+                final float x1 = baseX + measurer.measure(lineStartRel, de);
+                theme.getDiagnosticUnderlineDrawable().draw(
+                        batch,
+                        x0,
+                        drawY - lineHeight + 1f,
+                        Math.max(6f, x1 - x0),
+                        2f);
+            }
         }
     }
 

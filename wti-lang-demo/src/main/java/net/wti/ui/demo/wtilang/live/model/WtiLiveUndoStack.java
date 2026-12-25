@@ -97,13 +97,33 @@ public final class WtiLiveUndoStack {
 
     private final Deque<UndoFrame> undoDeque = new ArrayDeque<UndoFrame>();
     private final Deque<UndoFrame> redoDeque = new ArrayDeque<UndoFrame>();
+    private int savedUndoDepth = 0;
     private EditKind lastCoalesceKind;
     private long lastCoalesceScope = Long.MIN_VALUE;
 
     public void clear() {
         undoDeque.clear();
         redoDeque.clear();
+        savedUndoDepth = 0;
         breakCoalescing();
+    }
+
+    /// Marks the current undo stack depth as the last saved state (without clearing history!).
+    public void markSavePoint() {
+        savedUndoDepth = undoDeque.size();
+        breakCoalescing();
+    }
+
+    public int getUndoDepth() {
+        return undoDeque.size();
+    }
+
+    public boolean isAtSavePoint() {
+        return savedUndoDepth >= 0 && undoDeque.size() == savedUndoDepth;
+    }
+
+    public boolean isBehindSavePoint() {
+        return savedUndoDepth >= 0 && undoDeque.size() < savedUndoDepth;
     }
 
     public void breakCoalescing() {
@@ -113,6 +133,10 @@ public final class WtiLiveUndoStack {
 
     /// Records `beforeFrame` before applying an edit of kind `editKind` inside `scopeEmbedId`.
     public void recordBeforeEdit(UndoFrame beforeFrame, EditKind editKind, long scopeEmbedId) {
+        if (savedUndoDepth > undoDeque.size()) {
+            // New edit forks away from a redo branch that contained the previous save point.
+            savedUndoDepth = -1;
+        }
         redoDeque.clear();
         final boolean coalescible = editKind != EditKind.STRUCTURAL
                 && editKind == lastCoalesceKind
@@ -122,6 +146,11 @@ public final class WtiLiveUndoStack {
             undoDeque.push(beforeFrame);
             while (undoDeque.size() > MAX_DEPTH) {
                 undoDeque.removeLast();
+                if (savedUndoDepth > 0) {
+                    savedUndoDepth--;
+                } else if (savedUndoDepth == 0) {
+                    savedUndoDepth = -1;
+                }
             }
         }
         if (editKind == EditKind.STRUCTURAL) {
