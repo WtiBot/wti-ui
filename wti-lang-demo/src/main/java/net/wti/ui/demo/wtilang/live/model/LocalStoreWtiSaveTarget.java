@@ -24,16 +24,14 @@ public final class LocalStoreWtiSaveTarget implements WtiSaveTarget {
             return WtiSaveReceipt.ioError("No document store configured");
         }
         try {
-            if (lastKnownDiskBytes != null && store.exists(documentId)) {
-                final byte[] diskNow = store.load(documentId);
-                if (diskNow != null && !Arrays.equals(lastKnownDiskBytes, diskNow)) {
-                    return WtiSaveReceipt.conflict(
-                            "Save refused: file changed on disk since load (draft preserved)",
-                            "");
-                }
+            final boolean exists = store.exists(documentId);
+            final byte[] diskNow = exists ? store.load(documentId) : null;
+            if (exists != (lastKnownDiskBytes != null) || !Arrays.equals(lastKnownDiskBytes, diskNow)) {
+                return WtiSaveReceipt.conflict(
+                        "Save refused: file changed on disk since load (draft preserved)",
+                        "");
             }
-            if (lastKnownDiskBytes != null && Arrays.equals(lastKnownDiskBytes, utf8Bytes)
-                    && store.exists(documentId)) {
+            if (exists && Arrays.equals(lastKnownDiskBytes, utf8Bytes)) {
                 return WtiSaveReceipt.nothingNew(expectedRevision);
             }
             store.save(documentId, expectedRevision, utf8Bytes);

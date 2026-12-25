@@ -6,6 +6,7 @@ import de.mocra.cy.lang.syntax.SyntaxElement;
 import de.mocra.cy.lang.syntax.SyntaxKind;
 import de.mocra.cy.lang.syntax.SyntaxNode;
 import de.mocra.cy.lang.syntax.TextSpan;
+import net.wti.ui.components.wti.doc.WtiDocPath;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.BreadcrumbEntry;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.JustExitedSide;
 
@@ -332,6 +333,73 @@ final class WtiEmbedFocusTracker {
             }
         }
         return out;
+    }
+
+    /// Computes the canonical {@link WtiDocPath} (option A: `docId/Parent%20Label/Child~2`)
+    /// using actual sibling embed labels at each ancestor depth in `parseResult`.
+    String buildCanonicalDocPath(String documentId, ParseResult parseResult) {
+        final String safeDoc = (documentId == null || documentId.isEmpty()) ? "untitled" : documentId;
+        if (focusStackIds.isEmpty() || parseResult == null) {
+            return safeDoc;
+        }
+        try {
+            final List<WtiDocPath.Step> steps = new ArrayList<WtiDocPath.Step>(focusStackIds.size());
+            SyntaxNode parentNode = parseResult.root();
+            for (int i = 0; i < focusStackIds.size(); i++) {
+                final Long targetId = focusStackIds.get(i);
+                final SyntaxNode targetNode = embedsById.get(targetId);
+                if (targetNode == null) {
+                    break;
+                }
+                final List<SyntaxNode> siblings = new ArrayList<SyntaxNode>();
+                collectDirectEmbeds(parentNode, targetNode == parentNode ? -1L : getEmbedIdOrNeg(parentNode), siblings);
+                final List<String> labels = new ArrayList<String>(siblings.size());
+                int targetIdx = -1;
+                for (int s = 0; s < siblings.size(); s++) {
+                    final SyntaxNode sib = siblings.get(s);
+                    labels.add(WtiParserContextHelper.rawLabelText(sib));
+                    if (sib == targetNode) {
+                        targetIdx = s;
+                    }
+                }
+                if (targetIdx >= 0) {
+                    steps.add(WtiDocPath.stepsFor(labels).get(targetIdx));
+                } else {
+                    steps.add(new WtiDocPath.Step(WtiParserContextHelper.rawLabelText(targetNode), 0));
+                }
+                parentNode = targetNode;
+            }
+            return new WtiDocPath(safeDoc, steps).toString();
+        } catch (IllegalArgumentException ignored) {
+            return safeDoc;
+        }
+    }
+
+    private long getEmbedIdOrNeg(SyntaxNode node) {
+        final Long id = idsByEmbed.get(node);
+        return id == null ? -1L : id.longValue();
+    }
+
+    private void collectDirectEmbeds(SyntaxNode node, long skipId, List<SyntaxNode> out) {
+        if (node == null) {
+            return;
+        }
+        final List<SyntaxElement> children = node.children();
+        for (int i = 0; i < children.size(); i++) {
+            final SyntaxElement el = children.get(i);
+            if (!(el instanceof SyntaxNode)) {
+                continue;
+            }
+            final SyntaxNode child = (SyntaxNode) el;
+            if (child.kind() == SyntaxKind.EMBED) {
+                final Long id = idsByEmbed.get(child);
+                if (id == null || id.longValue() != skipId) {
+                    out.add(child);
+                    continue;
+                }
+            }
+            collectDirectEmbeds(child, skipId, out);
+        }
     }
 
     List<Long> snapshotOpenIds() {

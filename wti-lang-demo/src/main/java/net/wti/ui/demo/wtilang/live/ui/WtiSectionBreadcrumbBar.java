@@ -1,5 +1,6 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
@@ -13,6 +14,8 @@ import java.util.List;
 /// Quiet auto-hiding section ancestry bar shown only when focused inside a nested embed.
 ///
 /// Clicking `Document` exits back to the root level; clicking any ancestor focuses it.
+/// Right side displays the canonical {@code WtiDocPath} (option A: `doc/Parent/Child~2`),
+/// clickable to copy to clipboard.
 public final class WtiSectionBreadcrumbBar extends Table {
 
     private final WtiLiveEditorSession session;
@@ -36,6 +39,10 @@ public final class WtiSectionBreadcrumbBar extends Table {
     }
 
     public void syncTrail(List<BreadcrumbEntry> trail) {
+        syncTrail(trail, "");
+    }
+
+    public void syncTrail(List<BreadcrumbEntry> trail, final String canonicalDocPath) {
         if (trail == null || trail.isEmpty()) {
             if (isVisible()) {
                 clearChildren();
@@ -45,11 +52,14 @@ public final class WtiSectionBreadcrumbBar extends Table {
             }
             return;
         }
+        final String safePath = canonicalDocPath == null ? "" : canonicalDocPath;
         final StringBuilder sig = new StringBuilder();
         for (int i = 0; i < trail.size(); i++) {
             final BreadcrumbEntry e = trail.get(i);
-            sig.append(e.getEmbedId()).append(':').append(e.getRawLabel()).append(':').append(e.getVariant().getBadge()).append('|');
+            sig.append(e.getEmbedId()).append(':').append(e.getRawLabel())
+                    .append(':').append(e.getVariant().getBadge()).append('|');
         }
+        sig.append("path=").append(safePath);
         final String nextSig = sig.toString();
         if (nextSig.equals(lastSignature) && isVisible()) {
             return;
@@ -94,6 +104,22 @@ public final class WtiSectionBreadcrumbBar extends Table {
                 });
                 add(btn).left();
             }
+        }
+        if (!safePath.isEmpty()) {
+            final TextButton pathChip = new TextButton(safePath, theme.getBreadcrumbButtonStyle());
+            pathChip.pad(1f, 6f, 1f, 6f);
+            pathChip.addListener(new ClickListener() {
+                @Override
+                public void clicked(InputEvent event, float x, float y) {
+                    if (Gdx.app != null && Gdx.app.getClipboard() != null) {
+                        Gdx.app.getClipboard().setContents(safePath);
+                    }
+                    if (onAfterNavigate != null) {
+                        onAfterNavigate.run();
+                    }
+                }
+            });
+            add(pathChip).expandX().right().padLeft(10f);
         }
         invalidateHierarchy();
     }

@@ -10,6 +10,7 @@ import de.mocra.cy.lang.syntax.Diagnostic;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineLinkSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
+import net.wti.ui.demo.wtilang.live.model.WtiPinHealthScanner;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -74,6 +75,7 @@ public final class WtiFlowTextBlock extends Widget {
     private boolean showCaret;
     private List<InlineStyleSpan> localStyles = Collections.emptyList();
     private List<Diagnostic> localDiagnostics = Collections.emptyList();
+    private List<WtiPinHealthScanner.PinIssue> localPinIssues = Collections.emptyList();
     private float caretBeaconAlpha;
     private int lastReportedLineCount = -1;
     private float caretBlinkTimer;
@@ -169,6 +171,21 @@ public final class WtiFlowTextBlock extends Widget {
             List<InlineLinkSpan> allLinks,
             List<InlineStyleSpan> allStyles,
             List<Diagnostic> allDiagnostics) {
+        syncFromSnapshot(newSourceStart, newSourceEnd, fullSource, caretOffset, selectionStart,
+                selectionEnd, allLinks, allStyles, allDiagnostics, null);
+    }
+
+    public void syncFromSnapshot(
+            int newSourceStart,
+            int newSourceEnd,
+            String fullSource,
+            int caretOffset,
+            int selectionStart,
+            int selectionEnd,
+            List<InlineLinkSpan> allLinks,
+            List<InlineStyleSpan> allStyles,
+            List<Diagnostic> allDiagnostics,
+            List<WtiPinHealthScanner.PinIssue> allPinIssues) {
         final int safeStart = Math.max(0, Math.min(newSourceStart, fullSource.length()));
         final int safeEnd = Math.max(safeStart, Math.min(newSourceEnd, fullSource.length()));
         final String newText = fullSource.substring(safeStart, safeEnd);
@@ -201,6 +218,17 @@ public final class WtiFlowTextBlock extends Widget {
             }
         }
         this.localDiagnostics = filteredDiags;
+
+        final List<WtiPinHealthScanner.PinIssue> filteredPins = new ArrayList<WtiPinHealthScanner.PinIssue>();
+        if (allPinIssues != null) {
+            for (int i = 0; i < allPinIssues.size(); i++) {
+                final WtiPinHealthScanner.PinIssue p = allPinIssues.get(i);
+                if (p.getStartOffset() < safeEnd && p.getEndOffset() > safeStart) {
+                    filteredPins.add(p);
+                }
+            }
+        }
+        this.localPinIssues = filteredPins;
 
         final boolean textChanged = !newText.equals(this.text);
         this.text = newText;
@@ -346,6 +374,9 @@ public final class WtiFlowTextBlock extends Widget {
                 WtiStyledRunPainter.drawDiagnosticUnderlines(
                         batch, theme, sourceStart,
                         line.startRel, line.endRel, baseX, drawY, lh, parentAlpha, localDiagnostics, measurer);
+                WtiStyledRunPainter.drawPinIssueUnderlines(
+                        batch, theme, sourceStart,
+                        line.startRel, line.endRel, baseX, drawY, lh, parentAlpha, localPinIssues, measurer);
             }
         }
 

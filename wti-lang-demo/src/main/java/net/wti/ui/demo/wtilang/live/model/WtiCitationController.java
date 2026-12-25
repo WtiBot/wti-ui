@@ -347,6 +347,21 @@ final class WtiCitationController {
             }
             final WtiCitationRangeMath.InitialSlice initial =
                     WtiCitationRangeMath.resolveInitialSlice(resolved, info.getLinkTarget(), info.getQuoteText());
+            if (initial.isSourceChanged()) {
+                return ActionPlan.noEditOpenResize(
+                        info.getNodeStart(),
+                        info.getNodeEnd(),
+                        resolved.getAuthorHandle(),
+                        info.getLinkLabel(),
+                        null,
+                        0,
+                        0,
+                        false,
+                        "Source changed since citation (pinned @" + initial.pinnedDigest
+                                + ", current @" + initial.currentDigest
+                                + ") \u2014 exact saved revision unavailable; pin preserved",
+                        "Source changed \u2014 pin preserved");
+            }
             final String label = info.getLinkLabel().isEmpty() ? resolved.getSourceLabel() : info.getLinkLabel();
             return ActionPlan.noEditOpenResize(
                     info.getNodeStart(),

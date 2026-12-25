@@ -142,6 +142,13 @@ public final class WtiLiveEditorSession {
         citationController.setProvider(citationProvider);
     }
 
+    /// Re-scans pin health and publishes a fresh snapshot (e.g. after a sibling panel edits/saves).
+    public void refreshPinHealth() {
+        if (parseResult != null) {
+            publish();
+        }
+    }
+
     public void setDefaultSaveTarget(WtiSaveTarget saveTarget) {
         this.defaultSaveTarget = saveTarget;
     }
@@ -1206,6 +1213,9 @@ public final class WtiLiveEditorSession {
                 diagnostics);
         final List<InlineLinkSpan> linkSpans = WtiBlockTreeProjector.collectLinkSpans(parseResult.root());
         final List<InlineStyleSpan> styleSpans = WtiBlockTreeProjector.collectStyleSpans(parseResult.root());
+        final String activeDocPath = embedTracker.buildCanonicalDocPath(documentId, parseResult);
+        final List<WtiPinHealthScanner.PinIssue> pinIssues =
+                WtiPinHealthScanner.scan(parseResult.root(), citationController.getProvider());
 
         final boolean dirty = !source.equals(savedSource);
         final boolean behindSave = undoStack.isBehindSavePoint();
@@ -1238,6 +1248,8 @@ public final class WtiLiveEditorSession {
                 diagnostics,
                 linkController.toSnapshot(),
                 citationController.toSnapshot(),
+                activeDocPath,
+                pinIssues,
                 effectiveStatus);
 
         for (int i = 0; i < listeners.size(); i++) {

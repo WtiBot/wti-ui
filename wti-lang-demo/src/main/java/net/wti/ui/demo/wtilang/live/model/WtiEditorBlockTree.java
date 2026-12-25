@@ -451,6 +451,8 @@ public final class WtiEditorBlockTree {
         private final List<Diagnostic> diagnostics;
         private final LinkIntentSnapshot linkIntent;
         private final WtiCitationIntentSnapshot citationIntent;
+        private final String activeDocPath;
+        private final List<WtiPinHealthScanner.PinIssue> pinIssues;
         private final String statusMessage;
 
         public DocumentSnapshot(
@@ -529,6 +531,41 @@ public final class WtiEditorBlockTree {
                 LinkIntentSnapshot linkIntent,
                 WtiCitationIntentSnapshot citationIntent,
                 String statusMessage) {
+            this(
+                    version, structureEpoch, source, caretOffset, selectionAnchor,
+                    caretLine, caretColumn, dirty, readOnly, behindSavePoint,
+                    lastSaveReceipt, canUndo, canRedo, activeEmbedId, justExitedEmbedId,
+                    justExitedSide, focusTrail, rootBlock, linkSpans, styleSpans,
+                    diagnostics, linkIntent, citationIntent, "", null, statusMessage);
+        }
+
+        public DocumentSnapshot(
+                long version,
+                long structureEpoch,
+                String source,
+                int caretOffset,
+                int selectionAnchor,
+                int caretLine,
+                int caretColumn,
+                boolean dirty,
+                boolean readOnly,
+                boolean behindSavePoint,
+                WtiSaveReceipt lastSaveReceipt,
+                boolean canUndo,
+                boolean canRedo,
+                long activeEmbedId,
+                long justExitedEmbedId,
+                JustExitedSide justExitedSide,
+                List<BreadcrumbEntry> focusTrail,
+                BlockNode rootBlock,
+                List<InlineLinkSpan> linkSpans,
+                List<InlineStyleSpan> styleSpans,
+                List<Diagnostic> diagnostics,
+                LinkIntentSnapshot linkIntent,
+                WtiCitationIntentSnapshot citationIntent,
+                String activeDocPath,
+                List<WtiPinHealthScanner.PinIssue> pinIssues,
+                String statusMessage) {
             this.version = version;
             this.structureEpoch = structureEpoch;
             this.source = source == null ? "" : source;
@@ -560,6 +597,10 @@ public final class WtiEditorBlockTree {
                     : Collections.unmodifiableList(new ArrayList<Diagnostic>(diagnostics));
             this.linkIntent = linkIntent;
             this.citationIntent = citationIntent;
+            this.activeDocPath = activeDocPath == null ? "" : activeDocPath;
+            this.pinIssues = pinIssues == null
+                    ? Collections.<WtiPinHealthScanner.PinIssue>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<WtiPinHealthScanner.PinIssue>(pinIssues));
             this.statusMessage = statusMessage == null ? "" : statusMessage;
         }
 
@@ -665,6 +706,14 @@ public final class WtiEditorBlockTree {
 
         public WtiCitationIntentSnapshot getCitationIntent() {
             return citationIntent;
+        }
+
+        public String getActiveDocPath() {
+            return activeDocPath;
+        }
+
+        public List<WtiPinHealthScanner.PinIssue> getPinIssues() {
+            return pinIssues;
         }
 
         public String getStatusMessage() {

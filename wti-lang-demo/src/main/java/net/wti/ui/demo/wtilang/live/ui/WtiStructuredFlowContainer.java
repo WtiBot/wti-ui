@@ -150,7 +150,8 @@ public final class WtiStructuredFlowContainer extends Table {
                             snapshot.getSelectionEnd(),
                             snapshot.getLinkSpans(),
                             snapshot.getStyleSpans(),
-                            snapshot.getDiagnostics());
+                            snapshot.getDiagnostics(),
+                            snapshot.getPinIssues());
                 }
             } else if (slice.getKind() == SliceItem.Kind.EMBED_ANCHOR) {
                 final EmbedEntry entry = slice.getEmbed();

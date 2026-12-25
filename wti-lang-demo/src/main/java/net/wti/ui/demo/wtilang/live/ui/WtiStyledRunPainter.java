@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import de.mocra.cy.lang.syntax.Diagnostic;
 import de.mocra.cy.lang.syntax.TextSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
+import net.wti.ui.demo.wtilang.live.model.WtiPinHealthScanner;
 
 import java.util.List;
 
@@ -130,6 +131,40 @@ final class WtiStyledRunPainter {
                         batch,
                         x0,
                         drawY - lineHeight + 1f,
+                        Math.max(6f, x1 - x0),
+                        2f);
+            }
+        }
+    }
+
+    static void drawPinIssueUnderlines(
+            Batch batch,
+            WtiLiveEditorTheme theme,
+            int blockSourceStart,
+            int lineStartRel,
+            int lineEndRel,
+            float baseX,
+            float drawY,
+            float lineHeight,
+            float parentAlpha,
+            List<WtiPinHealthScanner.PinIssue> localPinIssues,
+            WidthMeasurer measurer) {
+        if (localPinIssues == null || localPinIssues.isEmpty()
+                || theme.getPinIssueUnderlineDrawable() == null) {
+            return;
+        }
+        batch.setColor(1f, 1f, 1f, parentAlpha);
+        for (int i = 0; i < localPinIssues.size(); i++) {
+            final WtiPinHealthScanner.PinIssue issue = localPinIssues.get(i);
+            final int ps = Math.max(lineStartRel, issue.getStartOffset() - blockSourceStart);
+            final int pe = Math.min(lineEndRel, issue.getEndOffset() - blockSourceStart);
+            if (pe > ps) {
+                final float x0 = baseX + measurer.measure(lineStartRel, ps);
+                final float x1 = baseX + measurer.measure(lineStartRel, pe);
+                theme.getPinIssueUnderlineDrawable().draw(
+                        batch,
+                        x0,
+                        drawY - lineHeight + 0.5f,
                         Math.max(6f, x1 - x0),
                         2f);
             }

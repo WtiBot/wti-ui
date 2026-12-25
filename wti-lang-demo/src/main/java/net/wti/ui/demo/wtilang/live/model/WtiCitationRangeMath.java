@@ -22,14 +22,50 @@ public final class WtiCitationRangeMath {
     }
 
     public static final class InitialSlice {
+        public enum VerificationStatus {
+            VERIFIED,
+            SOURCE_CHANGED,
+            REMATCHED_LEGACY
+        }
+
         public final int start;
         public final int end;
         public final boolean rematchedAfterEdit;
+        public final VerificationStatus status;
+        public final String pinnedDigest;
+        public final String currentDigest;
 
         public InitialSlice(int start, int end, boolean rematchedAfterEdit) {
+            this(start, end, rematchedAfterEdit,
+                    rematchedAfterEdit ? VerificationStatus.REMATCHED_LEGACY : VerificationStatus.VERIFIED,
+                    "", "");
+        }
+
+        public InitialSlice(
+                int start,
+                int end,
+                boolean rematchedAfterEdit,
+                VerificationStatus status,
+                String pinnedDigest,
+                String currentDigest) {
             this.start = start;
             this.end = end;
             this.rematchedAfterEdit = rematchedAfterEdit;
+            this.status = status == null ? VerificationStatus.VERIFIED : status;
+            this.pinnedDigest = pinnedDigest == null ? "" : pinnedDigest;
+            this.currentDigest = currentDigest == null ? "" : currentDigest;
+        }
+
+        public static InitialSlice sourceChanged(String pinnedDigest, String currentDigest) {
+            return new InitialSlice(0, 0, false, VerificationStatus.SOURCE_CHANGED, pinnedDigest, currentDigest);
+        }
+
+        public boolean isSourceChanged() {
+            return status == VerificationStatus.SOURCE_CHANGED;
+        }
+
+        public boolean isVerified() {
+            return status == VerificationStatus.VERIFIED;
         }
     }
 
@@ -252,7 +288,27 @@ public final class WtiCitationRangeMath {
             String linkTarget,
             String existingQuote) {
         final String full = stmt.getFullText();
+        final String pinnedDigest = WtiCitationStatement.parseRevisionDigest(linkTarget);
         final int[] bounds = WtiCitationStatement.parseSliceBounds(linkTarget);
+
+        // Strict digest verification: never clamp or retarget a stale pinned citation!
+        if (!pinnedDigest.isEmpty()) {
+            if (stmt.hasSourceDigest() && !pinnedDigest.equals(stmt.getSourceDigest())) {
+                return InitialSlice.sourceChanged(pinnedDigest, stmt.getSourceDigest());
+            }
+            if (bounds != null && bounds[0] >= 0 && bounds[1] <= full.length() && bounds[1] > bounds[0]) {
+                return new InitialSlice(
+                        bounds[0],
+                        bounds[1],
+                        false,
+                        InitialSlice.VerificationStatus.VERIFIED,
+                        pinnedDigest,
+                        stmt.getSourceDigest());
+            }
+            return InitialSlice.sourceChanged(pinnedDigest, stmt.getSourceDigest());
+        }
+
+        // Legacy/static statements without an @digest pin.
         if (bounds != null && bounds[0] >= 0 && bounds[1] <= full.length() && bounds[1] > bounds[0]) {
             final String slice = full.substring(bounds[0], bounds[1]);
             if (existingQuote == null || existingQuote.isEmpty() || slice.equals(existingQuote)) {

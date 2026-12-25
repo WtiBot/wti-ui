@@ -220,6 +220,11 @@ public final class WtiStructuredDocumentView extends Table {
             }
 
             @Override
+            public void onFind() {
+                openFindBar(false);
+            }
+
+            @Override
             public void onToggleReadOnly() {
                 session.toggleReadOnly();
                 focusCaretBlock();
@@ -230,10 +235,13 @@ public final class WtiStructuredDocumentView extends Table {
         this.toolbarSlot.left();
         refreshToolbarVisibility();
 
+        final float bodyPadTop = toolbarMode == ToolbarMode.ON_FOCUS_ONLY ? 4f : 8f;
+        final float bodyPadSide = toolbarMode == ToolbarMode.ON_FOCUS_ONLY ? 8f : 14f;
+        final float bodyPadBottom = toolbarMode == ToolbarMode.ON_FOCUS_ONLY ? 6f : 16f;
         add(toolbarSlot).growX().row();
         add(findReplaceBar).growX().row();
         add(breadcrumbBar).growX().row();
-        add(rootFlow).growX().top().left().pad(10f, 14f, 20f, 14f);
+        add(rootFlow).growX().top().left().pad(bodyPadTop, bodyPadSide, bodyPadBottom, bodyPadSide);
 
         session.addListener(new WtiLiveEditorSession.Listener() {
             @Override
@@ -423,7 +431,7 @@ public final class WtiStructuredDocumentView extends Table {
         lastJustExitedEmbedId = currentExited;
 
         toolbarContent.applySnapshot(snapshot);
-        breadcrumbBar.syncTrail(panelActive ? snapshot.getFocusTrail() : null);
+        breadcrumbBar.syncTrail(panelActive ? snapshot.getFocusTrail() : null, snapshot.getActiveDocPath());
 
         if (panelActive && snapshot.getCaretOffset() != lastRevealedCaretOffset) {
             lastRevealedCaretOffset = snapshot.getCaretOffset();

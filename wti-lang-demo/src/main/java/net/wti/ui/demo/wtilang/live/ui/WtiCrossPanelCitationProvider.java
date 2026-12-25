@@ -15,10 +15,21 @@ import java.util.Map;
 /// Decorates a base {@link WtiCitationProvider} with live citable statements pulled directly
 /// from sibling panels registered in {@link WtiEditorWorkspaceHost}.
 ///
-/// Card titles starting with `@handle` (such as `@alice Comment (Read-only)`) expose their
-/// live body as a statement by that author, stripping a single outer `@handle: "..."` wrapper
-/// when the whole card is one quoted comment so chunk resizing starts on clean prose.
+/// Captures the exact raw UTF-16 `sourceBaseOffset` and 12-char SHA-256 `sourceDigest` from
+/// the panel's unmodified source (never trimming before computing offsets), so leading
+/// whitespace, emoji surrogate pairs, and CRLF map 1:1 and stale citations refuse to drift.
+/// Card-title handles are marked `live-card-label` (demo labels, not verified actor IDs).
 public final class WtiCrossPanelCitationProvider implements WtiCitationProvider {
+
+    private static final class ExtractedSpan {
+        final String text;
+        final int rawBaseOffset;
+
+        ExtractedSpan(String text, int rawBaseOffset) {
+            this.text = text;
+            this.rawBaseOffset = rawBaseOffset;
+        }
+    }
 
     private final WtiCitationProvider delegate;
     private final WtiEditorWorkspaceHost workspaceHost;
@@ -109,7 +120,7 @@ public final class WtiCrossPanelCitationProvider implements WtiCitationProvider 
         if (linkTarget == null || linkTarget.isEmpty()) {
             return null;
         }
-        final String base = WtiCitationStatement.stripSliceBounds(linkTarget);
+        final String base = WtiCitationStatement.stripRevisionAndSlice(linkTarget);
         final List<WtiCitationStatement> live = collectLivePanelStatements();
         for (int i = 0; i < live.size(); i++) {
             final WtiCitationStatement st = live.get(i);
@@ -117,7 +128,7 @@ public final class WtiCrossPanelCitationProvider implements WtiCitationProvider 
                 return st;
             }
         }
-        return delegate.resolveByTarget(linkTarget);
+        return delegate.resolveByTarget(base);
     }
 
     private List<WtiCitationStatement> collectLivePanelStatements() {
@@ -133,28 +144,32 @@ public final class WtiCrossPanelCitationProvider implements WtiCitationProvider 
                 continue;
             }
             final String docId = view.getSession().getDocumentId();
-            final String source = view.getSession().getSource();
-            if (source == null || source.trim().isEmpty()) {
+            final String rawSource = view.getSession().getSource();
+            if (rawSource == null || rawSource.isEmpty()) {
                 continue;
             }
             final String authorHandle = extractLeadingHandle(title);
             if (authorHandle.isEmpty()) {
                 continue;
             }
-            final String cleanBody = unwrapSingleQuotedComment(authorHandle, source);
-            if (cleanBody.isEmpty()) {
+            final ExtractedSpan span = extractRawSpan(authorHandle, rawSource);
+            if (span.text.isEmpty()) {
                 continue;
             }
             final String stmtId = "panel:" + docId;
+            final String digest = WtiCitationStatement.shortSha256Hex(rawSource);
             out.add(new WtiCitationStatement(
                     stmtId,
                     authorHandle,
                     capitalize(authorHandle),
                     title,
                     "cite:" + stmtId,
-                    cleanBody,
+                    span.text,
                     docId,
-                    "Live panel"));
+                    "Live panel @" + digest.substring(0, 6),
+                    digest,
+                    span.rawBaseOffset,
+                    "live-card-label"));
         }
         return out;
     }
@@ -172,17 +187,32 @@ public final class WtiCrossPanelCitationProvider implements WtiCitationProvider 
         return end > 1 ? t.substring(1, end) : "";
     }
 
-    private static String unwrapSingleQuotedComment(String authorHandle, String source) {
-        final String trimmed = source.trim();
-        final String prefix = "@" + authorHandle + ":";
-        if (trimmed.startsWith(prefix)) {
-            final String after = trimmed.substring(prefix.length()).trim();
-            if (after.length() >= 2 && after.startsWith("\"") && after.endsWith("\"")) {
-                return after.substring(1, after.length() - 1).trim();
-            }
-            return after;
+    /// Maps an `@handle: "..."` card back to its EXACT raw UTF-16 inner range without trimming.
+    private static ExtractedSpan extractRawSpan(String authorHandle, String rawSource) {
+        final int n = rawSource.length();
+        int i = 0;
+        while (i < n && Character.isWhitespace(rawSource.charAt(i))) {
+            i++;
         }
-        return trimmed;
+        final String prefix = "@" + authorHandle + ":";
+        if (rawSource.startsWith(prefix, i)) {
+            int j = i + prefix.length();
+            while (j < n && Character.isWhitespace(rawSource.charAt(j))) {
+                j++;
+            }
+            if (j < n && rawSource.charAt(j) == '"') {
+                int k = n;
+                while (k > j + 1 && Character.isWhitespace(rawSource.charAt(k - 1))) {
+                    k--;
+                }
+                if (k - 1 > j && rawSource.charAt(k - 1) == '"') {
+                    final int innerStart = j + 1;
+                    final int innerEnd = k - 1;
+                    return new ExtractedSpan(rawSource.substring(innerStart, innerEnd), innerStart);
+                }
+            }
+        }
+        return new ExtractedSpan(rawSource, 0);
     }
 
     private static String capitalize(String handle) {

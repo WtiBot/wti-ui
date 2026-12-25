@@ -46,6 +46,7 @@ public final class WtiLiveEditorTheme {
     private final Drawable contextMenuDivider;
     private final Drawable sectionBodyBg;
     private final Drawable sectionHeaderBg;
+    private final Drawable focusedCardHeaderBg;
     private final Drawable borderFocused;
     private final Drawable borderJustExited;
     private final Drawable borderMalformed;
@@ -59,6 +60,7 @@ public final class WtiLiveEditorTheme {
     private final Drawable citationQuoteBg;
     private final Drawable linkUnderlineDrawable;
     private final Drawable diagnosticUnderlineDrawable;
+    private final Drawable pinIssueUnderlineDrawable;
     private final Drawable caretBeaconDrawable;
 
     private final Color textInk;
@@ -92,6 +94,7 @@ public final class WtiLiveEditorTheme {
         this.contextMenuDivider = tintOrFallback(base, new Color(0.82f, 0.85f, 0.90f, 1f), shellTheme.getDivider());
         this.sectionBodyBg = tintOrFallback(base, new Color(0.95f, 0.96f, 0.98f, 1f), shellTheme.getPaper());
         this.sectionHeaderBg = tintOrFallback(base, new Color(0.87f, 0.90f, 0.95f, 1f), shellTheme.getPaper());
+        this.focusedCardHeaderBg = tintOrFallback(base, new Color(0.80f, 0.87f, 0.97f, 1f), shellTheme.getPaper());
         this.borderFocused = tintOrFallback(base, new Color(0.16f, 0.44f, 0.84f, 1f), shellTheme.getDivider());
         this.borderJustExited = tintOrFallback(base, new Color(0.76f, 0.58f, 0.12f, 1f), shellTheme.getDivider());
         this.borderMalformed = tintOrFallback(base, new Color(0.78f, 0.24f, 0.24f, 1f), shellTheme.getDivider());
@@ -105,6 +108,7 @@ public final class WtiLiveEditorTheme {
         this.citationQuoteBg = tintOrFallback(base, new Color(0.92f, 0.90f, 0.98f, 1f), shellTheme.getPaper());
         this.linkUnderlineDrawable = tintOrFallback(base, new Color(0.14f, 0.40f, 0.78f, 0.80f), shellTheme.getDivider());
         this.diagnosticUnderlineDrawable = tintOrFallback(base, new Color(0.82f, 0.20f, 0.20f, 0.90f), shellTheme.getDivider());
+        this.pinIssueUnderlineDrawable = tintOrFallback(base, new Color(0.84f, 0.48f, 0.08f, 0.92f), shellTheme.getDivider());
         this.caretBeaconDrawable = tintOrFallback(base, new Color(0.22f, 0.56f, 0.96f, 0.28f), shellTheme.getDivider());
 
         this.textInk = new Color(0.11f, 0.13f, 0.18f, 1f);
@@ -317,6 +321,10 @@ public final class WtiLiveEditorTheme {
         return sectionHeaderBg;
     }
 
+    public Drawable getFocusedCardHeaderBg() {
+        return focusedCardHeaderBg;
+    }
+
     public Drawable getBorderFocused() {
         return borderFocused;
     }
@@ -367,6 +375,10 @@ public final class WtiLiveEditorTheme {
 
     public Drawable getDiagnosticUnderlineDrawable() {
         return diagnosticUnderlineDrawable;
+    }
+
+    public Drawable getPinIssueUnderlineDrawable() {
+        return pinIssueUnderlineDrawable;
     }
 
     public Drawable getCaretBeaconDrawable() {
