@@ -1,33 +1,25 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
-import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
-import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.math.Vector2;
-import com.badlogic.gdx.scenes.scene2d.InputEvent;
-import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Widget;
 import de.mocra.cy.lang.syntax.Diagnostic;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineLinkSpan;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.InlineStyleSpan;
-import net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
-import net.wti.ui.demo.wtilang.live.model.WtiParserContextHelper;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/// Auto-growing wrapped multi-line editable text block over {@link BitmapFont} + {@link GlyphLayout}.
+/// Auto-growing wrapped multi-line editable text block over {@link BitmapFont}.
 ///
-/// Updates height and calls {@code invalidateHierarchy()} only when the wrapped visual line
-/// count changes, exposes exact stage coordinates for any UTF-16 source offset, handles
-/// trailing-space advances (`"x x" - "xx"`), skips bare `\r`, and keeps UTF-16 surrogate
-/// pairs intact during caret movement and hit-testing.
+/// Delegates line wrapping/measurement to {@link WtiFlowTextLayout} and pointer/keyboard
+/// handling to {@link WtiFlowTextInputHandler}, keeping this widget focused on snapshot
+/// sync, caret blink/beacon state, sizing, and drawing.
 public final class WtiFlowTextBlock extends Widget {
 
     /// Stage-space anchor box for popover placement or ScrollPane caret reveal.
@@ -60,20 +52,6 @@ public final class WtiFlowTextBlock extends Widget {
         void onExtractToSectionAndRename();
     }
 
-    private static final class VisualLine {
-        final int startRel;
-        final int endRel;
-        final String displayText;
-        final float width;
-
-        VisualLine(int startRel, int endRel, String displayText, float width) {
-            this.startRel = startRel;
-            this.endRel = endRel;
-            this.displayText = displayText;
-            this.width = width;
-        }
-    }
-
     private static final float PAD_X = 4f;
     private static final float PAD_Y = 3f;
     private static final float CARET_WIDTH = 2f;
@@ -82,7 +60,8 @@ public final class WtiFlowTextBlock extends Widget {
     private final WtiLiveEditorSession session;
     private final WtiLiveEditorTheme theme;
     private final BlockCallbacks callbacks;
-    private final GlyphLayout measureLayout = new GlyphLayout();
+    private final WtiFlowTextLayout textLayout = new WtiFlowTextLayout();
+    private final WtiFlowTextInputHandler inputHandler;
     private final Vector2 tmpVec = new Vector2();
 
     private int sourceStart;
@@ -93,27 +72,12 @@ public final class WtiFlowTextBlock extends Widget {
     private int selSourceStart;
     private int selSourceEnd;
     private boolean showCaret;
-    private List<InlineLinkSpan> localLinks = Collections.emptyList();
     private List<InlineStyleSpan> localStyles = Collections.emptyList();
     private List<Diagnostic> localDiagnostics = Collections.emptyList();
     private float caretBeaconAlpha;
-
-    private float lastMeasureWidth = -1f;
-    private List<VisualLine> visualLines = new ArrayList<VisualLine>();
     private int lastReportedLineCount = -1;
     private float caretBlinkTimer;
     private boolean caretBlinkOn = true;
-
-    // Multi-click & 500ms touch long-press state
-    private long lastClickTimeMs;
-    private int lastClickCount;
-    private int lastClickSourceOffset = -1;
-    private boolean longPressPending;
-    private float longPressElapsed;
-    private float longPressDownX;
-    private float longPressDownY;
-    private float longPressStageX;
-    private float longPressStageY;
 
     public WtiFlowTextBlock(
             String blockKey,
@@ -124,7 +88,49 @@ public final class WtiFlowTextBlock extends Widget {
         this.session = session;
         this.theme = theme;
         this.callbacks = callbacks;
-        installListeners();
+        this.inputHandler = new WtiFlowTextInputHandler(new WtiFlowTextInputHandler.Host() {
+            @Override
+            public void focusSelf() {
+                final Stage stage = getStage();
+                if (stage != null) {
+                    stage.setKeyboardFocus(WtiFlowTextBlock.this);
+                }
+            }
+
+            @Override
+            public int getSourceStart() {
+                return sourceStart;
+            }
+
+            @Override
+            public int hitTestOffset(float localX, float localY) {
+                ensureLayout();
+                return textLayout.hitTestOffset(text, localX, localY, getHeight(), PAD_X, PAD_Y, theme.getBodyFont());
+            }
+
+            @Override
+            public StageAnchor toStageAnchor(float localX, float localY) {
+                tmpVec.set(localX, localY);
+                localToStageCoordinates(tmpVec);
+                return new StageAnchor(tmpVec.x, tmpVec.y, textLayout.lineHeight(theme.getBodyFont()));
+            }
+
+            @Override
+            public StageAnchor getStageAnchorForSourceOffset(int sourceOffset) {
+                return WtiFlowTextBlock.this.getStageAnchorForSourceOffset(sourceOffset);
+            }
+
+            @Override
+            public void moveVertical(int deltaLine, boolean extend) {
+                WtiFlowTextBlock.this.moveVertical(deltaLine, extend);
+            }
+
+            @Override
+            public void jumpLineEdge(boolean end, boolean extend) {
+                WtiFlowTextBlock.this.jumpLineEdge(end, extend);
+            }
+        }, session, callbacks);
+        addListener(this.inputHandler);
     }
 
     public String getBlockKey() {
@@ -141,7 +147,7 @@ public final class WtiFlowTextBlock extends Widget {
 
     public int getVisualLineCount() {
         ensureLayout();
-        return Math.max(1, visualLines.size());
+        return textLayout.getLineCount();
     }
 
     public void setPlaceholder(String placeholder) {
@@ -174,17 +180,6 @@ public final class WtiFlowTextBlock extends Widget {
         this.selSourceEnd = selectionEnd;
         this.showCaret = caretOffset >= safeStart && caretOffset <= safeEnd;
 
-        final List<InlineLinkSpan> filtered = new ArrayList<InlineLinkSpan>();
-        if (allLinks != null) {
-            for (int i = 0; i < allLinks.size(); i++) {
-                final InlineLinkSpan span = allLinks.get(i);
-                if (span.getStartOffset() < safeEnd && span.getEndOffset() > safeStart) {
-                    filtered.add(span);
-                }
-            }
-        }
-        this.localLinks = filtered;
-
         final List<InlineStyleSpan> filteredStyles = new ArrayList<InlineStyleSpan>();
         if (allStyles != null) {
             for (int i = 0; i < allStyles.size(); i++) {
@@ -210,10 +205,10 @@ public final class WtiFlowTextBlock extends Widget {
         final boolean textChanged = !newText.equals(this.text);
         this.text = newText;
         if (textChanged) {
-            final int prevLineCount = visualLines.size();
-            lastMeasureWidth = -1f;
+            final int prevLineCount = textLayout.getVisualLines().size();
+            textLayout.invalidate();
             ensureLayout();
-            final int newLineCount = visualLines.size();
+            final int newLineCount = textLayout.getVisualLines().size();
             if (newLineCount != prevLineCount) {
                 invalidateHierarchy();
             }
@@ -236,16 +231,16 @@ public final class WtiFlowTextBlock extends Widget {
     @Override
     public float getPrefHeight() {
         ensureLayout();
-        final float lineHeight = lineHeight();
-        return Math.max(lineHeight + PAD_Y * 2f, visualLines.size() * lineHeight + PAD_Y * 2f);
+        final float lh = textLayout.lineHeight(theme.getBodyFont());
+        return Math.max(lh + PAD_Y * 2f, textLayout.getVisualLines().size() * lh + PAD_Y * 2f);
     }
 
     @Override
     public void layout() {
-        final float prevWidth = lastMeasureWidth;
+        final float prevWidth = textLayout.getLastMeasureWidth();
         ensureLayout();
         if (prevWidth >= 0f && Math.abs(getWidth() - prevWidth) > 0.5f && callbacks != null) {
-            final int count = visualLines.size();
+            final int count = textLayout.getVisualLines().size();
             if (count != lastReportedLineCount) {
                 lastReportedLineCount = count;
                 callbacks.onVisualLineCountChanged(this, count);
@@ -256,15 +251,7 @@ public final class WtiFlowTextBlock extends Widget {
     @Override
     public void act(float delta) {
         super.act(delta);
-        if (longPressPending) {
-            longPressElapsed += delta;
-            if (longPressElapsed >= 0.50f) {
-                longPressPending = false;
-                if (callbacks != null) {
-                    callbacks.onContextMenuRequested(longPressStageX, longPressStageY);
-                }
-            }
-        }
+        inputHandler.actLongPress(delta);
         if (caretBeaconAlpha > 0f && delta > 0f) {
             caretBeaconAlpha = Math.max(0f, caretBeaconAlpha - delta / 0.38f);
         }
@@ -280,14 +267,14 @@ public final class WtiFlowTextBlock extends Widget {
         }
     }
 
-    /// Computes exact stage coordinates for a UTF-16 offset clamped to this block.
     public StageAnchor getStageAnchorForSourceOffset(int sourceOffset) {
         ensureLayout();
         final int rel = Math.max(0, Math.min(sourceOffset - sourceStart, text.length()));
-        final float[] local = localCaretPosition(rel);
+        final float[] local = textLayout.localCaretPosition(
+                text, rel, getHeight(), PAD_X, PAD_Y, theme.getBodyFont());
         tmpVec.set(local[0], local[1]);
         localToStageCoordinates(tmpVec);
-        return new StageAnchor(tmpVec.x, tmpVec.y, lineHeight());
+        return new StageAnchor(tmpVec.x, tmpVec.y, textLayout.lineHeight(theme.getBodyFont()));
     }
 
     public boolean hasKeyboardFocus() {
@@ -295,45 +282,49 @@ public final class WtiFlowTextBlock extends Widget {
         return stage != null && stage.getKeyboardFocus() == this;
     }
 
+    public void focusLineAtPreferredX(boolean fromTop, float preferredLocalX) {
+        ensureLayout();
+        final List<WtiFlowTextLayout.VisualLine> lines = textLayout.getVisualLines();
+        final int lineIdx = fromTop ? 0 : Math.max(0, lines.size() - 1);
+        final int rel = textLayout.offsetOnLineForX(text, lines.get(lineIdx), preferredLocalX, theme.getBodyFont());
+        session.setCaret(sourceStart + rel, false);
+    }
+
     @Override
     public void draw(Batch batch, float parentAlpha) {
         validate();
         ensureLayout();
         final BitmapFont font = theme.getBodyFont();
-        final float lineHeight = lineHeight();
+        final float lh = textLayout.lineHeight(font);
         final float baseX = getX() + PAD_X;
         final float topY = getY() + getHeight() - PAD_Y;
         final Color prevColor = batch.getColor();
         final Color fontPrev = font.getColor();
+        final List<WtiFlowTextLayout.VisualLine> lines = textLayout.getVisualLines();
 
-        // 1. Selection highlight
         final int localSelStart = Math.max(0, selSourceStart - sourceStart);
         final int localSelEnd = Math.min(text.length(), selSourceEnd - sourceStart);
         if (selSourceEnd > selSourceStart && localSelEnd > localSelStart && theme.getSelectionDrawable() != null) {
             batch.setColor(1f, 1f, 1f, parentAlpha);
-            for (int i = 0; i < visualLines.size(); i++) {
-                final VisualLine line = visualLines.get(i);
+            for (int i = 0; i < lines.size(); i++) {
+                final WtiFlowTextLayout.VisualLine line = lines.get(i);
                 final int s = Math.max(localSelStart, line.startRel);
                 final int e = Math.min(localSelEnd, line.endRel);
                 if (e > s) {
-                    final float x0 = baseX + measurePrefix(font, line.startRel, s);
-                    final float x1 = baseX + measurePrefix(font, line.startRel, e);
-                    final float y = topY - (i + 1) * lineHeight;
-                    theme.getSelectionDrawable().draw(batch, x0, y, Math.max(2f, x1 - x0), lineHeight);
+                    final float x0 = baseX + textLayout.measurePrefix(font, text, line.startRel, s);
+                    final float x1 = baseX + textLayout.measurePrefix(font, text, line.startRel, e);
+                    theme.getSelectionDrawable().draw(batch, x0, topY - (i + 1) * lh, Math.max(2f, x1 - x0), lh);
                 }
             }
         }
 
-        // 1.5 Exit-caret beacon pulse (helps eye track landing spot after exiting tall section)
         if (showCaret && caretBeaconAlpha > 0.01f && theme.getCaretBeaconDrawable() != null) {
             final int rel = Math.max(0, Math.min(caretSourceOffset - sourceStart, text.length()));
-            final int lineIdx = lineIndexForRelOffset(rel);
-            final float by = topY - (lineIdx + 1) * lineHeight;
+            final int lineIdx = textLayout.lineIndexForRelOffset(text, rel);
             batch.setColor(1f, 1f, 1f, caretBeaconAlpha * parentAlpha);
-            theme.getCaretBeaconDrawable().draw(batch, getX(), by, getWidth(), lineHeight);
+            theme.getCaretBeaconDrawable().draw(batch, getX(), topY - (lineIdx + 1) * lh, getWidth(), lh);
         }
 
-        // 2. Styled text runs (zero-width-drift syntax tinting + code pills + link/diagnostic underlines)
         batch.setColor(prevColor);
         if (text.isEmpty() && !placeholder.isEmpty()) {
             final Color p = theme.getPlaceholderInk();
@@ -343,384 +334,38 @@ public final class WtiFlowTextBlock extends Widget {
             final WtiStyledRunPainter.WidthMeasurer measurer = new WtiStyledRunPainter.WidthMeasurer() {
                 @Override
                 public float measure(int startRel, int endRel) {
-                    return measurePrefix(font, startRel, endRel);
+                    return textLayout.measurePrefix(font, text, startRel, endRel);
                 }
             };
-            for (int i = 0; i < visualLines.size(); i++) {
-                final VisualLine line = visualLines.get(i);
-                final float drawY = topY - i * lineHeight;
+            for (int i = 0; i < lines.size(); i++) {
+                final WtiFlowTextLayout.VisualLine line = lines.get(i);
+                final float drawY = topY - i * lh;
                 WtiStyledRunPainter.drawStyledLine(
-                        batch,
-                        font,
-                        theme,
-                        text,
-                        sourceStart,
-                        line.startRel,
-                        line.endRel,
-                        baseX,
-                        drawY,
-                        lineHeight,
-                        parentAlpha,
-                        localStyles,
-                        measurer);
+                        batch, font, theme, text, sourceStart,
+                        line.startRel, line.endRel, baseX, drawY, lh, parentAlpha, localStyles, measurer);
                 WtiStyledRunPainter.drawDiagnosticUnderlines(
-                        batch,
-                        theme,
-                        sourceStart,
-                        line.startRel,
-                        line.endRel,
-                        baseX,
-                        drawY,
-                        lineHeight,
-                        parentAlpha,
-                        localDiagnostics,
-                        measurer);
+                        batch, theme, sourceStart,
+                        line.startRel, line.endRel, baseX, drawY, lh, parentAlpha, localDiagnostics, measurer);
             }
         }
 
-        // 4. Caret bar
         if (showCaret && hasKeyboardFocus() && caretBlinkOn && theme.getCaretDrawable() != null) {
             final int rel = Math.max(0, Math.min(caretSourceOffset - sourceStart, text.length()));
-            final float[] pos = localCaretPosition(rel);
+            final float[] pos = textLayout.localCaretPosition(text, rel, getHeight(), PAD_X, PAD_Y, font);
             batch.setColor(1f, 1f, 1f, parentAlpha);
-            theme.getCaretDrawable().draw(
-                    batch,
-                    getX() + pos[0],
-                    getY() + pos[1],
-                    CARET_WIDTH,
-                    lineHeight);
+            theme.getCaretDrawable().draw(batch, getX() + pos[0], getY() + pos[1], CARET_WIDTH, lh);
         }
 
         font.setColor(fontPrev);
         batch.setColor(prevColor);
     }
 
-    private void installListeners() {
-        addListener(new InputListener() {
-            @Override
-            public boolean touchDown(InputEvent event, float x, float y, int pointer, int button) {
-                final Stage stage = getStage();
-                if (event.getButton() == Input.Buttons.RIGHT) {
-                    if (stage != null) {
-                        stage.setKeyboardFocus(WtiFlowTextBlock.this);
-                    }
-                    final int rel = hitTestOffset(x, y);
-                    final int offset = sourceStart + rel;
-                    final int selStart = session.getSnapshot().getSelectionStart();
-                    final int selEnd = session.getSnapshot().getSelectionEnd();
-                    if (!(offset >= selStart && offset <= selEnd && selEnd > selStart)) {
-                        session.setCaret(offset, false);
-                    }
-                    tmpVec.set(x, y);
-                    localToStageCoordinates(tmpVec);
-                    if (callbacks != null) {
-                        callbacks.onContextMenuRequested(tmpVec.x, tmpVec.y);
-                    }
-                    return true;
-                }
-                if (event.getButton() != Input.Buttons.LEFT) {
-                    return false;
-                }
-                if (stage != null) {
-                    stage.setKeyboardFocus(WtiFlowTextBlock.this);
-                }
-                final int rel = hitTestOffset(x, y);
-                final int offset = sourceStart + rel;
-                final boolean shift = isShiftDown();
-
-                // Arm 500ms touch long-press context menu.
-                longPressPending = true;
-                longPressElapsed = 0f;
-                longPressDownX = x;
-                longPressDownY = y;
-                tmpVec.set(x, y);
-                localToStageCoordinates(tmpVec);
-                longPressStageX = tmpVec.x;
-                longPressStageY = tmpVec.y;
-
-                // Double-click selects word; triple-click selects line.
-                final long now = System.currentTimeMillis();
-                if (!shift && lastClickSourceOffset == offset && (now - lastClickTimeMs) <= 380L) {
-                    lastClickCount = Math.min(3, lastClickCount + 1);
-                } else {
-                    lastClickCount = 1;
-                }
-                lastClickTimeMs = now;
-                lastClickSourceOffset = offset;
-                if (lastClickCount == 2) {
-                    session.selectWordAt(offset);
-                } else if (lastClickCount == 3) {
-                    session.selectLineAt(offset);
-                } else {
-                    session.setCaret(offset, shift);
-                }
-                return true;
-            }
-
-            @Override
-            public void touchDragged(InputEvent event, float x, float y, int pointer) {
-                if (longPressPending && (Math.abs(x - longPressDownX) > 8f || Math.abs(y - longPressDownY) > 8f)) {
-                    longPressPending = false;
-                }
-                if (lastClickCount == 1) {
-                    final int rel = hitTestOffset(x, y);
-                    session.setCaret(sourceStart + rel, true);
-                }
-            }
-
-            @Override
-            public void touchUp(InputEvent event, float x, float y, int pointer, int button) {
-                longPressPending = false;
-            }
-
-            @Override
-            public boolean keyDown(InputEvent event, int keycode) {
-                final boolean ctrl = isCtrlOrCmdDown();
-                final boolean alt = isAltDown();
-                final boolean shift = isShiftDown();
-
-                // Keyboard-only embed mode switching inside an open Section Editor (Alt+1..4).
-                if (alt && !ctrl) {
-                    if (keycode == Input.Keys.NUM_1) {
-                        return session.changeActiveEmbedVariant(WtiEmbedVariant.SEPARATE_LARGE);
-                    }
-                    if (keycode == Input.Keys.NUM_2) {
-                        return session.changeActiveEmbedVariant(WtiEmbedVariant.SEPARATE_SMALL);
-                    }
-                    if (keycode == Input.Keys.NUM_3) {
-                        return session.changeActiveEmbedVariant(WtiEmbedVariant.INLINE_LARGE);
-                    }
-                    if (keycode == Input.Keys.NUM_4) {
-                        return session.changeActiveEmbedVariant(WtiEmbedVariant.INLINE_SMALL);
-                    }
-                }
-
-                if (ctrl && keycode == Input.Keys.SPACE) {
-                    if (session.engageLinkPopover(false)) {
-                        return true;
-                    }
-                    return session.engageCitationAtCaret();
-                }
-                if (ctrl && keycode == Input.Keys.B) {
-                    session.wrapSelection("*", "*");
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.I) {
-                    session.wrapSelection("_", "_");
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.U) {
-                    session.wrapSelection("__", "__");
-                    return true;
-                }
-                if (ctrl && shift && keycode == Input.Keys.E) {
-                    if (callbacks != null) {
-                        callbacks.onExtractToSectionAndRename();
-                    }
-                    return true;
-                }
-                if (ctrl && shift && keycode == Input.Keys.R) {
-                    session.toggleReadOnly();
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.K) {
-                    session.wrapSelectionAsLink();
-                    return true;
-                }
-                if (ctrl && shift && keycode == Input.Keys.C) {
-                    session.wrapSelection("`", "`");
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.F) {
-                    if (callbacks != null) {
-                        callbacks.onFindRequested(false);
-                    }
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.H) {
-                    if (callbacks != null) {
-                        callbacks.onFindRequested(true);
-                    }
-                    return true;
-                }
-                if (keycode == Input.Keys.F2) {
-                    if (callbacks != null) {
-                        callbacks.onRenameActiveSectionRequested();
-                    }
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.S) {
-                    if (callbacks != null) {
-                        callbacks.onSaveRequested();
-                    }
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.Z) {
-                    if (shift) {
-                        session.redo();
-                    } else {
-                        session.undo();
-                    }
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.Y) {
-                    session.redo();
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.A) {
-                    session.selectAll();
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.V) {
-                    if (Gdx.app != null && Gdx.app.getClipboard() != null) {
-                        final String clip = Gdx.app.getClipboard().getContents();
-                        if (clip != null && !clip.isEmpty()) {
-                            session.paste(clip);
-                        }
-                    }
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.C) {
-                    final String sel = session.getSelectedText();
-                    if (!sel.isEmpty() && Gdx.app != null && Gdx.app.getClipboard() != null) {
-                        Gdx.app.getClipboard().setContents(sel);
-                    }
-                    return true;
-                }
-                if (ctrl && keycode == Input.Keys.X) {
-                    final String sel = session.getSelectedText();
-                    if (!sel.isEmpty() && Gdx.app != null && Gdx.app.getClipboard() != null) {
-                        Gdx.app.getClipboard().setContents(sel);
-                        session.backspace();
-                    }
-                    return true;
-                }
-
-                // Inline target completion (`[label](query|`): navigate & commit without stealing focus!
-                if (session.isInlineTargetMode()) {
-                    if (keycode == Input.Keys.DOWN) {
-                        return session.stepInlineSuggestion(1);
-                    }
-                    if (keycode == Input.Keys.UP) {
-                        return session.stepInlineSuggestion(-1);
-                    }
-                    if (keycode == Input.Keys.TAB || keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
-                        return session.commitInlineSuggestion();
-                    }
-                }
-
-                // Live citation picker (`@person` / `@person: query`): navigate & commit without stealing focus!
-                if (session.isCitationPickerActive()) {
-                    if (keycode == Input.Keys.DOWN) {
-                        return session.stepCitationSuggestion(1);
-                    }
-                    if (keycode == Input.Keys.UP) {
-                        return session.stepCitationSuggestion(-1);
-                    }
-                    if (keycode == Input.Keys.TAB || keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
-                        return session.commitCitationSelection();
-                    }
-                }
-
-                if (keycode == Input.Keys.MENU || (shift && keycode == Input.Keys.F10)) {
-                    if (callbacks != null) {
-                        final StageAnchor anchor = getStageAnchorForSourceOffset(session.getSnapshot().getCaretOffset());
-                        callbacks.onContextMenuRequested(anchor.x, anchor.y);
-                    }
-                    return true;
-                }
-                if (keycode == Input.Keys.TAB) {
-                    return session.engageLinkPopover(true);
-                }
-                if (keycode == Input.Keys.ESCAPE) {
-                    return session.escape();
-                }
-                if (keycode == Input.Keys.BACKSPACE) {
-                    if (ctrl) {
-                        session.deleteWordBackward();
-                    } else {
-                        session.backspace();
-                    }
-                    return true;
-                }
-                if (keycode == Input.Keys.FORWARD_DEL) {
-                    if (ctrl) {
-                        session.deleteWordForward();
-                    } else {
-                        session.deleteForward();
-                    }
-                    return true;
-                }
-                if (keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
-                    session.insertNewline();
-                    return true;
-                }
-                if (keycode == Input.Keys.LEFT) {
-                    if (ctrl) {
-                        session.moveCaretByWord(-1, shift);
-                    } else {
-                        session.moveCaret(WtiLiveEditorSession.Direction.LEFT, shift);
-                    }
-                    return true;
-                }
-                if (keycode == Input.Keys.RIGHT) {
-                    if (ctrl) {
-                        session.moveCaretByWord(1, shift);
-                    } else {
-                        session.moveCaret(WtiLiveEditorSession.Direction.RIGHT, shift);
-                    }
-                    return true;
-                }
-                if (keycode == Input.Keys.UP) {
-                    moveVertical(-1, shift);
-                    return true;
-                }
-                if (keycode == Input.Keys.DOWN) {
-                    moveVertical(1, shift);
-                    return true;
-                }
-                if (keycode == Input.Keys.HOME) {
-                    if (ctrl) {
-                        session.setCaret(0, shift);
-                    } else {
-                        jumpLineEdge(false, shift);
-                    }
-                    return true;
-                }
-                if (keycode == Input.Keys.END) {
-                    if (ctrl) {
-                        session.setCaret(session.getSource().length(), shift);
-                    } else {
-                        jumpLineEdge(true, shift);
-                    }
-                    return true;
-                }
-                return false;
-            }
-
-            @Override
-            public boolean keyTyped(InputEvent event, char character) {
-                if (isCtrlOrCmdDown() || isAltDown()) {
-                    return false;
-                }
-                if (character == '\t' || character == '\r' || character == '\n'
-                        || character == '\b' || character == 127 || character == 27) {
-                    return false;
-                }
-                if (character < 32) {
-                    return false;
-                }
-                session.typeChar(character);
-                return true;
-            }
-        });
-    }
-
     private void moveVertical(int deltaLine, boolean extend) {
         ensureLayout();
+        final List<WtiFlowTextLayout.VisualLine> lines = textLayout.getVisualLines();
         final int rel = Math.max(0, Math.min(caretSourceOffset - sourceStart, text.length()));
-        final int lineIdx = lineIndexForRelOffset(rel);
-        final float targetX = measurePrefix(theme.getBodyFont(), visualLines.get(lineIdx).startRel, rel);
+        final int lineIdx = textLayout.lineIndexForRelOffset(text, rel);
+        final float targetX = textLayout.measurePrefix(theme.getBodyFont(), text, lines.get(lineIdx).startRel, rel);
         final int targetLineIdx = lineIdx + deltaLine;
         if (targetLineIdx < 0) {
             session.moveCaret(WtiLiveEditorSession.Direction.UP, extend);
@@ -729,208 +374,26 @@ public final class WtiFlowTextBlock extends Widget {
             }
             return;
         }
-        if (targetLineIdx >= visualLines.size()) {
+        if (targetLineIdx >= lines.size()) {
             session.moveCaret(WtiLiveEditorSession.Direction.DOWN, extend);
             if (session.getSnapshot().getCaretOffset() == caretSourceOffset && callbacks != null) {
                 callbacks.onMoveToAdjacentBlock(this, 1, targetX);
             }
             return;
         }
-        final VisualLine dest = visualLines.get(targetLineIdx);
-        final int destRel = offsetOnLineForX(dest, targetX);
+        final int destRel = textLayout.offsetOnLineForX(text, lines.get(targetLineIdx), targetX, theme.getBodyFont());
         session.setCaret(sourceStart + destRel, extend);
-    }
-
-    public void focusLineAtPreferredX(boolean fromTop, float preferredLocalX) {
-        ensureLayout();
-        final int lineIdx = fromTop ? 0 : Math.max(0, visualLines.size() - 1);
-        final VisualLine line = visualLines.get(lineIdx);
-        final int rel = offsetOnLineForX(line, preferredLocalX);
-        session.setCaret(sourceStart + rel, false);
     }
 
     private void jumpLineEdge(boolean end, boolean extend) {
         ensureLayout();
         final int rel = Math.max(0, Math.min(caretSourceOffset - sourceStart, text.length()));
-        final VisualLine line = visualLines.get(lineIndexForRelOffset(rel));
+        final WtiFlowTextLayout.VisualLine line =
+                textLayout.getVisualLines().get(textLayout.lineIndexForRelOffset(text, rel));
         session.setCaret(sourceStart + (end ? line.endRel : line.startRel), extend);
     }
 
-    private void notifyCaretAnchor() {
-        // Scroll reveal & popover positioning are now driven centrally post-layout by WtiStructuredDocumentView.
-    }
-
-    private int hitTestOffset(float localX, float localY) {
-        ensureLayout();
-        final float lineHeight = lineHeight();
-        final float topY = getHeight() - PAD_Y;
-        int lineIdx = (int) ((topY - localY) / lineHeight);
-        lineIdx = Math.max(0, Math.min(lineIdx, visualLines.size() - 1));
-        final VisualLine line = visualLines.get(lineIdx);
-        return offsetOnLineForX(line, localX - PAD_X);
-    }
-
-    private int offsetOnLineForX(VisualLine line, float x) {
-        if (x <= 0f || line.startRel == line.endRel) {
-            return line.startRel;
-        }
-        final BitmapFont font = theme.getBodyFont();
-        float prevWidth = 0f;
-        int i = line.startRel;
-        while (i < line.endRel) {
-            final int next = Math.min(line.endRel, WtiParserContextHelper.stepCodePoint(text, i, 1));
-            final float w = measurePrefix(font, line.startRel, next);
-            if (x < (prevWidth + w) * 0.5f) {
-                return i;
-            }
-            prevWidth = w;
-            i = next;
-        }
-        return line.endRel;
-    }
-
-    private float[] localCaretPosition(int rel) {
-        final int lineIdx = lineIndexForRelOffset(rel);
-        final VisualLine line = visualLines.get(lineIdx);
-        final float x = PAD_X + measurePrefix(theme.getBodyFont(), line.startRel, rel);
-        final float y = getHeight() - PAD_Y - (lineIdx + 1) * lineHeight();
-        return new float[]{x, y};
-    }
-
-    private int lineIndexForRelOffset(int rel) {
-        for (int i = 0; i < visualLines.size(); i++) {
-            final VisualLine line = visualLines.get(i);
-            final boolean last = i == visualLines.size() - 1;
-            if (rel >= line.startRel && (rel < line.endRel || last)) {
-                return i;
-            }
-            if (rel == line.endRel && !last && line.endRel < text.length()
-                    && (text.charAt(line.endRel) == '\n' || text.charAt(line.endRel) == '\r')) {
-                return i;
-            }
-        }
-        return Math.max(0, visualLines.size() - 1);
-    }
-
     private void ensureLayout() {
-        final float available = Math.max(60f, getWidth() - PAD_X * 2f);
-        if (lastMeasureWidth >= 0f && Math.abs(available - lastMeasureWidth) < 0.5f) {
-            return;
-        }
-        lastMeasureWidth = available;
-        visualLines = wrapText(text, available, theme.getBodyFont());
-    }
-
-    private List<VisualLine> wrapText(String src, float maxWidth, BitmapFont font) {
-        final List<VisualLine> out = new ArrayList<VisualLine>();
-        final int n = src.length();
-        if (n == 0) {
-            out.add(new VisualLine(0, 0, "", 0f));
-            return out;
-        }
-        int lineStart = 0;
-        while (lineStart <= n) {
-            int hardEnd = lineStart;
-            while (hardEnd < n && src.charAt(hardEnd) != '\n' && src.charAt(hardEnd) != '\r') {
-                hardEnd++;
-            }
-            if (lineStart == hardEnd) {
-                out.add(new VisualLine(lineStart, lineStart, "", 0f));
-            } else {
-                int segStart = lineStart;
-                while (segStart < hardEnd) {
-                    int lastBreak = -1;
-                    int pos = segStart;
-                    while (pos < hardEnd) {
-                        final int next = Math.min(hardEnd, WtiParserContextHelper.stepCodePoint(src, pos, 1));
-                        final float w = measureRange(font, src, segStart, next);
-                        if (w > maxWidth && pos > segStart) {
-                            break;
-                        }
-                        if (src.charAt(pos) == ' ' || src.charAt(pos) == '\t') {
-                            lastBreak = next;
-                        }
-                        pos = next;
-                    }
-                    final int segEnd;
-                    if (pos < hardEnd && lastBreak > segStart) {
-                        segEnd = lastBreak;
-                    } else if (pos == segStart) {
-                        segEnd = Math.min(hardEnd, WtiParserContextHelper.stepCodePoint(src, pos, 1));
-                    } else {
-                        segEnd = pos;
-                    }
-                    final String display = stripBareCarriageReturn(src.substring(segStart, segEnd));
-                    out.add(new VisualLine(segStart, segEnd, display, measureTextWidth(font, display)));
-                    segStart = segEnd;
-                }
-            }
-            if (hardEnd >= n) {
-                break;
-            }
-            if (src.charAt(hardEnd) == '\r' && hardEnd + 1 < n && src.charAt(hardEnd + 1) == '\n') {
-                lineStart = hardEnd + 2;
-            } else {
-                lineStart = hardEnd + 1;
-            }
-            if (lineStart == n) {
-                out.add(new VisualLine(n, n, "", 0f));
-                break;
-            }
-        }
-        return out;
-    }
-
-    private float measurePrefix(BitmapFont font, int startRel, int endRel) {
-        if (endRel <= startRel) {
-            return 0f;
-        }
-        return measureRange(font, text, startRel, endRel);
-    }
-
-    private float measureRange(BitmapFont font, String src, int start, int end) {
-        if (end <= start) {
-            return 0f;
-        }
-        return measureTextWidth(font, stripBareCarriageReturn(src.substring(start, end)));
-    }
-
-    /// Measures exact advance width including trailing spaces (`"x x" - "xx"` idiom).
-    private float measureTextWidth(BitmapFont font, String str) {
-        if (str == null || str.isEmpty()) {
-            return 0f;
-        }
-        if (str.charAt(str.length() - 1) == ' ') {
-            measureLayout.setText(font, "x" + str + "x");
-            final float wrapped = measureLayout.width;
-            measureLayout.setText(font, "xx");
-            return Math.max(0f, wrapped - measureLayout.width);
-        }
-        measureLayout.setText(font, str);
-        return measureLayout.width;
-    }
-
-    private static String stripBareCarriageReturn(String s) {
-        return s.indexOf('\r') >= 0 ? s.replace("\r", "") : s;
-    }
-
-    private float lineHeight() {
-        return Math.max(18f, theme.getBodyFont().getLineHeight() * 1.15f);
-    }
-
-    private static boolean isCtrlOrCmdDown() {
-        return Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT)
-                || Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT)
-                || Gdx.input.isKeyPressed(Input.Keys.SYM));
-    }
-
-    private static boolean isShiftDown() {
-        return Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
-                || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT));
-    }
-
-    private static boolean isAltDown() {
-        return Gdx.input != null && (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT)
-                || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT));
+        textLayout.ensureLayout(text, getWidth() - PAD_X * 2f, theme.getBodyFont());
     }
 }

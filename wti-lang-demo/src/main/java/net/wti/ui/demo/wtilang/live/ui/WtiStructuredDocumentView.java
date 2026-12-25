@@ -1,35 +1,24 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
-import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
-import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Stage;
-import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
-import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
-import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.utils.Align;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
-import net.wti.ui.demo.wtilang.live.model.WtiCitationHelper;
-import net.wti.ui.demo.wtilang.live.model.WtiCitationIntentSnapshot;
 import net.wti.ui.demo.wtilang.live.model.WtiCitationProvider;
 import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.DocumentSnapshot;
-import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.LinkIntentSnapshot;
 import net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant;
 import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
-import net.wti.ui.demo.wtilang.live.model.WtiSaveReceipt;
 import net.wti.ui.demo.wtilang.live.model.WtiSaveTarget;
 import net.wti.ui.demo.wtilang.shell.WtiDemoShellTheme;
 
 /// Complete dynamic Scene2D host for one live structured WTI-lang editor panel.
 ///
-/// Designed to scale cleanly to many simultaneous panels in one app by sharing a single
-/// {@link WtiEditorWorkspaceHost} (one theme, one stage capture listener, at most one open
-/// popover/context menu across all panels) and supporting {@link ToolbarMode#ON_FOCUS_ONLY}.
+/// Composes {@link WtiEditorToolbar}, {@link WtiFindReplaceBar}, {@link WtiSectionBreadcrumbBar},
+/// {@link WtiStructuredFlowContainer}, and {@link WtiEditorOverlayCoordinator}, sharing a single
+/// {@link WtiEditorWorkspaceHost} across many simultaneous panels.
 public final class WtiStructuredDocumentView extends Table {
 
     public enum ToolbarMode {
@@ -49,38 +38,23 @@ public final class WtiStructuredDocumentView extends Table {
     private final WtiEditorWorkspaceHost workspaceHost;
     private final ToolbarMode toolbarMode;
     private final WtiLiveEditorSession session;
-    private final WtiLiveEditorTheme theme;
     private final WtiDocumentStore documentStore;
     private final HostListener hostListener;
     private final WtiStructuredFlowContainer rootFlow;
-    private final WtiLinkEditorPopup linkPopup;
-    private final WtiCitationPopup citationPopup;
-    private final WtiCitationResizerPopup citationResizerPopup;
-    private final WtiEditorContextMenu contextMenu;
-    private CitationJumpListener citationJumpListener;
+    private final WtiEditorOverlayCoordinator overlays;
     private final WtiFindReplaceBar findReplaceBar;
     private final WtiSectionBreadcrumbBar breadcrumbBar;
+    private final WtiEditorToolbar toolbarContent;
     private final Table toolbarSlot;
-    private final Table toolbarContent;
-    private final Label savedBadgeLabel;
-    private final Label readOnlyBadgeLabel;
-    private final Label statusLabel;
-    private final Label diagLabel;
-    private final TextButton saveButton;
-    private final TextButton undoButton;
-    private final TextButton redoButton;
 
     private String panelTitle = "";
     private WtiSaveTarget saveTarget;
-    private ScrollPane enclosingScrollPane;
     private boolean panelActive = true;
     private long lastStructureEpoch = -1L;
     private long lastJustExitedEmbedId = -1L;
     private int lastRevealedCaretOffset = -1;
     private String lastPublishedSource;
-    private boolean scrollRevealQueued;
 
-    /// Convenience single-panel constructor creating a private workspace host.
     public WtiStructuredDocumentView(
             WtiLinkTargetProvider targetProvider,
             WtiDocumentStore documentStore,
@@ -94,7 +68,6 @@ public final class WtiStructuredDocumentView extends Table {
                 hostListener);
     }
 
-    /// Multi-panel constructor sharing `workspaceHost` across many live WTI panels.
     public WtiStructuredDocumentView(
             WtiEditorWorkspaceHost workspaceHost,
             ToolbarMode toolbarMode,
@@ -104,7 +77,7 @@ public final class WtiStructuredDocumentView extends Table {
         this.workspaceHost = workspaceHost;
         this.toolbarMode = toolbarMode == null ? ToolbarMode.ALWAYS_VISIBLE : toolbarMode;
         this.session = new WtiLiveEditorSession(targetProvider);
-        this.theme = workspaceHost.getSharedTheme();
+        final WtiLiveEditorTheme theme = workspaceHost.getSharedTheme();
         this.documentStore = documentStore;
         this.hostListener = hostListener;
 
@@ -142,7 +115,7 @@ public final class WtiStructuredDocumentView extends Table {
             @Override
             public void onContextMenuRequested(float stageX, float stageY) {
                 workspaceHost.setActiveView(WtiStructuredDocumentView.this);
-                showContextMenuAt(stageX, stageY);
+                overlays.showContextMenuAt(getStage(), stageX, stageY);
             }
 
             @Override
@@ -168,32 +141,7 @@ public final class WtiStructuredDocumentView extends Table {
         };
 
         this.rootFlow = new WtiStructuredFlowContainer(session, theme, callbacks);
-        this.linkPopup = new WtiLinkEditorPopup(session, theme, new Runnable() {
-            @Override
-            public void run() {
-                focusCaretBlock();
-            }
-        });
-        this.citationPopup = new WtiCitationPopup(session, theme, new Runnable() {
-            @Override
-            public void run() {
-                focusCaretBlock();
-            }
-        });
-        this.citationResizerPopup = new WtiCitationResizerPopup(session, theme, new WtiCitationResizerPopup.Callbacks() {
-            @Override
-            public void onJumpToSource(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
-                if (citationJumpListener != null && statement != null) {
-                    citationJumpListener.onJumpToCitationSource(statement, sliceStart, sliceEnd);
-                }
-            }
-
-            @Override
-            public void onReturnFocusToEditor() {
-                focusCaretBlock();
-            }
-        });
-        this.contextMenu = new WtiEditorContextMenu(
+        this.overlays = new WtiEditorOverlayCoordinator(
                 session,
                 theme,
                 new Runnable() {
@@ -220,22 +168,6 @@ public final class WtiStructuredDocumentView extends Table {
                         focusCaretBlock();
                     }
                 });
-        this.contextMenu.setOnJumpToCitationSource(new Runnable() {
-            @Override
-            public void run() {
-                final WtiCitationHelper.CitationNodeInfo info = session.getCitationAtCaret();
-                if (info == null || !info.hasLink() || citationJumpListener == null) {
-                    return;
-                }
-                final WtiCitationStatement stmt = session.getCitationProvider().resolveByTarget(info.getLinkTarget());
-                if (stmt == null) {
-                    return;
-                }
-                final WtiCitationHelper.InitialSlice slice =
-                        WtiCitationHelper.resolveInitialSlice(stmt, info.getLinkTarget(), info.getQuoteText());
-                citationJumpListener.onJumpToCitationSource(stmt, slice.start, slice.end);
-            }
-        });
         this.findReplaceBar = new WtiFindReplaceBar(session, theme, new Runnable() {
             @Override
             public void run() {
@@ -248,101 +180,51 @@ public final class WtiStructuredDocumentView extends Table {
                 focusCaretBlock();
             }
         });
-
-        this.saveButton = makeToolbarButton("Save", new Runnable() {
+        this.toolbarContent = new WtiEditorToolbar(theme, new WtiEditorToolbar.Callbacks() {
             @Override
-            public void run() {
+            public void onActionActivated() {
+                workspaceHost.setActiveView(WtiStructuredDocumentView.this);
+            }
+
+            @Override
+            public void onSave() {
                 saveDocument();
             }
-        });
-        this.undoButton = makeToolbarButton("Undo", new Runnable() {
+
             @Override
-            public void run() {
+            public void onUndo() {
                 undo();
             }
-        });
-        this.redoButton = makeToolbarButton("Redo", new Runnable() {
+
             @Override
-            public void run() {
+            public void onRedo() {
                 redo();
             }
-        });
-        final TextButton boldButton = makeToolbarButton("B", new Runnable() {
+
             @Override
-            public void run() {
-                session.wrapSelection("*", "*");
+            public void onWrap(String prefix, String suffix) {
+                session.wrapSelection(prefix, suffix);
                 focusCaretBlock();
             }
-        });
-        final TextButton italicButton = makeToolbarButton("I", new Runnable() {
+
             @Override
-            public void run() {
-                session.wrapSelection("_", "_");
-                focusCaretBlock();
-            }
-        });
-        final TextButton codeButton = makeToolbarButton("`", new Runnable() {
-            @Override
-            public void run() {
-                session.wrapSelection("`", "`");
-                focusCaretBlock();
-            }
-        });
-        final TextButton linkButton = makeToolbarButton("[]", new Runnable() {
-            @Override
-            public void run() {
+            public void onWrapLink() {
                 session.wrapSelectionAsLink();
                 focusCaretBlock();
             }
-        });
-        final TextButton citeButton = makeToolbarButton("@", new Runnable() {
+
             @Override
-            public void run() {
+            public void onInsertCitationTag() {
                 session.typeChar('@');
                 focusCaretBlock();
             }
-        });
 
-        this.savedBadgeLabel = new Label(" Saved ", theme.getSavedBadgeStyle());
-        this.savedBadgeLabel.setAlignment(Align.center);
-
-        this.readOnlyBadgeLabel = new Label(" Read-only ", theme.getReadOnlyBadgeStyle());
-        this.readOnlyBadgeLabel.setAlignment(Align.center);
-        this.readOnlyBadgeLabel.setVisible(false);
-        this.readOnlyBadgeLabel.addListener(new ClickListener() {
             @Override
-            public void clicked(InputEvent event, float x, float y) {
+            public void onToggleReadOnly() {
                 session.toggleReadOnly();
                 focusCaretBlock();
             }
         });
-
-        this.statusLabel = new Label("", theme.getDarkStatusStyle());
-        this.statusLabel.setEllipsis(true);
-        this.statusLabel.setAlignment(Align.left);
-
-        this.diagLabel = new Label("", theme.getDarkWarningStyle());
-        this.diagLabel.setEllipsis(true);
-        this.diagLabel.setAlignment(Align.right);
-
-        this.toolbarContent = new Table();
-        if (theme.getToolbarBg() != null) {
-            toolbarContent.setBackground(theme.getToolbarBg());
-        }
-        toolbarContent.pad(4f, 8f, 4f, 8f);
-        toolbarContent.left();
-        toolbarContent.add(saveButton).padRight(4f);
-        toolbarContent.add(undoButton).padRight(4f);
-        toolbarContent.add(redoButton).padRight(6f);
-        toolbarContent.add(savedBadgeLabel).padRight(6f);
-        toolbarContent.add(readOnlyBadgeLabel).padRight(8f);
-        toolbarContent.add(boldButton).padRight(3f);
-        toolbarContent.add(italicButton).padRight(3f);
-        toolbarContent.add(codeButton).padRight(3f);
-        toolbarContent.add(linkButton).padRight(3f);
-        toolbarContent.add(citeButton).padRight(10f);
-        toolbarContent.add(statusLabel).growX().minWidth(60f).left();
-        toolbarContent.add(diagLabel).right().padLeft(6f);
 
         this.toolbarSlot = new Table();
         this.toolbarSlot.left();
@@ -362,47 +244,24 @@ public final class WtiStructuredDocumentView extends Table {
         applySnapshot(session.getSnapshot());
     }
 
-    private TextButton makeToolbarButton(String label, final Runnable action) {
-        final TextButton btn = new TextButton(label, theme.getLightToolbarButtonStyle());
-        btn.pad(2f, 8f, 2f, 8f);
-        btn.addListener(new ClickListener() {
-            @Override
-            public void clicked(InputEvent event, float x, float y) {
-                if (!btn.isDisabled()) {
-                    workspaceHost.setActiveView(WtiStructuredDocumentView.this);
-                    action.run();
-                }
-            }
-        });
-        return btn;
-    }
-
     public WtiLiveEditorSession getSession() {
         return session;
     }
 
     public WtiLinkEditorPopup getLinkPopup() {
-        return linkPopup;
+        return overlays.getLinkPopup();
     }
 
     public WtiCitationPopup getCitationPopup() {
-        return citationPopup;
+        return overlays.getCitationPopup();
     }
 
     public WtiCitationResizerPopup getCitationResizerPopup() {
-        return citationResizerPopup;
-    }
-
-    public void setCitationProvider(WtiCitationProvider provider) {
-        session.setCitationProvider(provider);
-    }
-
-    public void setCitationJumpListener(CitationJumpListener citationJumpListener) {
-        this.citationJumpListener = citationJumpListener;
+        return overlays.getCitationResizerPopup();
     }
 
     public WtiEditorContextMenu getContextMenu() {
-        return contextMenu;
+        return overlays.getContextMenu();
     }
 
     public WtiEditorWorkspaceHost getWorkspaceHost() {
@@ -417,13 +276,21 @@ public final class WtiStructuredDocumentView extends Table {
         this.panelTitle = panelTitle == null ? "" : panelTitle;
     }
 
+    public void setCitationProvider(WtiCitationProvider provider) {
+        session.setCitationProvider(provider);
+    }
+
+    public void setCitationJumpListener(CitationJumpListener citationJumpListener) {
+        overlays.setCitationJumpListener(citationJumpListener);
+    }
+
     public void setSaveTarget(WtiSaveTarget saveTarget) {
         this.saveTarget = saveTarget;
         this.session.setDefaultSaveTarget(saveTarget);
     }
 
     public void setEnclosingScrollPane(ScrollPane scrollPane) {
-        this.enclosingScrollPane = scrollPane;
+        overlays.setEnclosingScrollPane(scrollPane);
     }
 
     public void setPanelActive(boolean active) {
@@ -433,22 +300,9 @@ public final class WtiStructuredDocumentView extends Table {
         this.panelActive = active;
         if (!active) {
             findReplaceBar.closeBar();
-            linkPopup.setVisible(false);
-            citationPopup.setVisible(false);
-            citationResizerPopup.setVisible(false);
-            contextMenu.hideMenu(false);
+            overlays.hideAll();
         }
         refreshToolbarVisibility();
-    }
-
-    private void refreshToolbarVisibility() {
-        toolbarSlot.clearChildren();
-        final boolean show = toolbarMode == ToolbarMode.ALWAYS_VISIBLE
-                || (toolbarMode == ToolbarMode.ON_FOCUS_ONLY && panelActive);
-        if (show) {
-            toolbarSlot.add(toolbarContent).growX();
-        }
-        invalidateHierarchy();
     }
 
     public boolean isOwnEditingActor(Actor actor) {
@@ -458,10 +312,7 @@ public final class WtiStructuredDocumentView extends Table {
         if (actor instanceof WtiFlowTextBlock && actor.isDescendantOf(this)) {
             return true;
         }
-        return linkPopup.containsActor(actor)
-                || citationPopup.containsActor(actor)
-                || citationResizerPopup.containsActor(actor)
-                || contextMenu.containsActor(actor)
+        return overlays.isOverlayActor(actor)
                 || findReplaceBar.containsActor(actor)
                 || rootFlow.containsInlineRenameActor(actor);
     }
@@ -484,14 +335,6 @@ public final class WtiStructuredDocumentView extends Table {
         if (box != null) {
             box.beginInlineRename();
         }
-    }
-
-    private void showContextMenuAt(float stageX, float stageY) {
-        final Stage stage = getStage();
-        if (stage != null && contextMenu.getStage() != stage) {
-            stage.addActor(contextMenu);
-        }
-        contextMenu.showAtStage(stageX, stageY);
     }
 
     public void loadDocument(String documentId, String sourceText, byte[] diskBytes) {
@@ -537,28 +380,23 @@ public final class WtiStructuredDocumentView extends Table {
     protected void setStage(Stage stage) {
         final Stage oldStage = getStage();
         if (oldStage != null && oldStage != stage) {
-            linkPopup.remove();
-            citationPopup.remove();
-            citationResizerPopup.remove();
-            contextMenu.remove();
             workspaceHost.unregisterView(this);
         }
+        overlays.onStageChanged(oldStage, stage);
         super.setStage(stage);
         if (stage != null) {
-            if (linkPopup.getStage() != stage) {
-                stage.addActor(linkPopup);
-            }
-            if (citationPopup.getStage() != stage) {
-                stage.addActor(citationPopup);
-            }
-            if (citationResizerPopup.getStage() != stage) {
-                stage.addActor(citationResizerPopup);
-            }
-            if (contextMenu.getStage() != stage) {
-                stage.addActor(contextMenu);
-            }
             workspaceHost.registerView(this, stage);
         }
+    }
+
+    private void refreshToolbarVisibility() {
+        toolbarSlot.clearChildren();
+        final boolean show = toolbarMode == ToolbarMode.ALWAYS_VISIBLE
+                || (toolbarMode == ToolbarMode.ON_FOCUS_ONLY && panelActive);
+        if (show) {
+            toolbarSlot.add(toolbarContent).growX();
+        }
+        invalidateHierarchy();
     }
 
     private void applySnapshot(DocumentSnapshot snapshot) {
@@ -584,137 +422,23 @@ public final class WtiStructuredDocumentView extends Table {
         }
         lastJustExitedEmbedId = currentExited;
 
-        readOnlyBadgeLabel.setVisible(snapshot.isReadOnly());
-        final WtiSaveReceipt receipt = snapshot.getLastSaveReceipt();
-        if (snapshot.isDirty()) {
-            savedBadgeLabel.setText(snapshot.isBehindSavePoint() ? " Behind Save " : " Unsaved ");
-            savedBadgeLabel.setStyle(theme.getUnsavedBadgeStyle());
-        } else if (receipt != null && receipt.isSuccess()) {
-            savedBadgeLabel.setText(receipt.toBadgeLabel());
-            savedBadgeLabel.setStyle(theme.getSavedBadgeStyle());
-        } else {
-            savedBadgeLabel.setText(" Saved ");
-            savedBadgeLabel.setStyle(theme.getSavedBadgeStyle());
-        }
-        statusLabel.setText("L" + snapshot.getCaretLine() + ":C" + snapshot.getCaretColumn()
-                + "  \u00b7  " + snapshot.getStatusMessage());
+        toolbarContent.applySnapshot(snapshot);
         breadcrumbBar.syncTrail(panelActive ? snapshot.getFocusTrail() : null);
-        final int diagCount = snapshot.getDiagnostics().size();
-        diagLabel.setText(diagCount == 0 ? "" : " " + diagCount + " issue" + (diagCount == 1 ? "" : "s") + " ");
-        undoButton.setDisabled(!snapshot.canUndo());
-        redoButton.setDisabled(!snapshot.canRedo());
 
         if (panelActive && snapshot.getCaretOffset() != lastRevealedCaretOffset) {
             lastRevealedCaretOffset = snapshot.getCaretOffset();
-            scheduleRevealCaret();
+            overlays.scheduleRevealCaret(this, rootFlow, panelActive);
         }
         if (panelActive) {
-            refreshPopup(snapshot);
-            refreshCitationPopups(snapshot);
+            overlays.refreshPopups(getStage(), snapshot, rootFlow);
         } else {
-            linkPopup.setVisible(false);
-            citationPopup.setVisible(false);
-            citationResizerPopup.setVisible(false);
+            overlays.hidePopupsOnly();
         }
 
         final String src = snapshot.getSource();
         if (hostListener != null && !src.equals(lastPublishedSource)) {
             lastPublishedSource = src;
             hostListener.onSourceChanged(src, snapshot.getStatusMessage());
-        }
-    }
-
-    private void scheduleRevealCaret() {
-        if (enclosingScrollPane == null || scrollRevealQueued) {
-            return;
-        }
-        scrollRevealQueued = true;
-        final Runnable task = new Runnable() {
-            @Override
-            public void run() {
-                scrollRevealQueued = false;
-                final DocumentSnapshot snap = session.getSnapshot();
-                if (!panelActive || snap == null || enclosingScrollPane == null || getStage() == null) {
-                    return;
-                }
-                enclosingScrollPane.validate();
-                final WtiFlowTextBlock block = rootFlow.findTextBlockForOffset(snap.getCaretOffset());
-                if (block == null) {
-                    return;
-                }
-                final WtiFlowTextBlock.StageAnchor anchor = block.getStageAnchorForSourceOffset(snap.getCaretOffset());
-                final Actor content = enclosingScrollPane.getActor();
-                if (content == null) {
-                    return;
-                }
-                final Vector2 local = new Vector2(anchor.x, anchor.y);
-                content.stageToLocalCoordinates(local);
-                final float padY = anchor.lineHeight * 1.5f;
-                enclosingScrollPane.scrollTo(0f, Math.max(0f, local.y - padY), 1f, anchor.lineHeight + padY * 2f);
-            }
-        };
-        if (Gdx.app != null) {
-            Gdx.app.postRunnable(task);
-        } else {
-            task.run();
-        }
-    }
-
-    private void refreshPopup(DocumentSnapshot snapshot) {
-        if (snapshot == null) {
-            linkPopup.setVisible(false);
-            return;
-        }
-        final LinkIntentSnapshot intent = snapshot.getLinkIntent();
-        if (intent == null) {
-            linkPopup.setVisible(false);
-            return;
-        }
-        final Stage stage = getStage();
-        if (stage != null && linkPopup.getStage() != stage) {
-            stage.addActor(linkPopup);
-        }
-        final WtiFlowTextBlock block = rootFlow.findTextBlockForOffset(intent.getLabelStart());
-        if (block == null) {
-            linkPopup.setVisible(false);
-            return;
-        }
-        final WtiFlowTextBlock.StageAnchor anchor = block.getStageAnchorForSourceOffset(intent.getNodeStart());
-        linkPopup.updateIntent(intent, anchor);
-    }
-
-    private void refreshCitationPopups(DocumentSnapshot snapshot) {
-        if (snapshot == null) {
-            citationPopup.setVisible(false);
-            citationResizerPopup.setVisible(false);
-            return;
-        }
-        final WtiCitationIntentSnapshot cite = snapshot.getCitationIntent();
-        if (cite == null) {
-            citationPopup.setVisible(false);
-            citationResizerPopup.setVisible(false);
-            return;
-        }
-        final Stage stage = getStage();
-        final WtiFlowTextBlock block = rootFlow.findTextBlockForOffset(cite.getTriggerStart());
-        if (block == null) {
-            citationPopup.setVisible(false);
-            citationResizerPopup.setVisible(false);
-            return;
-        }
-        final WtiFlowTextBlock.StageAnchor anchor = block.getStageAnchorForSourceOffset(cite.getTriggerStart());
-        if (cite.getMode() == WtiCitationIntentSnapshot.Mode.RESIZE_CHUNK) {
-            citationPopup.setVisible(false);
-            if (stage != null && citationResizerPopup.getStage() != stage) {
-                stage.addActor(citationResizerPopup);
-            }
-            citationResizerPopup.updateIntent(cite, anchor);
-        } else {
-            citationResizerPopup.setVisible(false);
-            if (stage != null && citationPopup.getStage() != stage) {
-                stage.addActor(citationPopup);
-            }
-            citationPopup.updateIntent(cite, anchor);
         }
     }
 }

@@ -12,8 +12,8 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
-import net.wti.ui.demo.wtilang.live.model.WtiCitationHelper;
 import net.wti.ui.demo.wtilang.live.model.WtiCitationIntentSnapshot;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationRangeMath;
 import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
 
@@ -139,9 +139,9 @@ public final class WtiCitationResizerPopup extends Table {
                     .left().pad(6f);
         } else {
             final String full = stmt.getFullText();
-            final List<WtiCitationHelper.WordToken> tokens = WtiCitationHelper.tokenizeWords(full);
-            final int sIdx = WtiCitationHelper.firstTokenIntersecting(tokens, intent.getSliceStart(), intent.getSliceEnd());
-            final int eIdx = WtiCitationHelper.lastTokenIntersecting(tokens, intent.getSliceStart(), intent.getSliceEnd());
+            final List<WtiCitationRangeMath.WordToken> tokens = WtiCitationRangeMath.tokenizeWords(full);
+            final int sIdx = WtiCitationRangeMath.firstTokenIntersecting(tokens, intent.getSliceStart(), intent.getSliceEnd());
+            final int eIdx = WtiCitationRangeMath.lastTokenIntersecting(tokens, intent.getSliceStart(), intent.getSliceEnd());
             final String spanSummary = tokens.isEmpty()
                     ? "0 words"
                     : ("words " + (sIdx + 1) + "\u2013" + (eIdx + 1) + " of " + tokens.size());
@@ -173,7 +173,7 @@ public final class WtiCitationResizerPopup extends Table {
 
     private void buildWordChips(
             final String full,
-            List<WtiCitationHelper.WordToken> tokens,
+            List<WtiCitationRangeMath.WordToken> tokens,
             final int sliceStart,
             final int sliceEnd) {
         final float maxRowWidth = RESIZER_WIDTH - 44f;
@@ -182,7 +182,7 @@ public final class WtiCitationResizerPopup extends Table {
         float usedWidth = 0f;
 
         for (int i = 0; i < tokens.size(); i++) {
-            final WtiCitationHelper.WordToken tok = tokens.get(i);
+            final WtiCitationRangeMath.WordToken tok = tokens.get(i);
             final boolean active = tok.end > sliceStart && tok.start < sliceEnd;
             measureLayout.setText(theme.getChromeFont(), tok.text);
             final float chipW = measureLayout.width + WORD_PAD_X * 2f + 2f;
@@ -200,7 +200,7 @@ public final class WtiCitationResizerPopup extends Table {
             chip.addListener(new ClickListener() {
                 @Override
                 public void clicked(InputEvent event, float x, float y) {
-                    final int[] next = WtiCitationHelper.resizeByWordClick(
+                    final int[] next = WtiCitationRangeMath.resizeByWordClick(
                             full, sliceStart, sliceEnd, tok.start, tok.end);
                     session.resizeActiveCitation(next[0], next[1], true);
                 }
@@ -222,19 +222,19 @@ public final class WtiCitationResizerPopup extends Table {
         edgeRow.add(makeChip("\u00ab Sent", new Runnable() {
             @Override
             public void run() {
-                applyRange(WtiCitationHelper.expandStartBySentence(full, start, end));
+                applyRange(WtiCitationRangeMath.expandStartBySentence(full, start, end));
             }
         })).padRight(3f);
         edgeRow.add(makeChip("\u2190 Word", new Runnable() {
             @Override
             public void run() {
-                applyRange(WtiCitationHelper.expandStartByWord(full, start, end));
+                applyRange(WtiCitationRangeMath.expandStartByWord(full, start, end));
             }
         })).padRight(3f);
         edgeRow.add(makeChip("Word \u2192", new Runnable() {
             @Override
             public void run() {
-                applyRange(WtiCitationHelper.shrinkStartByWord(full, start, end));
+                applyRange(WtiCitationRangeMath.shrinkStartByWord(full, start, end));
             }
         })).padRight(12f);
 
@@ -242,19 +242,19 @@ public final class WtiCitationResizerPopup extends Table {
         edgeRow.add(makeChip("\u2190 Word", new Runnable() {
             @Override
             public void run() {
-                applyRange(WtiCitationHelper.shrinkEndByWord(full, start, end));
+                applyRange(WtiCitationRangeMath.shrinkEndByWord(full, start, end));
             }
         })).padRight(3f);
         edgeRow.add(makeChip("Word \u2192", new Runnable() {
             @Override
             public void run() {
-                applyRange(WtiCitationHelper.expandEndByWord(full, start, end));
+                applyRange(WtiCitationRangeMath.expandEndByWord(full, start, end));
             }
         })).padRight(3f);
         edgeRow.add(makeChip("Sent \u00bb", new Runnable() {
             @Override
             public void run() {
-                applyRange(WtiCitationHelper.expandEndBySentence(full, start, end));
+                applyRange(WtiCitationRangeMath.expandEndBySentence(full, start, end));
             }
         }));
 
@@ -263,7 +263,7 @@ public final class WtiCitationResizerPopup extends Table {
         presetRow.add(makeChip("Sentence (1)", new Runnable() {
             @Override
             public void run() {
-                applyRange(WtiCitationHelper.snapToEnclosingSentences(full, start, end));
+                applyRange(WtiCitationRangeMath.snapToEnclosingSentences(full, start, end));
             }
         })).padRight(4f);
         presetRow.add(makeChip("Full (2)", new Runnable() {
@@ -323,7 +323,7 @@ public final class WtiCitationResizerPopup extends Table {
             return true;
         }
         if (keycode == Input.Keys.NUM_1 || keycode == Input.Keys.S) {
-            applyRange(WtiCitationHelper.snapToEnclosingSentences(full, s, e));
+            applyRange(WtiCitationRangeMath.snapToEnclosingSentences(full, s, e));
             return true;
         }
         if (keycode == Input.Keys.NUM_2 || keycode == Input.Keys.F) {
@@ -332,21 +332,21 @@ public final class WtiCitationResizerPopup extends Table {
         }
         if (keycode == Input.Keys.LEFT) {
             if (alt && shift) {
-                applyRange(WtiCitationHelper.expandStartBySentence(full, s, e));
+                applyRange(WtiCitationRangeMath.expandStartBySentence(full, s, e));
             } else if (shift) {
-                applyRange(WtiCitationHelper.expandStartByWord(full, s, e));
+                applyRange(WtiCitationRangeMath.expandStartByWord(full, s, e));
             } else {
-                applyRange(WtiCitationHelper.shrinkEndByWord(full, s, e));
+                applyRange(WtiCitationRangeMath.shrinkEndByWord(full, s, e));
             }
             return true;
         }
         if (keycode == Input.Keys.RIGHT) {
             if (alt) {
-                applyRange(WtiCitationHelper.expandEndBySentence(full, s, e));
+                applyRange(WtiCitationRangeMath.expandEndBySentence(full, s, e));
             } else if (shift) {
-                applyRange(WtiCitationHelper.shrinkStartByWord(full, s, e));
+                applyRange(WtiCitationRangeMath.shrinkStartByWord(full, s, e));
             } else {
-                applyRange(WtiCitationHelper.expandEndByWord(full, s, e));
+                applyRange(WtiCitationRangeMath.expandEndByWord(full, s, e));
             }
             return true;
         }

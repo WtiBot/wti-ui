@@ -11,44 +11,16 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.DocumentSnapshot;
-import net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/// Context-aware menu for the live structured editor triggered by right-click,
-/// 500ms touch long-press, or `Shift+F10` / `Menu` key.
-///
-/// Full keyboard navigation (`Up`/`Down`/`Enter`/`Esc`), clamped to stage bounds,
-/// and built dynamically from current selection, link, section, and clipboard state.
+/// Context-aware menu widget triggered by right-click, 500ms touch long-press, or
+/// `Shift+F10` / `Menu`. Menu item composition lives in {@link WtiContextMenuBuilder}.
 public final class WtiEditorContextMenu extends Table {
 
     private static final float MENU_WIDTH = 290f;
-
-    private static final class MenuItem {
-        final String label;
-        final String shortcut;
-        final boolean enabled;
-        final boolean separator;
-        final Runnable action;
-
-        private MenuItem(String label, String shortcut, boolean enabled, boolean separator, Runnable action) {
-            this.label = label;
-            this.shortcut = shortcut;
-            this.enabled = enabled;
-            this.separator = separator;
-            this.action = action;
-        }
-
-        static MenuItem sep() {
-            return new MenuItem("", "", false, true, null);
-        }
-
-        static MenuItem action(String label, String shortcut, boolean enabled, Runnable action) {
-            return new MenuItem(label, shortcut, enabled, false, action);
-        }
-    }
 
     private final WtiLiveEditorSession session;
     private final WtiLiveEditorTheme theme;
@@ -58,7 +30,7 @@ public final class WtiEditorContextMenu extends Table {
     private Runnable onJumpToCitationSource;
     private final Runnable returnFocusToEditor;
 
-    private final List<MenuItem> items = new ArrayList<MenuItem>();
+    private List<WtiContextMenuBuilder.MenuItem> items = new ArrayList<WtiContextMenuBuilder.MenuItem>();
     private final List<Table> rowActors = new ArrayList<Table>();
     private int selectedIndex = -1;
 
@@ -120,7 +92,40 @@ public final class WtiEditorContextMenu extends Table {
         if (snap == null) {
             return;
         }
-        buildMenuItems(snap);
+        this.items = WtiContextMenuBuilder.build(session, snap, readClipboard(), new WtiContextMenuBuilder.Callbacks() {
+            @Override
+            public void onSave() {
+                if (onSaveRequested != null) {
+                    onSaveRequested.run();
+                }
+            }
+
+            @Override
+            public void onFind() {
+                if (onFindRequested != null) {
+                    onFindRequested.run();
+                }
+            }
+
+            @Override
+            public void onRenameActive() {
+                if (onRenameActiveRequested != null) {
+                    onRenameActiveRequested.run();
+                }
+            }
+
+            @Override
+            public void onJumpToCitation() {
+                if (onJumpToCitationSource != null) {
+                    onJumpToCitationSource.run();
+                }
+            }
+
+            @Override
+            public void writeClipboard(String text) {
+                WtiEditorContextMenu.writeClipboard(text);
+            }
+        });
         rebuildRows();
         pack();
         setWidth(Math.max(MENU_WIDTH, Math.min(340f, getPrefWidth())));
@@ -154,269 +159,12 @@ public final class WtiEditorContextMenu extends Table {
         }
     }
 
-    private void buildMenuItems(DocumentSnapshot snap) {
-        items.clear();
-        final boolean hasSel = snap.hasSelection();
-        final String clip = readClipboard();
-        final boolean hasClip = clip != null && !clip.isEmpty();
-        final boolean insideSection = snap.getActiveEmbedId() > 0;
-        final boolean clipHasBraces = hasClip && (clip.indexOf('{') >= 0 || clip.indexOf('}') >= 0);
-
-        // 0. Citation controls when caret is on an @mention / citation
-        if (session.getCitationAtCaret() != null) {
-            items.add(MenuItem.action("Resize Citation Chunk\u2026", "Ctrl+Space", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.engageCitationAtCaret();
-                }
-            }));
-            items.add(MenuItem.action("Jump to Cited Source \u2197", "", onJumpToCitationSource != null, new Runnable() {
-                @Override
-                public void run() {
-                    if (onJumpToCitationSource != null) {
-                        onJumpToCitationSource.run();
-                    }
-                }
-            }));
-            items.add(MenuItem.sep());
-        }
-
-        // 1. Clipboard & selection group
-        items.add(MenuItem.action("Cut", "Ctrl+X", hasSel, new Runnable() {
-            @Override
-            public void run() {
-                final String cut = session.cutSelection();
-                writeClipboard(cut);
-            }
-        }));
-        items.add(MenuItem.action("Copy", "Ctrl+C", hasSel, new Runnable() {
-            @Override
-            public void run() {
-                writeClipboard(session.getSelectedText());
-            }
-        }));
-        items.add(MenuItem.action("Paste", "Ctrl+V", hasClip && !snap.isReadOnly(), new Runnable() {
-            @Override
-            public void run() {
-                session.paste(clip);
-            }
-        }));
-        if (hasSel && hasClip && WtiLiveEditorSession.isSingleUrl(clip.trim()) && !snap.isReadOnly()) {
-            items.add(MenuItem.action("Paste raw URL text", "", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.pasteRaw(clip);
-                }
-            }));
-        }
-        if (insideSection && clipHasBraces && !snap.isReadOnly()) {
-            items.add(MenuItem.action("Paste (escape braces)", "", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.pasteEscapingBraces(clip);
-                }
-            }));
-        }
-        items.add(MenuItem.action("Select Word", "2x Click", !snap.getSource().isEmpty(), new Runnable() {
-            @Override
-            public void run() {
-                session.selectWordAt(snap.getCaretOffset());
-            }
-        }));
-        items.add(MenuItem.action("Select Line", "3x Click", !snap.getSource().isEmpty(), new Runnable() {
-            @Override
-            public void run() {
-                session.selectLineAt(snap.getCaretOffset());
-            }
-        }));
-        items.add(MenuItem.action("Select All", "Ctrl+A", !snap.getSource().isEmpty(), new Runnable() {
-            @Override
-            public void run() {
-                session.selectAll();
-            }
-        }));
-
-        items.add(MenuItem.sep());
-
-        // 2. Context-aware authoring actions
-        if (hasSel) {
-            items.add(MenuItem.action("Wrap as [Link]", "Ctrl+K", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.wrapSelectionAsLink();
-                }
-            }));
-            items.add(MenuItem.action("Extract to [Section]->{}", "", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.extractSelectionToSection(WtiEmbedVariant.SEPARATE_LARGE, "section");
-                }
-            }));
-            items.add(MenuItem.action("Extract to (Inline Note)<-{}", "", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.extractSelectionToSection(WtiEmbedVariant.INLINE_SMALL, "note");
-                }
-            }));
-            items.add(MenuItem.action("Extract & Rename", "Ctrl+Shift+E", !snap.isReadOnly(), new Runnable() {
-                @Override
-                public void run() {
-                    session.extractSelectionToSection(WtiEmbedVariant.INLINE_SMALL, "note");
-                }
-            }));
-            items.add(MenuItem.action("Bold (*...*)", "Ctrl+B", !snap.isReadOnly(), new Runnable() {
-                @Override
-                public void run() {
-                    session.wrapSelection("*", "*");
-                }
-            }));
-            items.add(MenuItem.action("Italic (_..._)", "Ctrl+I", !snap.isReadOnly(), new Runnable() {
-                @Override
-                public void run() {
-                    session.wrapSelection("_", "_");
-                }
-            }));
-            items.add(MenuItem.action("Underline (__...__)", "Ctrl+U", !snap.isReadOnly(), new Runnable() {
-                @Override
-                public void run() {
-                    session.wrapSelection("__", "__");
-                }
-            }));
-            items.add(MenuItem.action("Inline Code (`...`)", "Ctrl+Shift+C", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.wrapSelection("`", "`");
-                }
-            }));
-        } else {
-            if (session.hasLinkAtCaret()) {
-                items.add(MenuItem.action("Edit Link / Convert...", "Ctrl+Space", true, new Runnable() {
-                    @Override
-                    public void run() {
-                        session.engageLinkPopover(false);
-                    }
-                }));
-            }
-            items.add(MenuItem.action("Insert [Section]->{}", "", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.insertSectionAtCaret(WtiEmbedVariant.SEPARATE_LARGE, "section");
-                }
-            }));
-            items.add(MenuItem.action("Insert (Inline Note)<-{}", "", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.insertSectionAtCaret(WtiEmbedVariant.INLINE_SMALL, "note");
-                }
-            }));
-        }
-
-        // 3. Active section controls
-        if (insideSection) {
-            final long activeId = snap.getActiveEmbedId();
-            items.add(MenuItem.sep());
-            items.add(MenuItem.action("Rename Section", "F2", onRenameActiveRequested != null, new Runnable() {
-                @Override
-                public void run() {
-                    if (onRenameActiveRequested != null) {
-                        onRenameActiveRequested.run();
-                    }
-                }
-            }));
-            items.add(MenuItem.action("Mode: [page]  ->", "Alt+1", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.changeEmbedVariant(activeId, WtiEmbedVariant.SEPARATE_LARGE);
-                }
-            }));
-            items.add(MenuItem.action("Mode: [peek]  <-", "Alt+2", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.changeEmbedVariant(activeId, WtiEmbedVariant.SEPARATE_SMALL);
-                }
-            }));
-            items.add(MenuItem.action("Mode: (below) ->", "Alt+3", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.changeEmbedVariant(activeId, WtiEmbedVariant.INLINE_LARGE);
-                }
-            }));
-            items.add(MenuItem.action("Mode: (note)  <-", "Alt+4", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.changeEmbedVariant(activeId, WtiEmbedVariant.INLINE_SMALL);
-                }
-            }));
-            items.add(MenuItem.action("Exit Bottom", "}", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.escape();
-                }
-            }));
-            items.add(MenuItem.action("Collapse Section", "", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.collapseEmbed(activeId);
-                }
-            }));
-        }
-
-        // 4. Document actions
-        items.add(MenuItem.sep());
-        items.add(MenuItem.action("Find...", "Ctrl+F", onFindRequested != null, new Runnable() {
-            @Override
-            public void run() {
-                if (onFindRequested != null) {
-                    onFindRequested.run();
-                }
-            }
-        }));
-        items.add(MenuItem.action(
-                snap.isReadOnly() ? "Unlock Card (Edit)" : "Lock Card (Read-only)",
-                "Ctrl+Shift+R",
-                true,
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        session.toggleReadOnly();
-                    }
-                }));
-        items.add(MenuItem.action("Undo", "Ctrl+Z", snap.canUndo(), new Runnable() {
-            @Override
-            public void run() {
-                session.undo();
-            }
-        }));
-        items.add(MenuItem.action("Redo", "Ctrl+Y", snap.canRedo(), new Runnable() {
-            @Override
-            public void run() {
-                session.redo();
-            }
-        }));
-        items.add(MenuItem.action("Save", "Ctrl+S", true, new Runnable() {
-            @Override
-            public void run() {
-                if (onSaveRequested != null) {
-                    onSaveRequested.run();
-                }
-            }
-        }));
-        if (snap.isDirty()) {
-            items.add(MenuItem.action("Revert to Saved", "", true, new Runnable() {
-                @Override
-                public void run() {
-                    session.revertToSaved();
-                }
-            }));
-        }
-    }
-
     private void rebuildRows() {
         clearChildren();
         rowActors.clear();
         for (int i = 0; i < items.size(); i++) {
             final int idx = i;
-            final MenuItem item = items.get(i);
+            final WtiContextMenuBuilder.MenuItem item = items.get(i);
             if (item.separator) {
                 final Table line = new Table();
                 if (theme.getContextMenuDivider() != null) {
@@ -429,26 +177,23 @@ public final class WtiEditorContextMenu extends Table {
             final Table row = new Table();
             row.pad(4f, 10f, 4f, 10f);
             row.left();
-            final Label.LabelStyle style = item.enabled ? theme.getDarkStatusStyle() : theme.getDarkMutedStyle();
-            final Label name = new Label(item.label, style);
+            final Label name = new Label(item.label,
+                    item.enabled ? theme.getDarkStatusStyle() : theme.getDarkMutedStyle());
             name.setAlignment(Align.left);
             row.add(name).growX().left().padRight(14f);
             if (!item.shortcut.isEmpty()) {
-                final Label sc = new Label(item.shortcut, theme.getDarkMutedStyle());
-                sc.setAlignment(Align.right);
-                row.add(sc).right();
+                final Label key = new Label(item.shortcut, theme.getDarkMutedStyle());
+                key.setAlignment(Align.right);
+                row.add(key).right();
             }
             if (item.enabled) {
-                row.addListener(new InputListener() {
+                row.addListener(new ClickListener() {
                     @Override
                     public void enter(InputEvent event, float x, float y, int pointer, Actor fromActor) {
-                        if (pointer == -1) {
-                            selectedIndex = idx;
-                            updateRowHighlights();
-                        }
+                        selectedIndex = idx;
+                        updateRowHighlights();
                     }
-                });
-                row.addListener(new ClickListener() {
+
                     @Override
                     public void clicked(InputEvent event, float x, float y) {
                         selectedIndex = idx;
@@ -475,10 +220,12 @@ public final class WtiEditorContextMenu extends Table {
         if (items.isEmpty()) {
             return;
         }
+        int next = selectedIndex;
         for (int step = 0; step < items.size(); step++) {
-            selectedIndex = (selectedIndex + delta + items.size()) % items.size();
-            final MenuItem item = items.get(selectedIndex);
+            next = (next + delta + items.size()) % items.size();
+            final WtiContextMenuBuilder.MenuItem item = items.get(next);
             if (!item.separator && item.enabled) {
+                selectedIndex = next;
                 updateRowHighlights();
                 return;
             }
@@ -487,7 +234,8 @@ public final class WtiEditorContextMenu extends Table {
 
     private int firstEnabledIndex() {
         for (int i = 0; i < items.size(); i++) {
-            if (!items.get(i).separator && items.get(i).enabled) {
+            final WtiContextMenuBuilder.MenuItem item = items.get(i);
+            if (!item.separator && item.enabled) {
                 return i;
             }
         }
@@ -499,12 +247,12 @@ public final class WtiEditorContextMenu extends Table {
             hideMenu(true);
             return;
         }
-        final MenuItem item = items.get(selectedIndex);
+        final WtiContextMenuBuilder.MenuItem item = items.get(selectedIndex);
         hideMenu(false);
         if (item.enabled && item.action != null) {
             item.action.run();
         }
-        if (returnFocusToEditor != null && !session.isPopoverEngaged()) {
+        if (returnFocusToEditor != null) {
             returnFocusToEditor.run();
         }
     }
@@ -513,8 +261,8 @@ public final class WtiEditorContextMenu extends Table {
         if (Gdx.app == null || Gdx.app.getClipboard() == null) {
             return "";
         }
-        final String s = Gdx.app.getClipboard().getContents();
-        return s == null ? "" : s;
+        final String content = Gdx.app.getClipboard().getContents();
+        return content == null ? "" : content;
     }
 
     private static void writeClipboard(String text) {
