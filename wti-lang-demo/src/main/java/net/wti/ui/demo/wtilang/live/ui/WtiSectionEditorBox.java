@@ -1,10 +1,15 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
+import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
+import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
+import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
 import com.badlogic.gdx.utils.Align;
@@ -33,12 +38,16 @@ public final class WtiSectionEditorBox extends Table {
 
     private final Table borderFrame;
     private final Table innerSurface;
+    private final Table titleSlot;
     private final Label titleLabel;
+    private final TextField renameField;
     private final Label exitHintLabel;
     private final TextButton[] variantButtons;
     private final Table topRuleSlot;
     private final Table bottomRuleSlot;
 
+    private String currentRawLabel = "";
+    private boolean renaming;
     private int currentTier = -1;
     private int currentDepth = 1;
     private boolean currentLarge;
@@ -72,6 +81,35 @@ public final class WtiSectionEditorBox extends Table {
         this.titleLabel = new Label("", titleStyle);
         this.titleLabel.setEllipsis(true);
         this.titleLabel.setAlignment(Align.left);
+        this.titleLabel.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                if (getTapCount() >= 2) {
+                    beginInlineRename();
+                }
+            }
+        });
+
+        this.renameField = new TextField("", theme.getFieldStyle());
+        this.renameField.setMessageText("Section label...");
+        this.renameField.addListener(new InputListener() {
+            @Override
+            public boolean keyDown(InputEvent event, int keycode) {
+                if (keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
+                    commitInlineRename();
+                    return true;
+                }
+                if (keycode == Input.Keys.ESCAPE) {
+                    cancelInlineRename();
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        this.titleSlot = new Table();
+        this.titleSlot.left();
+        this.titleSlot.add(titleLabel).growX().minWidth(80f).left();
 
         final Label.LabelStyle hintStyle = theme.makeDarkLabelStyle(new Color(0.36f, 0.42f, 0.52f, 1f));
         this.exitHintLabel = new Label("", hintStyle);
@@ -104,7 +142,7 @@ public final class WtiSectionEditorBox extends Table {
         });
 
         // Quiet header: generous room for the embed name + compact radio chips + close button.
-        header.add(titleLabel).growX().minWidth(80f).left().padRight(8f);
+        header.add(titleSlot).growX().minWidth(80f).left().padRight(8f);
         header.add(radioStrip).right().padRight(6f);
         header.add(exitHintLabel).right().padRight(6f);
         header.add(closeButton).right();
@@ -131,12 +169,62 @@ public final class WtiSectionEditorBox extends Table {
         return bodyContainer;
     }
 
+    public boolean isRenameFieldActor(Actor actor) {
+        return renaming && actor != null && (actor == renameField || actor.isDescendantOf(renameField));
+    }
+
+    public void beginInlineRename() {
+        if (renaming) {
+            return;
+        }
+        renaming = true;
+        renameField.setText(currentRawLabel);
+        renameField.selectAll();
+        titleSlot.clearChildren();
+        titleSlot.add(renameField).growX().minWidth(100f).left();
+        invalidateHierarchy();
+        final Stage stage = getStage();
+        if (stage != null) {
+            stage.setKeyboardFocus(renameField);
+        }
+    }
+
+    private void commitInlineRename() {
+        if (!renaming) {
+            return;
+        }
+        final String updated = renameField.getText();
+        renaming = false;
+        restoreTitleLabel();
+        session.renameEmbedLabel(embedId, updated);
+    }
+
+    private void cancelInlineRename() {
+        if (!renaming) {
+            return;
+        }
+        renaming = false;
+        restoreTitleLabel();
+        final WtiFlowTextBlock body = bodyContainer.findTextBlockForOffset(session.getSnapshot().getCaretOffset());
+        final Stage stage = getStage();
+        if (body != null && stage != null) {
+            stage.setKeyboardFocus(body);
+        }
+    }
+
+    private void restoreTitleLabel() {
+        titleSlot.clearChildren();
+        titleSlot.add(titleLabel).growX().minWidth(80f).left();
+        invalidateHierarchy();
+    }
+
     public void syncFromEntry(EmbedEntry entry, DocumentSnapshot snapshot) {
         if (entry == null) {
             return;
         }
         this.currentDepth = entry.getDepth();
         this.currentLarge = entry.getVariant().isLarge();
+        this.currentRawLabel = entry.getRawLabel();
 
         titleLabel.setText(entry.getVariant().getOpenDelim() + entry.getRawLabel()
                 + entry.getVariant().getCloseDelim() + entry.getVariant().getArrow());

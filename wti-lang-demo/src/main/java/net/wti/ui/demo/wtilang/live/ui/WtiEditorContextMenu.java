@@ -53,6 +53,8 @@ public final class WtiEditorContextMenu extends Table {
     private final WtiLiveEditorSession session;
     private final WtiLiveEditorTheme theme;
     private final Runnable onSaveRequested;
+    private final Runnable onFindRequested;
+    private final Runnable onRenameActiveRequested;
     private final Runnable returnFocusToEditor;
 
     private final List<MenuItem> items = new ArrayList<MenuItem>();
@@ -63,10 +65,14 @@ public final class WtiEditorContextMenu extends Table {
             WtiLiveEditorSession session,
             WtiLiveEditorTheme theme,
             Runnable onSaveRequested,
+            Runnable onFindRequested,
+            Runnable onRenameActiveRequested,
             Runnable returnFocusToEditor) {
         this.session = session;
         this.theme = theme;
         this.onSaveRequested = onSaveRequested;
+        this.onFindRequested = onFindRequested;
+        this.onRenameActiveRequested = onRenameActiveRequested;
         this.returnFocusToEditor = returnFocusToEditor;
 
         setVisible(false);
@@ -265,6 +271,14 @@ public final class WtiEditorContextMenu extends Table {
         if (insideSection) {
             final long activeId = snap.getActiveEmbedId();
             items.add(MenuItem.sep());
+            items.add(MenuItem.action("Rename Section", "F2", onRenameActiveRequested != null, new Runnable() {
+                @Override
+                public void run() {
+                    if (onRenameActiveRequested != null) {
+                        onRenameActiveRequested.run();
+                    }
+                }
+            }));
             items.add(MenuItem.action("Mode: [page]  ->", "Alt+1", true, new Runnable() {
                 @Override
                 public void run() {
@@ -305,6 +319,14 @@ public final class WtiEditorContextMenu extends Table {
 
         // 4. Document actions
         items.add(MenuItem.sep());
+        items.add(MenuItem.action("Find...", "Ctrl+F", onFindRequested != null, new Runnable() {
+            @Override
+            public void run() {
+                if (onFindRequested != null) {
+                    onFindRequested.run();
+                }
+            }
+        }));
         items.add(MenuItem.action("Undo", "Ctrl+Z", snap.canUndo(), new Runnable() {
             @Override
             public void run() {

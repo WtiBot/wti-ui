@@ -83,6 +83,20 @@ public final class WtiStructuredFlowContainer extends Table {
         return null;
     }
 
+    public boolean containsInlineRenameActor(Actor actor) {
+        if (actor == null) {
+            return false;
+        }
+        for (WtiAnimatedCollapseBox wrapper : sectionBoxesById.values()) {
+            final WtiSectionEditorBox box = wrapper.getContent();
+            if (box.isRenameFieldActor(actor)
+                    || box.getBodyContainer().containsInlineRenameActor(actor)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// Collects all live editable text blocks in visual document reading order.
     public void collectTextBlocksInOrder(List<WtiFlowTextBlock> out) {
         final com.badlogic.gdx.utils.SnapshotArray<Actor> children = getChildren();

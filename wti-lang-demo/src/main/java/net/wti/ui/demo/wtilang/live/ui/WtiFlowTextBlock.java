@@ -51,6 +51,10 @@ public final class WtiFlowTextBlock extends Widget {
         void onMoveToAdjacentBlock(WtiFlowTextBlock fromBlock, int deltaDir, float preferredLocalX);
 
         void onContextMenuRequested(float stageX, float stageY);
+
+        void onFindRequested(boolean showReplace);
+
+        void onRenameActiveSectionRequested();
     }
 
     private static final class VisualLine {
@@ -463,6 +467,24 @@ public final class WtiFlowTextBlock extends Widget {
                 }
                 if (ctrl && shift && keycode == Input.Keys.C) {
                     session.wrapSelection("`", "`");
+                    return true;
+                }
+                if (ctrl && keycode == Input.Keys.F) {
+                    if (callbacks != null) {
+                        callbacks.onFindRequested(false);
+                    }
+                    return true;
+                }
+                if (ctrl && keycode == Input.Keys.H) {
+                    if (callbacks != null) {
+                        callbacks.onFindRequested(true);
+                    }
+                    return true;
+                }
+                if (keycode == Input.Keys.F2) {
+                    if (callbacks != null) {
+                        callbacks.onRenameActiveSectionRequested();
+                    }
                     return true;
                 }
                 if (ctrl && keycode == Input.Keys.S) {
