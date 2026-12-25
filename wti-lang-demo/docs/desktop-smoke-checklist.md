@@ -8,7 +8,7 @@ This checklist verifies the **real GL/LWJGL3 desktop window** behavior that head
 
 ## 1. Commands
 
-Run from `/home/jxn/wti-gemini-review/jade-wti-ui`:
+Run from the root of this checkout:
 
 - **Focused headless test suite:**
   ```bash
