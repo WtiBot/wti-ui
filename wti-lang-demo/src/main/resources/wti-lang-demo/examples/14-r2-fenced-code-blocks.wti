@@ -1,10 +1,16 @@
-++R2 structured document (fenced code & nested embeds)++
+++Release rehearsal++
 
-Qualified citation preserved in r2: @alice: "quoted note" stays intact.
+This is the release handoff for our demo. The source on the left is the
+document on disk; the page on the right is what the reader sees.
 
-(before comma)<-{
-  Leading embed followed by a comma stays on one line in r2.
-}, trailing text
+@alice: "quoted note: check the nested review before publishing"
+
+Open (before comma)<-{This note opens in place.}, then check that this comma
+still belongs to the surrounding sentence.
+
+++The snippet++
+
+The fence below keeps the indentation and the Java language label.
 
 ``java
 public String greet(String name) {
@@ -12,10 +18,15 @@ public String greet(String name) {
 }
 ``
 
+++The review++
+
 Open (review note)<-{
-  First editable line inside the r2 nested region.
+  First editable line: the rehearsal starts at nine.
 
   Open (inner detail)<-{
-    Nested child body stays intact when editing the outer region.
+    This is a separate nested detail. It stays put when you edit the time.
   } inside the outer note.
-} and untouched trailing text continues here.
+} and the surrounding sentence stays untouched.
+
+To try a save, expand the review note and choose Edit Open Embed. Change
+"nine" to "ten", save, and compare the two panes.
