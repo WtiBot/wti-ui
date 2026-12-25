@@ -35,9 +35,10 @@ import java.util.Map;
 /// page and there is no sideways scroll.
 ///
 /// Inline embeds open in place. A small `(x)<-{}` opens right under its row; a large
-/// `(x)->{}` opens at the end of its section, and its label says "opened below". An open
-/// expansion that holds another open one, and every large one, gets a close rule above and
-/// below its body; the innermost small one closes from its own label (WTI-UI-01.4 rule 8).
+/// `(x)->{}` opens at the end of its section, and its label says "opened below". A first-level
+/// small inline embed closes from its own label with no close rules; every nested inline
+/// expansion (`depth > 1`) and every large inline expansion gets a close rule directly above
+/// and below its own added body (WTI-UI-01.4 rule 8 / J15).
 /// Separate `[x]` embeds and links go to the {@link WtiDocListener}: opening pages and
 /// following links is the host's job.
 ///
@@ -151,28 +152,13 @@ public class WtiDocPage extends Table {
         }
     }
 
-    /// A restored address may point to an empty body. Check the children that will actually
-    /// expand before deciding whether their parent needs close rules.
-    private boolean hasOpenChild(WtiDocEmbed parent) {
-        for (WtiDocSection section : parent.getBody()) {
-            for (WtiDocRow row : section.getRows()) {
-                for (WtiDocInline item : row.getItems()) {
-                    if (item instanceof WtiDocEmbed) {
-                        final WtiDocEmbed child = (WtiDocEmbed) item;
-                        if (child.isInline() && !child.getBody().isEmpty() && state.isOpen(child.getAddress())) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
     private void addBody(final WtiDocEmbed embed, int depth) {
-        // Rules above and below for every large body, and for a body that holds an open
-        // expansion; none for the innermost small one, which closes from its label.
-        final boolean rules = !embed.isSmall() || hasOpenChild(embed);
+        if (embed.getBody().isEmpty()) {
+            return;
+        }
+        // Rules surround the added body itself: every large inline expansion, and every nested
+        // inline expansion (depth > 1). A first-level small expansion closes from its own label.
+        final boolean rules = !embed.isSmall() || depth > 1;
         final Runnable close = new Runnable() {
             @Override
             public void run() {
@@ -189,7 +175,7 @@ public class WtiDocPage extends Table {
         boolean first = true;
         for (WtiDocSection section : embed.getBody()) {
             final int before = getChildren().size;
-            addSection(section, depth, first && !rules);
+            addSection(section, depth, first);
             if (topActor == null && getChildren().size > before) {
                 topActor = getChildren().get(before);
             }

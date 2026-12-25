@@ -117,20 +117,67 @@ class WtiEmptyEmbedSpec extends Specification {
         !page.findActor('Close')
     }
 
-    def "a real open child still gives its parent both close rules"() {
+    def "a nested open child gets close rules directly around its own body, not above its parent's sibling rows"() {
         given:
-        def raw = 'Outer (Parent)<-{ inner (Child)<-{ real } }\n'
-        page.show(new WtiLegacyDocSource().parse('r1', raw), raw)
+        def raw = 'Outer (Parent)<-{ Sibling row.\n\nOpen (Child)<-{ Added child body } }\n'
+        def parsed = new WtiLegacyDocSource().parse('r1', raw)
+        assert parsed.success
+        def parent = parsed.doc.sections*.rows.flatten()*.items.flatten().find { it instanceof WtiDocEmbed }
+        def child = parent.body*.rows.flatten()*.items.flatten().find { it instanceof WtiDocEmbed }
+        page.show(parsed, raw)
 
-        when:
-        ['Parent', 'Child'].each { name ->
-            def actor = labels(page).find { it.text.toString() == name }
-            actor.listeners.find { it instanceof ClickListener }.clicked(
-                new InputEvent(target: actor, listenerActor: actor), 0, 0)
-        }
+        when: 'opening only the first-level small embed adds no close rules'
+        def parentLabel = labels(page).find { it.text.toString() == 'Parent' }
+        parentLabel.listeners.find { it instanceof ClickListener }.clicked(
+            new InputEvent(target: parentLabel, listenerActor: parentLabel), 0, 0)
 
         then:
-        page.viewState.snapshot().size() == 2
-        page.children.count { it.name == 'Close' } == 2
+        page.viewState.snapshot() == [parent.address]
+        page.children.count { it.name == 'Close' } == 0
+
+        when: 'opening the nested child surrounds only the added child body with close rules'
+        def childLabel = labels(page).find { it.text.toString() == 'Child' }
+        childLabel.listeners.find { it instanceof ClickListener }.clicked(
+            new InputEvent(target: childLabel, listenerActor: childLabel), 0, 0)
+        def kids = page.children.toList()
+        def closeRules = kids.findAll { it.name == 'Close' }
+        def siblingIdx = kids.findIndexOf { it instanceof Group && labels(it as Group)*.text*.toString().contains('Sibling') }
+        def openChildIdx = kids.findIndexOf { it instanceof Group && labels(it as Group)*.text*.toString().contains('Child') }
+        def topCloseIdx = kids.indexOf(closeRules[0])
+        def childBodyIdx = kids.findIndexOf { it instanceof Group && labels(it as Group)*.text*.toString().contains('Added') }
+        def bottomCloseIdx = kids.indexOf(closeRules[1])
+
+        then:
+        page.viewState.snapshot() == [parent.address, child.address]
+        closeRules.size() == 2
+        closeRules.every { it.embedAddress == child.address }
+        closeRules[0].isTop()
+        !closeRules[1].isTop()
+        siblingIdx >= 0
+        siblingIdx < openChildIdx
+        openChildIdx + 1 == topCloseIdx
+        topCloseIdx < childBodyIdx
+        childBodyIdx < bottomCloseIdx
+
+        when: 'clicking the top close rule closes only the child and leaves parent open'
+        closeRules[0].listeners.find { it instanceof ClickListener }.clicked(
+            new InputEvent(target: closeRules[0], listenerActor: closeRules[0]), 0, 0)
+
+        then:
+        page.viewState.snapshot() == [parent.address]
+        page.children.count { it.name == 'Close' } == 0
+
+        when: 'reopening child and clicking parent label cascades closing both'
+        def childAgain = labels(page).find { it.text.toString() == 'Child' }
+        childAgain.listeners.find { it instanceof ClickListener }.clicked(
+            new InputEvent(target: childAgain, listenerActor: childAgain), 0, 0)
+        assert page.children.count { it.name == 'Close' } == 2
+        def parentAgain = labels(page).find { it.text.toString() == 'Parent' }
+        parentAgain.listeners.find { it instanceof ClickListener }.clicked(
+            new InputEvent(target: parentAgain, listenerActor: parentAgain), 0, 0)
+
+        then:
+        page.viewState.snapshot().empty
+        page.children.count { it.name == 'Close' } == 0
     }
 }
