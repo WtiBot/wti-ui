@@ -257,6 +257,35 @@ class WtiLangR2MvpAcceptanceSpec extends Specification {
         session.undo()
     }
 
+    def "a multi-panel card reopens its own saved bytes without rewriting a neighboring card"() {
+        given:
+        def store = new FileWtiDocumentStore(tempDir)
+        def workspace = new net.wti.ui.demo.wtilang.live.ui.WtiEditorWorkspaceHost(theme)
+        def view = new net.wti.ui.demo.wtilang.live.ui.WtiMultiPanelBoardView(workspace, null, store, null)
+        def first = view.addPanel("board-test-a", "Card A", "First seed\n")
+        def other = view.addPanel("board-test-b", "Card B", "Neighbor seed\n")
+        def bytes = "Café handoff  \r\n".getBytes(StandardCharsets.UTF_8)
+        store.save("board-test-a", "proof", bytes)
+
+        when:
+        def reopened = new net.wti.ui.demo.wtilang.live.ui.WtiMultiPanelBoardView(
+                new net.wti.ui.demo.wtilang.live.ui.WtiEditorWorkspaceHost(theme), null, store, null)
+        def again = reopened.addPanel("board-test-a", "Card A", "First seed\n")
+
+        then:
+        Arrays.equals(again.session.source.getBytes(StandardCharsets.UTF_8), bytes)
+        !again.session.snapshot.dirty
+        other.session.source == "Neighbor seed\n"
+        !store.exists("board-test-b")
+
+        when: "the old view tries to save over a file it never loaded"
+        def stale = first.session.save(store)
+
+        then:
+        stale.conflict
+        Arrays.equals(store.load("board-test-a"), bytes)
+    }
+
     private static List<Object> allItems(doc) {
         def out = []
         doc.sections.each { s ->

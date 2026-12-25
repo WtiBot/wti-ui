@@ -1288,14 +1288,13 @@ public final class WtiLiveEditorSession {
             return SaveResult.invalid(msg);
         }
         try {
-            if (lastKnownDiskBytes != null && store.exists(documentId)) {
-                final byte[] diskNow = store.load(documentId);
-                if (diskNow != null && !Arrays.equals(lastKnownDiskBytes, diskNow)) {
-                    final String msg = "Save refused: file changed on disk since load (draft preserved)";
-                    statusMessage = msg;
-                    publish();
-                    return SaveResult.conflict(msg);
-                }
+            final boolean exists = store.exists(documentId);
+            final byte[] diskNow = exists ? store.load(documentId) : null;
+            if (exists != (lastKnownDiskBytes != null) || !Arrays.equals(lastKnownDiskBytes, diskNow)) {
+                final String msg = "Save refused: file changed on disk since load (draft preserved)";
+                statusMessage = msg;
+                publish();
+                return SaveResult.conflict(msg);
             }
             final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
             final String rev = "live-v" + version;

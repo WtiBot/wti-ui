@@ -10,6 +10,8 @@ import com.badlogic.gdx.utils.Align;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
 import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -152,7 +154,15 @@ public final class WtiMultiPanelBoardView extends Table {
                         }
                     }
                 });
-        cardView.loadDocument(docId, initialSource, null);
+        byte[] saved = null;
+        try {
+            if (documentStore != null && documentStore.exists(docId)) {
+                saved = documentStore.load(docId);
+            }
+        } catch (IOException unreadable) {
+            // Keep the seed visible; Save refuses if the existing file was not loaded.
+        }
+        cardView.loadDocument(docId, saved == null ? initialSource : new String(saved, StandardCharsets.UTF_8), saved);
         if (enclosingScrollPane != null) {
             cardView.setEnclosingScrollPane(enclosingScrollPane);
         }
