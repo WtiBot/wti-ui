@@ -435,6 +435,9 @@ public final class WtiEditorBlockTree {
         private final int caretLine;
         private final int caretColumn;
         private final boolean dirty;
+        private final boolean readOnly;
+        private final boolean behindSavePoint;
+        private final WtiSaveReceipt lastSaveReceipt;
         private final boolean canUndo;
         private final boolean canRedo;
         private final long activeEmbedId;
@@ -457,6 +460,9 @@ public final class WtiEditorBlockTree {
                 int caretLine,
                 int caretColumn,
                 boolean dirty,
+                boolean readOnly,
+                boolean behindSavePoint,
+                WtiSaveReceipt lastSaveReceipt,
                 boolean canUndo,
                 boolean canRedo,
                 long activeEmbedId,
@@ -477,6 +483,9 @@ public final class WtiEditorBlockTree {
             this.caretLine = caretLine;
             this.caretColumn = caretColumn;
             this.dirty = dirty;
+            this.readOnly = readOnly;
+            this.behindSavePoint = behindSavePoint;
+            this.lastSaveReceipt = lastSaveReceipt;
             this.canUndo = canUndo;
             this.canRedo = canRedo;
             this.activeEmbedId = activeEmbedId;
@@ -541,6 +550,18 @@ public final class WtiEditorBlockTree {
 
         public boolean isDirty() {
             return dirty;
+        }
+
+        public boolean isReadOnly() {
+            return readOnly;
+        }
+
+        public boolean isBehindSavePoint() {
+            return behindSavePoint;
+        }
+
+        public WtiSaveReceipt getLastSaveReceipt() {
+            return lastSaveReceipt;
         }
 
         public boolean canUndo() {

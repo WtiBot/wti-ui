@@ -45,7 +45,7 @@ public final class WtiMultiPanelBoardView extends Table {
             WtiDocumentStore documentStore,
             HostListener hostListener) {
         this.workspaceHost = workspaceHost;
-        this.targetProvider = targetProvider;
+        this.targetProvider = new WtiCrossPanelLinkTargetProvider(targetProvider, workspaceHost);
         this.documentStore = documentStore;
         this.hostListener = hostListener;
         this.theme = workspaceHost.getSharedTheme();
@@ -122,22 +122,34 @@ public final class WtiMultiPanelBoardView extends Table {
         addPanel(
                 "board-quest-overview",
                 "Quest Overview",
-                "# Multi-Panel WTI Editor\n\nClick any card below to edit. Toolbars appear only on focus.\n");
+                "# Multi-Panel WTI Editor\n\nClick any card below to edit. Toolbars appear only on focus.\nTry [cross-panel link]( inside any card!\n",
+                false);
         addPanel(
                 "board-alice-comment",
-                "@alice Comment",
-                "@alice: \"Typing [aside]->{ grows just this card and pushes the ones below smoothly!}\"\n");
+                "@alice Comment (Read-only)",
+                "@alice: \"Click Edit or Ctrl+Shift+R to unlock this note — protects agent logs from accidental edits!\"\n",
+                true);
         addPanel(
                 "board-checklist",
                 "Inline Aside Checklist",
-                "* Focus one card at a time\n* Right-click or Ctrl+F inside any card\n* Try [quick note]<-{nested inside card 3}\n");
+                "* Focus one card at a time\n* Right-click or Ctrl+F inside any card\n* Try [quick note]<-{nested inside card 3}\n",
+                false);
         addPanel(
                 "board-scratch",
                 "Scratch Pad",
-                "Blank scratch card — click + Add Panel above to test 10+ live panels.\n");
+                "Blank scratch card — click + Add Panel above to test 10+ live panels.\n",
+                false);
     }
 
     public WtiStructuredDocumentView addPanel(final String docId, final String title, String initialSource) {
+        return addPanel(docId, title, initialSource, false);
+    }
+
+    public WtiStructuredDocumentView addPanel(
+            final String docId,
+            final String title,
+            String initialSource,
+            boolean startReadOnly) {
         final WtiStructuredDocumentView cardView = new WtiStructuredDocumentView(
                 workspaceHost,
                 WtiStructuredDocumentView.ToolbarMode.ON_FOCUS_ONLY,
@@ -152,7 +164,11 @@ public final class WtiMultiPanelBoardView extends Table {
                         }
                     }
                 });
+        cardView.setPanelTitle(title);
         cardView.loadDocument(docId, initialSource, null);
+        if (startReadOnly) {
+            cardView.getSession().setReadOnly(true);
+        }
         if (enclosingScrollPane != null) {
             cardView.setEnclosingScrollPane(enclosingScrollPane);
         }
@@ -175,6 +191,19 @@ public final class WtiMultiPanelBoardView extends Table {
         }
         cardHeader.pad(2f, 8f, 2f, 8f);
         cardHeader.add(new Label(title, theme.getDarkStatusStyle())).left().growX();
+        final TextButton lockToggle = new TextButton(
+                startReadOnly ? "Edit" : "Lock",
+                theme.getInactiveChipStyle());
+        lockToggle.pad(1f, 6f, 1f, 6f);
+        lockToggle.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                cardView.getSession().toggleReadOnly();
+                lockToggle.setText(cardView.getSession().isReadOnly() ? "Edit" : "Lock");
+                cardView.focusCaretBlock();
+            }
+        });
+        cardHeader.add(lockToggle).right();
 
         cardInner.add(cardHeader).growX().row();
         cardInner.add(cardView).growX().top().left();

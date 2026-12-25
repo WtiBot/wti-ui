@@ -109,10 +109,13 @@ public final class WtiLiveEditorSession {
     private final List<Listener> listeners = new ArrayList<Listener>();
 
     private WtiLinkTargetProvider targetProvider;
+    private WtiSaveTarget defaultSaveTarget;
     private String documentId = "";
     private String source = "";
     private String savedSource = "";
     private byte[] lastKnownDiskBytes;
+    private WtiSaveReceipt lastSaveReceipt;
+    private boolean readOnly;
     private ParseResult parseResult;
 
     private long nextEmbedId = 1L;
@@ -152,6 +155,51 @@ public final class WtiLiveEditorSession {
 
     public void setTargetProvider(WtiLinkTargetProvider targetProvider) {
         this.targetProvider = targetProvider;
+    }
+
+    public void setDefaultSaveTarget(WtiSaveTarget saveTarget) {
+        this.defaultSaveTarget = saveTarget;
+    }
+
+    public boolean isReadOnly() {
+        return readOnly;
+    }
+
+    public void setReadOnly(boolean readOnly) {
+        if (this.readOnly == readOnly) {
+            return;
+        }
+        this.readOnly = readOnly;
+        if (readOnly) {
+            clearLinkIntent();
+        }
+        statusMessage = readOnly ? "Read-only (Ctrl+Shift+R to edit)" : "Editing enabled";
+        publish();
+    }
+
+    public void toggleReadOnly() {
+        setReadOnly(!readOnly);
+    }
+
+    /// Returns current section labels in document order for live cross-panel link autocomplete.
+    public List<String> collectSectionLabels() {
+        final List<String> out = new ArrayList<String>();
+        for (SyntaxNode node : embedsById.values()) {
+            final String label = WtiParserContextHelper.rawLabelText(node);
+            if (!label.isEmpty() && !out.contains(label)) {
+                out.add(label);
+            }
+        }
+        return out;
+    }
+
+    private boolean guardWritable() {
+        if (readOnly) {
+            statusMessage = "Read-only card — press Ctrl+Shift+R or click Lock to edit";
+            publish();
+            return false;
+        }
+        return true;
     }
 
     public void addListener(Listener listener) {
@@ -219,13 +267,29 @@ public final class WtiLiveEditorSession {
         return true;
     }
 
-    /// Wraps the current selection (or inserts pair with caret inside) with formatting delimiters.
+    /// Wraps the current selection (or unwraps if already wrapped with `prefix`/`suffix`).
     public void wrapSelection(String prefix, String suffix) {
+        if (!guardWritable()) {
+            return;
+        }
         final String p = prefix == null ? "" : prefix;
         final String s = suffix == null ? "" : suffix;
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
         final String inner = source.substring(selStart, selEnd);
+        if (!p.isEmpty() && !s.isEmpty()
+                && inner.length() >= p.length() + s.length()
+                && inner.startsWith(p) && inner.endsWith(s)) {
+            final String unwrapped = inner.substring(p.length(), inner.length() - s.length());
+            applyEdit(
+                    new TextEdit(selStart, selEnd, unwrapped),
+                    selStart + unwrapped.length(),
+                    WtiLiveUndoStack.EditKind.STRUCTURAL,
+                    false);
+            statusMessage = "Removed formatting";
+            publish();
+            return;
+        }
         final String replacement = p + inner + s;
         final int newCaret = selStart == selEnd
                 ? selStart + p.length()
@@ -239,6 +303,9 @@ public final class WtiLiveEditorSession {
 
     /// Wraps the selection as `[label]` (or inserts `[]` with caret inside) and opens ambient link intent.
     public void wrapSelectionAsLink() {
+        if (!guardWritable()) {
+            return;
+        }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
         final String inner = source.substring(selStart, selEnd);
@@ -267,6 +334,7 @@ public final class WtiLiveEditorSession {
         this.source = newSource == null ? "" : newSource;
         this.savedSource = this.source;
         this.lastKnownDiskBytes = diskBytes == null ? null : Arrays.copyOf(diskBytes, diskBytes.length);
+        this.lastSaveReceipt = null;
         this.parseResult = WtiParser.parse(this.source);
         this.undoStack.clear();
         this.nextEmbedId = 1L;
@@ -395,7 +463,11 @@ public final class WtiLiveEditorSession {
     }
 
     /// Wraps the current selection into a new open Section Editor in one atomic undoable step.
-    public void extractSelectionToSection(WtiEmbedVariant variant, String defaultLabel) {
+    /// Returns the newly opened embed ID (or -1 if read-only / failed).
+    public long extractSelectionToSection(WtiEmbedVariant variant, String defaultLabel) {
+        if (!guardWritable()) {
+            return -1L;
+        }
         final WtiEmbedVariant v = variant == null ? WtiEmbedVariant.SEPARATE_LARGE : variant;
         final String label = (defaultLabel == null || defaultLabel.trim().isEmpty()) ? "section" : defaultLabel.trim();
         final int selStart = Math.min(caretOffset, selectionAnchor);
@@ -412,10 +484,12 @@ public final class WtiLiveEditorSession {
         justExitedSide = null;
         applySpliceAndReparse(new TextEdit(selStart, selEnd, replacement), bodyCaret, true);
 
+        long createdId = -1L;
         final SyntaxNode embedNode = WtiParserContextHelper.findEnclosingEmbedForBody(parseResult, bodyCaret);
         if (embedNode != null) {
             final Long id = idsByEmbed.get(embedNode);
             if (id != null) {
+                createdId = id.longValue();
                 openEmbedIds.add(id);
                 pushFocus(id);
             }
@@ -424,6 +498,7 @@ public final class WtiLiveEditorSession {
                 ? "Inserted " + v.getBadge() + " section"
                 : "Extracted selection to " + v.getBadge() + " section";
         bumpStructureAndPublish();
+        return createdId;
     }
 
     /// Inserts a fresh empty Section Editor at caret and opens it immediately with focus inside.
@@ -603,6 +678,9 @@ public final class WtiLiveEditorSession {
 
     /// Main character-entry entry point enforcing all keyboard-first authoring rules.
     public void typeChar(char ch) {
+        if (!guardWritable()) {
+            return;
+        }
         if (ch == '\r' || ch == '\n') {
             insertNewline();
             return;
@@ -923,9 +1001,36 @@ public final class WtiLiveEditorSession {
                 structural);
     }
 
-    /// Single atomic paste splice: never ejects caret mid-paste or auto-escapes braces silently.
+    /// Single atomic paste splice. When pasting a single URL onto a non-empty selection,
+    /// creates `[selection](url)` automatically (Dooit PR #46 #6); use {@link #pasteRaw}
+    /// for literal URL replacement. Never auto-escapes braces silently.
     public void paste(String text) {
-        if (text == null || text.isEmpty()) {
+        if (text == null || text.isEmpty() || !guardWritable()) {
+            return;
+        }
+        final int selStart = Math.min(caretOffset, selectionAnchor);
+        final int selEnd = Math.max(caretOffset, selectionAnchor);
+        final String trimmed = text.trim();
+        if (selEnd > selStart && isSingleUrl(trimmed)) {
+            final String selected = source.substring(selStart, selEnd);
+            if (selected.indexOf('\n') < 0 && selected.indexOf('\r') < 0) {
+                final String linked = "[" + selected + "](" + trimmed + ")";
+                clearLinkIntent();
+                applyEdit(
+                        new TextEdit(selStart, selEnd, linked),
+                        selStart + linked.length(),
+                        WtiLiveUndoStack.EditKind.STRUCTURAL,
+                        false);
+                statusMessage = "Linked selection to " + trimmed;
+                publish();
+                return;
+            }
+        }
+        pasteRaw(text);
+    }
+
+    public void pasteRaw(String text) {
+        if (text == null || text.isEmpty() || !guardWritable()) {
             return;
         }
         if (justExitedEmbedId > 0 && !isCaretInsideEmbedBody(justExitedEmbedId)) {
@@ -944,6 +1049,21 @@ public final class WtiLiveEditorSession {
                 true);
         statusMessage = "Pasted " + text.length() + " chars";
         publish();
+    }
+
+    public static boolean isSingleUrl(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        if (!(text.startsWith("http://") || text.startsWith("https://") || text.startsWith("mailto:"))) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// Boundary-aware cursor movement supporting lingering `JUST_EXITED` re-entry.
@@ -1273,44 +1393,54 @@ public final class WtiLiveEditorSession {
         return true;
     }
 
-    /// Strict save gate: rejects malformed syntax (keeping draft intact) and refuses
-    /// overwrite when disk bytes changed since load (Dooit's PR #42 follow-up).
-    public SaveResult save(WtiDocumentStore store) {
-        if (store == null) {
-            return SaveResult.ioError("No document store configured");
+    /// Strict save gate through pluggable {@link WtiSaveTarget}, keeping undo history across saves.
+    public WtiSaveReceipt save(WtiSaveTarget target) {
+        final WtiSaveTarget active = target != null ? target : defaultSaveTarget;
+        if (active == null) {
+            final WtiSaveReceipt err = WtiSaveReceipt.ioError("No save target configured");
+            this.lastSaveReceipt = err;
+            statusMessage = err.getMessage();
+            publish();
+            return err;
         }
         final WtiDocResult check = strictSource.parse("save-check", source);
         if (!check.isSuccess()) {
             final String msg = "Save blocked: " + check.getFailure().getMessage()
                     + " at " + check.getFailure().getLine() + ":" + check.getFailure().getColumn();
+            final WtiSaveReceipt invalid = WtiSaveReceipt.invalid(msg);
+            this.lastSaveReceipt = invalid;
             statusMessage = msg;
             publish();
-            return SaveResult.invalid(msg);
+            return invalid;
         }
-        try {
-            if (lastKnownDiskBytes != null && store.exists(documentId)) {
-                final byte[] diskNow = store.load(documentId);
-                if (diskNow != null && !Arrays.equals(lastKnownDiskBytes, diskNow)) {
-                    final String msg = "Save refused: file changed on disk since load (draft preserved)";
-                    statusMessage = msg;
-                    publish();
-                    return SaveResult.conflict(msg);
-                }
-            }
-            final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
-            final String rev = "live-v" + version;
-            store.save(documentId, rev, bytes);
+        final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
+        final String rev = "v" + version;
+        final WtiSaveReceipt receipt = active.save(documentId, rev, bytes, lastKnownDiskBytes);
+        this.lastSaveReceipt = receipt;
+        if (receipt.isSuccess()) {
             this.savedSource = source;
             this.lastKnownDiskBytes = Arrays.copyOf(bytes, bytes.length);
-            final String msg = "Saved " + bytes.length + " bytes (exact UTF-8)";
-            statusMessage = msg;
-            publish();
-            return SaveResult.ok(msg);
-        } catch (IOException ex) {
-            final String msg = "Save failed: " + ex.getMessage();
-            statusMessage = msg;
-            publish();
-            return SaveResult.ioError(msg);
+            this.undoStack.markSavePoint();
+        }
+        this.statusMessage = receipt.getMessage();
+        publish();
+        return receipt;
+    }
+
+    /// Backward-compatible save entry point delegating to {@link LocalStoreWtiSaveTarget}.
+    public SaveResult save(WtiDocumentStore store) {
+        final WtiSaveReceipt receipt = save(new LocalStoreWtiSaveTarget(store));
+        switch (receipt.getStatus()) {
+            case SAVED:
+            case SAVED_UNPUBLISHED:
+            case NOTHING_NEW:
+                return SaveResult.ok(receipt.getMessage());
+            case CONFLICT:
+                return SaveResult.conflict(receipt.getMessage());
+            case INVALID_SYNTAX:
+                return SaveResult.invalid(receipt.getMessage());
+            default:
+                return SaveResult.ioError(receipt.getMessage());
         }
     }
 
@@ -1635,6 +1765,13 @@ public final class WtiLiveEditorSession {
             }
         }
 
+        final boolean dirty = !source.equals(savedSource);
+        final boolean behindSave = undoStack.isBehindSavePoint();
+        String effectiveStatus = statusMessage;
+        if (behindSave && dirty && !effectiveStatus.contains("behind save")) {
+            effectiveStatus = "Undo behind save point \u00b7 " + effectiveStatus;
+        }
+
         this.currentSnapshot = new DocumentSnapshot(
                 version,
                 structureEpoch,
@@ -1643,7 +1780,10 @@ public final class WtiLiveEditorSession {
                 selectionAnchor,
                 line,
                 col,
-                !source.equals(savedSource),
+                dirty,
+                readOnly,
+                behindSave,
+                lastSaveReceipt,
                 undoStack.canUndo(),
                 undoStack.canRedo(),
                 activeEmbedId(),
@@ -1655,7 +1795,7 @@ public final class WtiLiveEditorSession {
                 styleSpans,
                 diagnostics,
                 intentSnapshot,
-                statusMessage);
+                effectiveStatus);
 
         for (int i = 0; i < listeners.size(); i++) {
             listeners.get(i).onSnapshotChanged(this.currentSnapshot);
