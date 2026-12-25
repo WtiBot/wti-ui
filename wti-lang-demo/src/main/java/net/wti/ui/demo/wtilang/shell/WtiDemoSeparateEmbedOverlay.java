@@ -153,7 +153,7 @@ public final class WtiDemoSeparateEmbedOverlay extends Table {
                     navigateBack();
                 }
             });
-            header.add(backButton).height(30f).padRight(8f);
+            header.add(backButton).height(34f).padRight(8f);
         }
         header.add(titleLabel).growX().minWidth(0f).padRight(8f);
 
@@ -164,7 +164,7 @@ public final class WtiDemoSeparateEmbedOverlay extends Table {
                 closeOverlay();
             }
         });
-        header.add(closeButton).height(30f).padLeft(4f);
+        header.add(closeButton).height(34f).padLeft(4f);
 
         final Table dialog = new Table();
         dialog.top().left();

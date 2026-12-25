@@ -11,6 +11,8 @@ card on the right, using the pinned legacy parser and renderer in this repositor
 ```
 
 - Uses the Gradle JVM by default (override with `-PwtiDemoJavaVersion=8` or `-PwtiDemoJavaVersion=17`); `--add-opens=java.base/java.lang.invoke=ALL-UNNAMED` is added conditionally only when launching on Java 9+.
+- UI scale auto-detects display density (avoiding double-scaling when `backBufferScale > 1`); override with `-PwtiDemoUiScale=1.5` (or `-Dwti.demo.uiScale=1.5`).
+- Override the M2 saved-edits directory with `-PwtiDemoStoreDir=/path/to/dir` (or `-Dwti.demo.storeDir=/path/to/dir`).
 - Optional headless smoke-exit check (under `xvfb-run` with software GL): `-PwtiDemoExitAfterFrames=5`
 - Preflight check: `com.badlogicgames.gdx:gdx-platform:2.13.2-SNAPSHOT:natives-desktop` must resolve to a populated jar containing OS native libraries (`.so` / `.dll` / `.dylib`). Empty stub jars fail fast with the resolved path and byte size.
 
@@ -37,6 +39,8 @@ Window defaults: `1280x820`, resizable, audio disabled, vsync enabled.
 
 - `[` or `Alt+Left`: previous example (wraps around)
 - `]` or `Alt+Right`: next example (wraps around)
+- `Up` / `Down` (when the example dropdown is focused after selecting an item): select the previous / next example (clamps at ends)
+- `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (or top-bar `A+` / `A-` / `100%` buttons): zoom UI scale in, out, or reset (works while browsing and while editing)
 - `Esc`: close an active separate-embed (`[x]`) peek/page overlay
 - Mouse wheel: scrolls whichever pane is under the pointer (defaults to Rendered Output; switches to overlay while open)
 
