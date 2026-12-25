@@ -9,10 +9,10 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.badlogic.gdx.graphics.GL20;
 import net.wti.ui.components.wti.view.WtiDocStyle;
 import net.wti.ui.demo.wtilang.api.WtiDemoRendererAdapter;
-import net.wti.ui.demo.wtilang.catalog.BuiltInWtiExampleCatalog;
 import net.wti.ui.demo.wtilang.editor.FileWtiDocumentStore;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
-import net.wti.ui.demo.wtilang.renderer.WtiLegacyDemoRendererAdapter;
+import net.wti.ui.demo.wtilang.r2.WtiR2DemoRendererAdapter;
+import net.wti.ui.demo.wtilang.r2.WtiR2ExampleCatalog;
 import net.wti.ui.demo.wtilang.shell.WtiDemoRendererAdapterFactory;
 import net.wti.ui.demo.wtilang.shell.WtiLangDemoApp;
 import net.wti.ui.demo.wtilang.shell.WtiUiScale;
@@ -29,7 +29,7 @@ public final class WtiLangDemoDesktopLauncher {
 
     private static final int WINDOW_WIDTH = 1280;
     private static final int WINDOW_HEIGHT = 820;
-    private static final String WINDOW_TITLE = "WTI-lang Standalone Demo (Legacy Dialect)";
+    private static final String WINDOW_TITLE = "WTI-lang Standalone Demo (r2 Parser)";
     private static final String EXIT_AFTER_FRAMES_PROPERTY = "wti.demo.exitAfterFrames";
     private static final String STORE_DIR_PROPERTY = "wti.demo.storeDir";
 
@@ -49,11 +49,11 @@ public final class WtiLangDemoDesktopLauncher {
 
         final WtiDocumentStore documentStore = new FileWtiDocumentStore(resolveStoreDir());
         final WtiLangDemoApp app = new WtiLangDemoApp(
-                new BuiltInWtiExampleCatalog(),
+                new WtiR2ExampleCatalog(),
                 new WtiDemoRendererAdapterFactory() {
                     @Override
                     public WtiDemoRendererAdapter create(WtiDocStyle docStyle) {
-                        return new WtiLegacyDemoRendererAdapter(docStyle);
+                        return new WtiR2DemoRendererAdapter(docStyle);
                     }
                 },
                 documentStore);

@@ -13,20 +13,20 @@ import java.util.function.Consumer;
 ///
 /// Observation starts disabled so initial construction and {@link #show} do not emit spurious
 /// callbacks; {@link #beginObserving()} snapshots the baseline right after initial layout.
-final class ObservingWtiDocPage extends WtiDocPage {
+public final class ObservingWtiDocPage extends WtiDocPage {
 
     private final Consumer<List<String>> onViewStateChanged;
     private List<String> lastNotifiedSnapshot = Collections.emptyList();
     private boolean observing;
 
-    ObservingWtiDocPage(WtiDocStyle style, WtiDocListener listener, Consumer<List<String>> onViewStateChanged) {
+    public ObservingWtiDocPage(WtiDocStyle style, WtiDocListener listener, Consumer<List<String>> onViewStateChanged) {
         super(style, listener);
         this.onViewStateChanged = onViewStateChanged;
     }
 
     /// Captures the current view-state snapshot as the baseline and enables change callbacks
     /// for subsequent rebuilds.
-    void beginObserving() {
+    public void beginObserving() {
         lastNotifiedSnapshot = getViewState().snapshot();
         observing = true;
     }

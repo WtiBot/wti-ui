@@ -19,6 +19,7 @@ import com.badlogic.gdx.utils.Array;
 import net.wti.ui.components.wti.doc.WtiDocEmbed;
 import net.wti.ui.components.wti.doc.WtiDocFailure;
 import net.wti.ui.components.wti.doc.WtiDocLink;
+import net.wti.ui.components.wti.doc.WtiDocSource;
 import net.wti.ui.components.wti.doc.WtiDocUnsupported;
 import net.wti.ui.components.wti.legacy.WtiLegacyDocSource;
 import net.wti.ui.demo.wtilang.api.WtiDemoInteractionListener;
@@ -31,8 +32,12 @@ import net.wti.ui.demo.wtilang.api.WtiRenderedDocument;
 import net.wti.ui.demo.wtilang.editor.InMemoryWtiDocumentStore;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
 import net.wti.ui.demo.wtilang.editor.WtiLegacyEmbedSpanScanner;
+import net.wti.ui.demo.wtilang.editor.WtiRegionLocator;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorBridge;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorPanel;
+import net.wti.ui.demo.wtilang.r2.WtiR2DemoRendererAdapter;
+import net.wti.ui.demo.wtilang.r2.WtiR2DocSource;
+import net.wti.ui.demo.wtilang.r2.WtiR2EmbedRegionLocator;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -248,9 +253,16 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         this.footerStatusLabel.setAlignment(Align.left);
 
         this.hostListener = createInteractionListener();
+        final boolean useR2 = renderer instanceof WtiR2DemoRendererAdapter;
+        final WtiDocSource editorSource = useR2
+                ? WtiR2DocSource.strictForEditing()
+                : new WtiLegacyDocSource();
+        final WtiRegionLocator editorLocator = useR2
+                ? new WtiR2EmbedRegionLocator()
+                : new WtiLegacyEmbedSpanScanner();
         this.editorBridge = new WtiScopedEditorBridge(
-                new WtiLegacyDocSource(),
-                new WtiLegacyEmbedSpanScanner(),
+                editorSource,
+                editorLocator,
                 documentStore == null ? new InMemoryWtiDocumentStore() : documentStore,
                 theme,
                 createEditorHostCallbacks());
