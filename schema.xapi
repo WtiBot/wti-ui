@@ -23,6 +23,8 @@
             components,
             // a complete demo of all functionality, showcasing all supported UI elements
             demo,
+            // standalone side-by-side WTI-lang demo viewer
+            "wti-lang-demo",
         ]
     }
 /xapi-schema>

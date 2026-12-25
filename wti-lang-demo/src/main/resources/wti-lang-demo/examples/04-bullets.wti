@@ -1,0 +1,14 @@
+++Bullets and list quirks++
+
+Indented unordered bullets parse with bulletLevel:
+ * first indented bullet
+ ** second level nested bullet
+
+Indented ordered bullets also require leading and trailing whitespace:
+ # first ordered item
+ ## nested ordered item
+
+Both ordered and unordered bullets render with the same bullet glyph in WtiDocPage.
+
+A star at column zero is dropped by legacy EOL and FormatAst handling:
+* column zero bullet

@@ -1,0 +1,756 @@
+package net.wti.ui.demo.wtilang.shell;
+
+import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.InputEvent;
+import com.badlogic.gdx.scenes.scene2d.ui.Label;
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
+import com.badlogic.gdx.scenes.scene2d.ui.SelectBox;
+import com.badlogic.gdx.scenes.scene2d.ui.Stack;
+import com.badlogic.gdx.scenes.scene2d.ui.Table;
+import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
+import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener;
+import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
+import com.badlogic.gdx.utils.Align;
+import com.badlogic.gdx.utils.Array;
+import net.wti.ui.components.wti.doc.WtiDocEmbed;
+import net.wti.ui.components.wti.doc.WtiDocFailure;
+import net.wti.ui.components.wti.doc.WtiDocLink;
+import net.wti.ui.components.wti.doc.WtiDocUnsupported;
+import net.wti.ui.demo.wtilang.api.WtiDemoInteractionListener;
+import net.wti.ui.demo.wtilang.api.WtiDemoRendererAdapter;
+import net.wti.ui.demo.wtilang.api.WtiDemoShellView;
+import net.wti.ui.demo.wtilang.api.WtiExampleCatalog;
+import net.wti.ui.demo.wtilang.api.WtiExampleEntry;
+import net.wti.ui.demo.wtilang.api.WtiFeatureStatus;
+import net.wti.ui.demo.wtilang.api.WtiRenderedDocument;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/// Standalone split-pane Scene2D shell for inspecting built-in WTI-lang examples.
+///
+/// The left pane displays the exact verbatim source text alongside its UTF-8 byte count and
+/// detected line-ending style without ever trimming or normalizing the string. The right
+/// pane mounts the rendered document actor on a light paper card and surfaces an explicit
+/// banner whenever parsing fails or unsupported/marker-only nodes are present.
+public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
+
+    private static final String PREV_GLYPH = "\u2039";
+    private static final String NEXT_GLYPH = "\u203a";
+
+    private final WtiExampleCatalog catalog;
+    private final WtiDemoRendererAdapter renderer;
+    private final WtiDemoShellTheme theme;
+    private final List<WtiExampleEntry> entries;
+
+    private final SelectBox<WtiExampleEntry> selectBox;
+    private final Label dialectPinLabel;
+    private final Label statusBadgeLabel;
+    private final Label featureAreaLabel;
+    private final Label referencesLabel;
+    private final Label expectedLabel;
+    private final Label limitationLabel;
+    private final Label sourceHeaderStatsLabel;
+    private final Label sourceLabel;
+    private final ScrollPane sourceScrollPane;
+    private final Label renderHeaderStatsLabel;
+    private final Table warningSlot;
+    private final Table warningBanner;
+    private final Label warningBannerLabel;
+    private final Table limitationSlot;
+    private final Table paperCard;
+    private final ScrollPane renderedScrollPane;
+    private final Label footerStatusLabel;
+    private final WtiDemoSeparateEmbedOverlay overlay;
+    private final WtiDemoInteractionListener hostListener;
+
+    private boolean updatingSelection;
+    private int selectedIndex = -1;
+    private WtiExampleEntry selectedEntry;
+    private WtiRenderedDocument currentRender;
+    private String displayedSourceText = "";
+    private String lineEndingSummary = "None";
+    private String warningBannerText = "";
+    private String lastEventMessage = "Ready";
+    private String statusMessage = "";
+    private int openInlineEmbedCount;
+
+    /// Constructs the split shell and selects the first catalog entry when present.
+    public WtiDemoSplitShell(
+            WtiExampleCatalog catalog,
+            WtiDemoRendererAdapter renderer,
+            WtiDemoShellTheme theme) {
+        if (catalog == null) {
+            throw new IllegalArgumentException("catalog must not be null");
+        }
+        if (renderer == null) {
+            throw new IllegalArgumentException("renderer must not be null");
+        }
+        if (theme == null) {
+            throw new IllegalArgumentException("theme must not be null");
+        }
+        this.catalog = catalog;
+        this.renderer = renderer;
+        this.theme = theme;
+        final List<WtiExampleEntry> rawEntries = catalog.getEntries();
+        this.entries = rawEntries == null ? Collections.<WtiExampleEntry>emptyList() : rawEntries;
+
+        setFillParent(true);
+        if (theme.getPanel() != null) {
+            setBackground(theme.getPanel());
+        }
+
+        this.selectBox = new SelectBox<WtiExampleEntry>(theme.getSelectBox());
+        this.dialectPinLabel = new Label(catalog.getDialectPin().toSummaryLine(), theme.getMuted());
+        this.dialectPinLabel.setEllipsis(true);
+        this.dialectPinLabel.setAlignment(Align.left);
+
+        this.statusBadgeLabel = new Label("", theme.getBadgeWorks());
+        this.statusBadgeLabel.setAlignment(Align.center);
+        this.featureAreaLabel = new Label("", theme.getHeading());
+        this.featureAreaLabel.setAlignment(Align.left);
+        this.referencesLabel = new Label("", theme.getMuted());
+        this.referencesLabel.setAlignment(Align.left);
+        this.referencesLabel.setWrap(true);
+        this.expectedLabel = new Label("", theme.getUi());
+        this.expectedLabel.setWrap(true);
+        this.expectedLabel.setAlignment(Align.topLeft);
+        this.limitationLabel = new Label("", theme.getMuted());
+        this.limitationLabel.setWrap(true);
+        this.limitationLabel.setAlignment(Align.topLeft);
+        this.limitationSlot = new Table();
+        this.limitationSlot.top().left();
+
+        this.sourceHeaderStatsLabel = new Label("", theme.getMuted());
+        this.sourceHeaderStatsLabel.setAlignment(Align.right);
+        this.sourceLabel = new Label("", theme.getSource());
+        this.sourceLabel.setWrap(true);
+        this.sourceLabel.setAlignment(Align.topLeft);
+
+        final Table sourceContent = new Table();
+        sourceContent.top().left();
+        sourceContent.add(sourceLabel).growX().top().left().pad(12f);
+        this.sourceScrollPane = new ScrollPane(sourceContent, theme.getScrollPane());
+        this.sourceScrollPane.setScrollingDisabled(true, false);
+        this.sourceScrollPane.setFadeScrollBars(false);
+        this.sourceScrollPane.setOverscroll(false, false);
+
+        this.renderHeaderStatsLabel = new Label("", theme.getMuted());
+        this.renderHeaderStatsLabel.setAlignment(Align.right);
+        this.renderHeaderStatsLabel.setEllipsis(true);
+
+        this.warningBannerLabel = new Label("", labelStyleWithoutBackground(theme.getWarning()));
+        this.warningBannerLabel.setWrap(true);
+        this.warningBannerLabel.setAlignment(Align.topLeft);
+        this.warningBanner = new Table();
+        if (theme.getWarning().background != null) {
+            this.warningBanner.setBackground(theme.getWarning().background);
+        }
+        this.warningBanner.add(warningBannerLabel).growX().minWidth(0f).top().left().pad(6f, 10f, 6f, 10f);
+        this.warningSlot = new Table();
+        this.warningSlot.top().left();
+
+        this.paperCard = new Table();
+        if (theme.getPaper() != null) {
+            this.paperCard.setBackground(theme.getPaper());
+        }
+        this.paperCard.top().left();
+        this.renderedScrollPane = new ScrollPane(paperCard, theme.getScrollPane());
+        this.renderedScrollPane.setScrollingDisabled(true, false);
+        this.renderedScrollPane.setFadeScrollBars(false);
+        this.renderedScrollPane.setOverscroll(false, false);
+
+        this.footerStatusLabel = new Label("", theme.getStatus());
+        this.footerStatusLabel.setWrap(true);
+        this.footerStatusLabel.setAlignment(Align.left);
+
+        this.hostListener = createInteractionListener();
+        this.overlay = new WtiDemoSeparateEmbedOverlay(theme, hostListener, new Runnable() {
+            @Override
+            public void run() {
+                if (overlay.isOverlayOpen()) {
+                    lastEventMessage = "Viewing separate embed: " + overlay.getCurrentEmbedLabel();
+                } else {
+                    lastEventMessage = "Closed separate embed overlay";
+                    if (getStage() != null) {
+                        getStage().setScrollFocus(renderedScrollPane);
+                    }
+                }
+                refreshStatusMessage();
+            }
+        });
+
+        buildLayout();
+        populateSelectBox();
+
+        if (!entries.isEmpty()) {
+            selectIndex(0);
+        } else {
+            showEmptyCatalogState();
+        }
+    }
+
+    private WtiDemoInteractionListener createInteractionListener() {
+        return new WtiDemoInteractionListener() {
+            @Override
+            public void onLinkOpened(WtiDocLink link) {
+                if (link == null) {
+                    return;
+                }
+                final String kind = link.isExternal() ? "external" : "internal";
+                lastEventMessage = "Link activated (" + kind + "): " + link.getTarget();
+                refreshStatusMessage();
+            }
+
+            @Override
+            public void onSeparateEmbedOpened(WtiDocEmbed embed) {
+                if (embed == null) {
+                    return;
+                }
+                final String parentRev = resolveCurrentRevision();
+                overlay.showEmbed(parentRev, embed);
+                final String mode = embed.isSmall() ? "peek" : "page";
+                lastEventMessage = "Opened separate embed (" + mode + "): " + embed.getLabel();
+                refreshStatusMessage();
+            }
+
+            @Override
+            public void onViewStateChanged(List<String> openAddresses) {
+                openInlineEmbedCount = openAddresses == null ? 0 : openAddresses.size();
+                lastEventMessage = openInlineEmbedCount == 0
+                        ? "All inline embeds closed"
+                        : "Open inline embeds: " + openInlineEmbedCount;
+                refreshStatusMessage();
+            }
+        };
+    }
+
+    private void buildLayout() {
+        final Table content = new Table();
+        content.top().left();
+        content.add(buildTopBar()).growX().row();
+        content.add(buildDivider(1f, true)).height(1f).growX().row();
+        content.add(buildMetadataBar()).growX().row();
+        content.add(buildDivider(1f, true)).height(1f).growX().row();
+        content.add(buildSplitArea()).grow().row();
+        content.add(buildDivider(1f, true)).height(1f).growX().row();
+        content.add(buildFooterBar()).growX();
+
+        final Stack layers = new Stack();
+        layers.add(content);
+        layers.add(overlay);
+        add(layers).grow();
+    }
+
+    private Table buildTopBar() {
+        final TextButton prevButton = new TextButton(PREV_GLYPH, theme.getButton());
+        prevButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                selectPrevious();
+            }
+        });
+
+        final TextButton nextButton = new TextButton(NEXT_GLYPH, theme.getButton());
+        nextButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                selectNext();
+            }
+        });
+
+        final TextButton collapseButton = new TextButton("Collapse All", theme.getButton());
+        collapseButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                collapseAll();
+            }
+        });
+
+        selectBox.addListener(new ChangeListener() {
+            @Override
+            public void changed(ChangeEvent event, Actor actor) {
+                if (updatingSelection) {
+                    return;
+                }
+                final WtiExampleEntry chosen = selectBox.getSelected();
+                if (chosen != null) {
+                    selectExample(chosen.getId());
+                }
+            }
+        });
+
+        final Table controls = new Table();
+        controls.add(prevButton).width(38f).height(32f).padRight(6f);
+        controls.add(selectBox).growX().minWidth(180f).height(32f).padRight(6f);
+        controls.add(nextButton).width(38f).height(32f).padRight(10f);
+        controls.add(collapseButton).height(32f);
+
+        final Table topBar = new Table();
+        if (theme.getBar() != null) {
+            topBar.setBackground(theme.getBar());
+        }
+        topBar.pad(8f, 12f, 6f, 12f);
+        topBar.add(controls).growX().row();
+        topBar.add(dialectPinLabel).growX().minWidth(0f).padTop(4f);
+        return topBar;
+    }
+
+    private Table buildMetadataBar() {
+        final Table headingRow = new Table();
+        headingRow.left();
+        headingRow.add(statusBadgeLabel).padRight(10f);
+        headingRow.add(featureAreaLabel).padRight(12f);
+        headingRow.add(referencesLabel).growX().minWidth(0f);
+
+        final Table metaBar = new Table();
+        if (theme.getPanel() != null) {
+            metaBar.setBackground(theme.getPanel());
+        }
+        metaBar.pad(6f, 12f, 6f, 12f);
+        metaBar.add(headingRow).growX().left().row();
+        metaBar.add(expectedLabel).growX().left().padTop(3f).row();
+        metaBar.add(limitationSlot).growX().left();
+        return metaBar;
+    }
+
+    private Table buildSplitArea() {
+        final Table leftHeader = new Table();
+        if (theme.getBar() != null) {
+            leftHeader.setBackground(theme.getBar());
+        }
+        leftHeader.pad(5f, 12f, 5f, 12f);
+        leftHeader.add(new Label("Source (exact verbatim)", theme.getUi())).left().expandX();
+        leftHeader.add(sourceHeaderStatsLabel).right();
+
+        final Table leftPane = new Table();
+        leftPane.setClip(true);
+        if (theme.getPanel() != null) {
+            leftPane.setBackground(theme.getPanel());
+        }
+        leftPane.top().left();
+        leftPane.add(leftHeader).growX().row();
+        leftPane.add(buildDivider(1f, true)).height(1f).growX().row();
+        leftPane.add(sourceScrollPane).grow();
+
+        final Table rightHeader = new Table();
+        if (theme.getBar() != null) {
+            rightHeader.setBackground(theme.getBar());
+        }
+        rightHeader.pad(5f, 12f, 5f, 12f);
+        rightHeader.add(new Label("Rendered Output", theme.getUi())).left().padRight(12f);
+        rightHeader.add(renderHeaderStatsLabel).growX().minWidth(0f).right();
+
+        final Table rightPane = new Table();
+        rightPane.setClip(true);
+        if (theme.getPanel() != null) {
+            rightPane.setBackground(theme.getPanel());
+        }
+        rightPane.top().left();
+        rightPane.add(rightHeader).growX().minWidth(0f).row();
+        rightPane.add(buildDivider(1f, true)).height(1f).growX().row();
+        rightPane.add(warningSlot).growX().minWidth(0f).row();
+        rightPane.add(renderedScrollPane).grow().minWidth(0f);
+
+        final Table split = new Table();
+        split.add(leftPane).grow().uniformX().minWidth(0f);
+        split.add(buildDivider(2f, false)).width(2f).growY();
+        split.add(rightPane).grow().uniformX().minWidth(0f);
+        return split;
+    }
+
+    private Table buildFooterBar() {
+        final Table footer = new Table();
+        if (theme.getBar() != null) {
+            footer.setBackground(theme.getBar());
+        }
+        footer.pad(5f, 12f, 6f, 12f);
+        footer.add(footerStatusLabel).growX().minWidth(0f);
+        return footer;
+    }
+
+    private Table buildDivider(float size, boolean horizontal) {
+        final Table line = new Table();
+        if (theme.getDivider() != null) {
+            line.setBackground(theme.getDivider());
+        }
+        if (horizontal) {
+            line.setHeight(size);
+        } else {
+            line.setWidth(size);
+        }
+        return line;
+    }
+
+    private void populateSelectBox() {
+        updatingSelection = true;
+        try {
+            final Array<WtiExampleEntry> items = new Array<WtiExampleEntry>(entries.size());
+            for (int i = 0; i < entries.size(); i++) {
+                items.add(entries.get(i));
+            }
+            selectBox.setItems(items);
+        } finally {
+            updatingSelection = false;
+        }
+    }
+
+    private void showEmptyCatalogState() {
+        selectedIndex = -1;
+        selectedEntry = null;
+        currentRender = null;
+        displayedSourceText = "";
+        lineEndingSummary = "None";
+        warningBannerText = "";
+        openInlineEmbedCount = 0;
+
+        statusBadgeLabel.setText("EMPTY");
+        statusBadgeLabel.setStyle(theme.getBadgeUnsupported());
+        featureAreaLabel.setText("No examples configured");
+        referencesLabel.setText("");
+        expectedLabel.setText("The configured catalog returned no examples.");
+        limitationLabel.setText("");
+        sourceHeaderStatsLabel.setText("0 B \u2022 None");
+        sourceLabel.setText("");
+        renderHeaderStatsLabel.setText("No document");
+        warningSlot.clearChildren();
+        warningBannerLabel.setText("");
+        limitationSlot.clearChildren();
+        paperCard.clearChildren();
+        lastEventMessage = "Catalog is empty";
+        refreshStatusMessage();
+    }
+
+    /// Selects an example by its zero-based index, wrapping cleanly within catalog bounds.
+    ///
+    /// @return true when the catalog is non-empty and the index was applied
+    public boolean selectIndex(int index) {
+        if (entries.isEmpty()) {
+            return false;
+        }
+        final int wrapped = ((index % entries.size()) + entries.size()) % entries.size();
+        final WtiExampleEntry entry = entries.get(wrapped);
+        overlay.closeOverlay();
+
+        selectedIndex = wrapped;
+        selectedEntry = entry;
+        displayedSourceText = entry.getSourceText();
+        lineEndingSummary = detectLineEndings(displayedSourceText);
+        final int byteCount = displayedSourceText.getBytes(StandardCharsets.UTF_8).length;
+
+        updatingSelection = true;
+        try {
+            selectBox.setSelected(entry);
+        } finally {
+            updatingSelection = false;
+        }
+
+        updateMetadataBar(entry);
+
+        sourceHeaderStatsLabel.setText(byteCount + " B \u2022 " + lineEndingSummary);
+        // Never trim or normalize the source text displayed in the left pane.
+        sourceLabel.setText(displayedSourceText);
+        sourceScrollPane.setScrollY(0f);
+
+        final WtiRenderedDocument rendered = renderer.render(entry, hostListener);
+        if (rendered == null) {
+            throw new IllegalStateException("renderer returned null for example id " + entry.getId());
+        }
+        currentRender = rendered;
+        final List<String> openAddresses = rendered.getOpenEmbedAddresses();
+        openInlineEmbedCount = openAddresses == null ? 0 : openAddresses.size();
+
+        paperCard.clearChildren();
+        final Actor docActor = rendered.getActor();
+        if (docActor != null) {
+            paperCard.add(docActor).growX().minWidth(0f).top().left().pad(14f);
+        }
+        renderedScrollPane.setScrollY(0f);
+
+        updateWarningBanner(rendered);
+        renderHeaderStatsLabel.setText(rendered.getStatusSummary());
+        lastEventMessage = "Loaded " + (wrapped + 1) + "/" + entries.size() + ": " + entry.getTitle();
+        refreshStatusMessage();
+        invalidateHierarchy();
+        return true;
+    }
+
+    private void updateMetadataBar(WtiExampleEntry entry) {
+        final WtiFeatureStatus status = entry.getStatus();
+        statusBadgeLabel.setText(" " + status.getDisplayLabel().toUpperCase() + " ");
+        if (status == WtiFeatureStatus.WORKS) {
+            statusBadgeLabel.setStyle(theme.getBadgeWorks());
+        } else if (status == WtiFeatureStatus.PARTIAL) {
+            statusBadgeLabel.setStyle(theme.getBadgePartial());
+        } else {
+            statusBadgeLabel.setStyle(theme.getBadgeUnsupported());
+        }
+        featureAreaLabel.setText(entry.getFeatureArea());
+
+        final StringBuilder refs = new StringBuilder();
+        if (!entry.getQuestReferences().isEmpty()) {
+            refs.append(entry.getQuestReferences());
+        }
+        if (!entry.getTestReference().isEmpty()) {
+            if (refs.length() > 0) {
+                refs.append(" \u2022 ");
+            }
+            refs.append(entry.getTestReference());
+        }
+        referencesLabel.setText(refs.toString());
+
+        expectedLabel.setText(entry.getExpectedBehavior().isEmpty()
+                ? ""
+                : "Expected: " + entry.getExpectedBehavior());
+        limitationSlot.clearChildren();
+        if (entry.getDialectLimitation().isEmpty()) {
+            limitationLabel.setText("");
+        } else {
+            limitationLabel.setText("Dialect note: " + entry.getDialectLimitation());
+            limitationSlot.add(limitationLabel).growX().left().padTop(2f);
+        }
+    }
+
+    private void updateWarningBanner(WtiRenderedDocument rendered) {
+        final List<WtiDocUnsupported> unsupported = rendered.getUnsupportedNodes();
+        final boolean hasUnsupported = unsupported != null && !unsupported.isEmpty();
+        if (rendered.isSuccess() && !hasUnsupported) {
+            warningBannerText = "";
+            warningBannerLabel.setText("");
+            warningSlot.clearChildren();
+            return;
+        }
+        final StringBuilder message = new StringBuilder();
+        if (!rendered.isSuccess()) {
+            final WtiDocFailure failure = rendered.getFailure();
+            message.append("Parse failed");
+            if (failure != null && failure.getLine() > 0) {
+                message.append(" at line ").append(failure.getLine());
+                if (failure.getColumn() > 0) {
+                    message.append(":").append(failure.getColumn());
+                }
+            }
+            if (failure != null && !failure.getMessage().isEmpty()) {
+                message.append(" - ").append(failure.getMessage());
+            }
+            message.append(". Raw text is shown below without silent edits.");
+        }
+        if (hasUnsupported) {
+            if (message.length() > 0) {
+                message.append("\n");
+            }
+            final Set<String> kinds = new LinkedHashSet<String>();
+            for (int i = 0; i < unsupported.size(); i++) {
+                kinds.add(unsupported.get(i).getKind());
+            }
+            message.append("Unsupported / marker-only nodes: ")
+                    .append(unsupported.size())
+                    .append(" (")
+                    .append(joinStrings(kinds, ", "))
+                    .append("). Shown inline as faint markers.");
+        }
+        warningBannerText = message.toString();
+        warningBannerLabel.setText(warningBannerText);
+        warningSlot.clearChildren();
+        warningSlot.add(warningBanner).growX();
+    }
+
+    private void refreshStatusMessage() {
+        final StringBuilder summary = new StringBuilder();
+        summary.append(lastEventMessage);
+        if (currentRender != null) {
+            summary.append(" | ").append(currentRender.getStatusSummary());
+        }
+        summary.append(" | Inline open: ").append(openInlineEmbedCount);
+        if (overlay.isOverlayOpen()) {
+            summary.append(" | Overlay: ").append(overlay.getCurrentEmbedLabel());
+        }
+        statusMessage = summary.toString();
+        footerStatusLabel.setText(statusMessage);
+    }
+
+    private String resolveCurrentRevision() {
+        if (currentRender != null && currentRender.getDocument() != null) {
+            return currentRender.getDocument().getRevision();
+        }
+        if (selectedEntry != null) {
+            return selectedEntry.getId();
+        }
+        return "demo";
+    }
+
+    /// Selects the next example in catalog order, wrapping from last back to first.
+    public void selectNext() {
+        if (entries.isEmpty()) {
+            return;
+        }
+        selectIndex(selectedIndex + 1);
+    }
+
+    /// Selects the previous example in catalog order, wrapping from first back to last.
+    public void selectPrevious() {
+        if (entries.isEmpty()) {
+            return;
+        }
+        selectIndex(selectedIndex - 1);
+    }
+
+    /// Collapses all open inline embeds in the currently rendered document.
+    public void collapseAll() {
+        if (currentRender == null) {
+            return;
+        }
+        currentRender.collapseAll();
+        final List<String> openAddresses = currentRender.getOpenEmbedAddresses();
+        openInlineEmbedCount = openAddresses == null ? 0 : openAddresses.size();
+        lastEventMessage = "Collapsed all inline embeds";
+        refreshStatusMessage();
+    }
+
+    @Override
+    public Actor getRootActor() {
+        return this;
+    }
+
+    @Override
+    public boolean selectExample(String exampleId) {
+        if (exampleId == null) {
+            return false;
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            if (exampleId.equals(entries.get(i).getId())) {
+                return selectIndex(i);
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public WtiExampleEntry getSelectedExample() {
+        return selectedEntry;
+    }
+
+    @Override
+    public WtiRenderedDocument getCurrentRender() {
+        return currentRender;
+    }
+
+    @Override
+    public String getDisplayedSourceText() {
+        return displayedSourceText;
+    }
+
+    @Override
+    public String getStatusMessage() {
+        return statusMessage;
+    }
+
+    @Override
+    public boolean isOverlayOpen() {
+        return overlay.isOverlayOpen();
+    }
+
+    @Override
+    public void closeOverlay() {
+        overlay.closeOverlay();
+    }
+
+    public SelectBox<WtiExampleEntry> getSelectBox() {
+        return selectBox;
+    }
+
+    public Label getSourceLabel() {
+        return sourceLabel;
+    }
+
+    public String getWarningBannerText() {
+        return warningBannerText;
+    }
+
+    public String getDialectPinText() {
+        return dialectPinLabel.getText().toString();
+    }
+
+    public String getLineEndingSummary() {
+        return lineEndingSummary;
+    }
+
+    public ScrollPane getRenderedScrollPane() {
+        return renderedScrollPane;
+    }
+
+    public ScrollPane getSourceScrollPane() {
+        return sourceScrollPane;
+    }
+
+    public WtiDemoSeparateEmbedOverlay getOverlay() {
+        return overlay;
+    }
+
+    /// Detects the exact line-ending convention present in a source string without altering it.
+    static String detectLineEndings(String text) {
+        if (text == null || text.isEmpty()) {
+            return "None";
+        }
+        boolean hasCrlf = false;
+        boolean hasLf = false;
+        boolean hasCr = false;
+        final int length = text.length();
+        for (int i = 0; i < length; i++) {
+            final char c = text.charAt(i);
+            if (c == '\r') {
+                if (i + 1 < length && text.charAt(i + 1) == '\n') {
+                    hasCrlf = true;
+                    i++;
+                } else {
+                    hasCr = true;
+                }
+            } else if (c == '\n') {
+                hasLf = true;
+            }
+        }
+        final int kinds = (hasCrlf ? 1 : 0) + (hasLf ? 1 : 0) + (hasCr ? 1 : 0);
+        if (kinds == 0) {
+            return "None";
+        }
+        if (kinds > 1) {
+            final Set<String> found = new LinkedHashSet<String>();
+            if (hasCrlf) {
+                found.add("CRLF");
+            }
+            if (hasLf) {
+                found.add("LF");
+            }
+            if (hasCr) {
+                found.add("CR");
+            }
+            return "Mixed (" + joinStrings(found, "/") + ")";
+        }
+        if (hasCrlf) {
+            return "CRLF";
+        }
+        if (hasLf) {
+            return "LF";
+        }
+        return "CR";
+    }
+
+    /// Builds a warning-banner label style reusing font/color without duplicating the panel background.
+    private static Label.LabelStyle labelStyleWithoutBackground(Label.LabelStyle base) {
+        return new Label.LabelStyle(base.font, base.fontColor);
+    }
+
+    private static String joinStrings(Set<String> values, String separator) {
+        final StringBuilder builder = new StringBuilder();
+        for (String value : values) {
+            if (builder.length() > 0) {
+                builder.append(separator);
+            }
+            builder.append(value);
+        }
+        return builder.toString();
+    }
+}

@@ -1,0 +1,11 @@
+tasks.withType(JavaExec).configureEach {
+    JavaExec exe ->
+        exe.jvmArgs "--add-opens=java.base/java.lang.invoke=ALL-UNNAMED"
+}
+
+tasks.register('runWtiLangDemo', JavaExec) {
+    group = 'Application'
+    description = 'Launch the standalone WTI-lang LibGDX demo window'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.wti.ui.demo.wtilang.jre.WtiLangDemoDesktopLauncher'
+}

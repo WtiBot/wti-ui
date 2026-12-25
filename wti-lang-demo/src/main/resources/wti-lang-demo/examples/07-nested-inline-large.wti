@@ -1,0 +1,12 @@
+++Nested inline large embeds++
+
+Open (long explanation)->{
+  This large inline body opens at the end of its section with close rules.
+  Click the opened below marker next to the label to scroll straight here.
+} right here.
+Trailing row 1 to push the expanded body downward.
+Trailing row 2 to keep the opened below marker meaningful.
+Trailing row 3 in the same section.
+Trailing row 4 in the same section.
+Trailing row 5 in the same section.
+Trailing row 6 in the same section.
