@@ -1,32 +1,21 @@
 ++Release rehearsal++
 
-This is the release handoff for our demo. The source on the left is the
-document on disk; the page on the right is what the reader sees.
+Expand (review note)<-{
+  First editable line: the rehearsal starts at nine.
+
+  Open (inner detail)<-{
+    This is a separate nested detail. It stays put when you edit the time.
+  } inside the outer note.
+}, then choose Edit Open Embed to change the rehearsal time.
 
 @alice: "quoted note: check the nested review before publishing"
 
-Open (before comma)<-{This note opens in place.}, then check that this comma
-still belongs to the surrounding sentence.
-
 ++The snippet++
 
-The fence below keeps the indentation and the Java language label.
+The source keeps the indentation. The preview shows a compact Java snippet.
 
 ``java
 public String greet(String name) {
     return "Hello, " + name;
 }
 ``
-
-++The review++
-
-Open (review note)<-{
-  First editable line: the rehearsal starts at nine.
-
-  Open (inner detail)<-{
-    This is a separate nested detail. It stays put when you edit the time.
-  } inside the outer note.
-} and the surrounding sentence stays untouched.
-
-To try a save, expand the review note and choose Edit Open Embed. Change
-"nine" to "ten", save, and compare the two panes.
