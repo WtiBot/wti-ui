@@ -1,0 +1,23 @@
+++Combined WTI-lang showcase++
+
+This note combines *bold* and _italic_ and ~underlined~ with +bigger+ and -smaller- plus `inline code`.
+
+Key behaviors shown here:
+ * indented unordered bullet
+ ** nested bullet level two
+ # ordered bullet rendered with the same glyph
+
+See [architecture notes](arch-overview) or visit https://example.org/wti-lang for host link events.
+
+Try a (quick note)<-{
+  Opens directly underneath this row.
+} and a (deep dive)->{
+  Opens at the end of this section with close rules and an opened below marker.
+} in the same paragraph.
+Trailing line 1 so the large embed opens further down.
+Trailing line 2 to exercise jumpTo scrolling.
+Trailing line 3 to keep the section tall.
+
+Open [linked page]->{
+  Separate page embed routed through separateEmbedOpened on the host listener.
+} and notice @someone renders as an unsupported reference marker in order.

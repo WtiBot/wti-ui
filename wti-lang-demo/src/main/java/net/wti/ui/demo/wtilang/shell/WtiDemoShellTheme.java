@@ -1,0 +1,277 @@
+package net.wti.ui.demo.wtilang.shell;
+
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.scenes.scene2d.ui.Label.LabelStyle;
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane.ScrollPaneStyle;
+import com.badlogic.gdx.scenes.scene2d.ui.SelectBox.SelectBoxStyle;
+import com.badlogic.gdx.scenes.scene2d.ui.Skin;
+import com.badlogic.gdx.scenes.scene2d.ui.TextButton.TextButtonStyle;
+import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
+import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
+import com.badlogic.gdx.utils.Disposable;
+import net.wti.gdx.theme.raeleus.sgx.GdxThemeSgx;
+import net.wti.ui.components.wti.view.WtiDocStyle;
+import net.wti.ui.demo.wtilang.renderer.WtiDemoDocStyleFactory;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/// Visual styles, surface drawables, and owned GPU texture lifecycle for the standalone
+/// WTI-lang split demo shell.
+///
+/// Production desktop runs build an instance via {@link #fromSgx(GdxThemeSgx)} using the
+/// existing SGX bitmap fonts and controls paired with a high-contrast light paper card for
+/// rendered documents. Headless Spock specifications construct instances directly with
+/// non-GL stub styles and an empty disposable list.
+public final class WtiDemoShellTheme implements Disposable {
+
+    private final LabelStyle ui;
+    private final LabelStyle muted;
+    private final LabelStyle badgeWorks;
+    private final LabelStyle badgePartial;
+    private final LabelStyle badgeUnsupported;
+    private final LabelStyle source;
+    private final LabelStyle heading;
+    private final LabelStyle status;
+    private final LabelStyle warning;
+    private final SelectBoxStyle selectBox;
+    private final ScrollPaneStyle scrollPane;
+    private final TextButtonStyle button;
+    private final Drawable panel;
+    private final Drawable bar;
+    private final Drawable paper;
+    private final Drawable divider;
+    private final Drawable overlayBackdrop;
+    private final WtiDocStyle docStyle;
+    private final List<Disposable> ownedDisposables;
+
+    /// Constructs a theme from caller-provided styles without allocating any GL resources.
+    public WtiDemoShellTheme(
+            LabelStyle ui,
+            LabelStyle muted,
+            LabelStyle badgeWorks,
+            LabelStyle badgePartial,
+            LabelStyle badgeUnsupported,
+            LabelStyle source,
+            LabelStyle heading,
+            LabelStyle status,
+            LabelStyle warning,
+            SelectBoxStyle selectBox,
+            ScrollPaneStyle scrollPane,
+            TextButtonStyle button,
+            Drawable panel,
+            Drawable bar,
+            Drawable paper,
+            Drawable divider,
+            Drawable overlayBackdrop,
+            WtiDocStyle docStyle,
+            List<Disposable> ownedDisposables) {
+        this.ui = requireNonNull(ui, "ui");
+        this.muted = requireNonNull(muted, "muted");
+        this.badgeWorks = requireNonNull(badgeWorks, "badgeWorks");
+        this.badgePartial = requireNonNull(badgePartial, "badgePartial");
+        this.badgeUnsupported = requireNonNull(badgeUnsupported, "badgeUnsupported");
+        this.source = requireNonNull(source, "source");
+        this.heading = requireNonNull(heading, "heading");
+        this.status = requireNonNull(status, "status");
+        this.warning = requireNonNull(warning, "warning");
+        this.selectBox = requireNonNull(selectBox, "selectBox");
+        this.scrollPane = requireNonNull(scrollPane, "scrollPane");
+        this.button = requireNonNull(button, "button");
+        this.panel = panel;
+        this.bar = bar;
+        this.paper = paper;
+        this.divider = divider;
+        this.overlayBackdrop = overlayBackdrop;
+        this.docStyle = requireNonNull(docStyle, "docStyle");
+        if (ownedDisposables == null || ownedDisposables.isEmpty()) {
+            this.ownedDisposables = Collections.emptyList();
+        } else {
+            this.ownedDisposables = new ArrayList<Disposable>(ownedDisposables);
+        }
+    }
+
+    /// Builds a desktop theme from an initialized {@link GdxThemeSgx} skin.
+    ///
+    /// Chrome surfaces match SGX's dark slate controls, while rendered documents sit on a
+    /// light paper card so {@link net.wti.ui.components.wti.view.WtiDocPage}'s ink tints
+    /// remain crisp and legible.
+    public static WtiDemoShellTheme fromSgx(GdxThemeSgx sgx) {
+        requireNonNull(sgx, "sgx");
+        final Skin skin = sgx.getSkin();
+
+        final BitmapFont mediumFont = skin.getFont("medium");
+        final BitmapFont smallFont = skin.getFont("small");
+        final BitmapFont bodyFont = skin.getFont("font");
+
+        final Pixmap whitePixmap = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
+        whitePixmap.setColor(Color.WHITE);
+        whitePixmap.fill();
+        final Texture whiteTexture = new Texture(whitePixmap);
+        whitePixmap.dispose();
+        final TextureRegionDrawable white = new TextureRegionDrawable(new TextureRegion(whiteTexture));
+
+        final List<Disposable> disposables = new ArrayList<Disposable>(1);
+        disposables.add(whiteTexture);
+
+        // Dark slate chrome tuned for SGX controls and light-on-dark source text.
+        final Drawable barDrawable = white.tint(new Color(0.11f, 0.14f, 0.18f, 1f));
+        final Drawable panelDrawable = white.tint(new Color(0.14f, 0.17f, 0.22f, 1f));
+        final Drawable dividerDrawable = white.tint(new Color(0.24f, 0.29f, 0.37f, 1f));
+        final Drawable paperDrawable = white.tint(new Color(0.97f, 0.96f, 0.94f, 1f));
+        final Drawable backdropDrawable = white.tint(new Color(0.05f, 0.07f, 0.10f, 0.62f));
+
+        final Drawable badgeWorksBg = white.tint(new Color(0.14f, 0.37f, 0.24f, 1f));
+        final Drawable badgePartialBg = white.tint(new Color(0.50f, 0.33f, 0.10f, 1f));
+        final Drawable badgeUnsupportedBg = white.tint(new Color(0.49f, 0.17f, 0.17f, 1f));
+        final Drawable warningBg = white.tint(new Color(0.32f, 0.22f, 0.11f, 1f));
+
+        final LabelStyle uiStyle = new LabelStyle(smallFont, new Color(0.84f, 0.89f, 0.96f, 1f));
+        final LabelStyle mutedStyle = new LabelStyle(smallFont, new Color(0.60f, 0.68f, 0.78f, 1f));
+        final LabelStyle headingStyle = new LabelStyle(mediumFont, new Color(0.94f, 0.96f, 0.99f, 1f));
+        final LabelStyle statusStyle = new LabelStyle(smallFont, new Color(0.75f, 0.84f, 0.96f, 1f));
+        final LabelStyle sourceStyle = new LabelStyle(smallFont, new Color(0.91f, 0.94f, 0.98f, 1f));
+
+        final LabelStyle badgeWorksStyle = new LabelStyle(smallFont, new Color(0.86f, 0.98f, 0.90f, 1f));
+        badgeWorksStyle.background = badgeWorksBg;
+        final LabelStyle badgePartialStyle = new LabelStyle(smallFont, new Color(1.00f, 0.93f, 0.76f, 1f));
+        badgePartialStyle.background = badgePartialBg;
+        final LabelStyle badgeUnsupportedStyle = new LabelStyle(smallFont, new Color(1.00f, 0.86f, 0.86f, 1f));
+        badgeUnsupportedStyle.background = badgeUnsupportedBg;
+
+        final LabelStyle warningStyle = new LabelStyle(smallFont, new Color(1.00f, 0.89f, 0.68f, 1f));
+        warningStyle.background = warningBg;
+
+        final SelectBoxStyle selectBoxStyle = new SelectBoxStyle(
+                skin.get("default", SelectBoxStyle.class));
+        // Use the background-free ScrollPane style so our explicit surface colors remain visible.
+        final ScrollPaneStyle scrollPaneStyle = new ScrollPaneStyle(
+                skin.get("no-bg", ScrollPaneStyle.class));
+        final TextButtonStyle buttonStyle = new TextButtonStyle(
+                skin.get("small", TextButtonStyle.class));
+
+        final WtiDocStyle docStyle = WtiDemoDocStyleFactory.create(
+                new LabelStyle(bodyFont, Color.WHITE),
+                mediumFont,
+                white.tint(new Color(0.68f, 0.70f, 0.74f, 1f)),
+                1.5f);
+
+        return new WtiDemoShellTheme(
+                uiStyle,
+                mutedStyle,
+                badgeWorksStyle,
+                badgePartialStyle,
+                badgeUnsupportedStyle,
+                sourceStyle,
+                headingStyle,
+                statusStyle,
+                warningStyle,
+                selectBoxStyle,
+                scrollPaneStyle,
+                buttonStyle,
+                panelDrawable,
+                barDrawable,
+                paperDrawable,
+                dividerDrawable,
+                backdropDrawable,
+                docStyle,
+                disposables);
+    }
+
+    public LabelStyle getUi() {
+        return ui;
+    }
+
+    public LabelStyle getMuted() {
+        return muted;
+    }
+
+    public LabelStyle getBadgeWorks() {
+        return badgeWorks;
+    }
+
+    public LabelStyle getBadgePartial() {
+        return badgePartial;
+    }
+
+    public LabelStyle getBadgeUnsupported() {
+        return badgeUnsupported;
+    }
+
+    public LabelStyle getSource() {
+        return source;
+    }
+
+    public LabelStyle getHeading() {
+        return heading;
+    }
+
+    public LabelStyle getStatus() {
+        return status;
+    }
+
+    public LabelStyle getWarning() {
+        return warning;
+    }
+
+    public SelectBoxStyle getSelectBox() {
+        return selectBox;
+    }
+
+    public ScrollPaneStyle getScrollPane() {
+        return scrollPane;
+    }
+
+    public TextButtonStyle getButton() {
+        return button;
+    }
+
+    public Drawable getPanel() {
+        return panel;
+    }
+
+    public Drawable getBar() {
+        return bar;
+    }
+
+    public Drawable getPaper() {
+        return paper;
+    }
+
+    public Drawable getDivider() {
+        return divider;
+    }
+
+    public Drawable getOverlayBackdrop() {
+        return overlayBackdrop;
+    }
+
+    public WtiDocStyle getDocStyle() {
+        return docStyle;
+    }
+
+    /// Disposes any GPU resources created by {@link #fromSgx(GdxThemeSgx)}. Safe to call more
+    /// than once and a no-op when no owned resources were supplied.
+    @Override
+    public void dispose() {
+        for (int i = 0; i < ownedDisposables.size(); i++) {
+            final Disposable disposable = ownedDisposables.get(i);
+            if (disposable != null) {
+                disposable.dispose();
+            }
+        }
+        ownedDisposables.clear();
+    }
+
+    private static <T> T requireNonNull(T value, String name) {
+        if (value == null) {
+            throw new IllegalArgumentException(name + " must not be null");
+        }
+        return value;
+    }
+}

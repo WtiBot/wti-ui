@@ -1,0 +1,9 @@
+++Nested inline small embeds++
+
+Open (quick note)<-{
+  Opens directly below its row without close rules while it has no open child.
+
+  Open (deeper note)<-{
+    While this inner body is open, the outer body gains close rules above and below.
+  } inside the outer note.
+} and text continues after it.

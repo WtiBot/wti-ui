@@ -1,0 +1,9 @@
+++Plain text and sections++
+
+This first example uses plain body prose under a heading, split across multiple sections.
+A single newline keeps rows inside the same section.
+
+A blank line starts a new section, which WtiDocPage separates with sectionGap.
+Wti.jjt accepts LF, CR, and CRLF line endings via its NEWLINE token.
+
+The catalog loads exact UTF-8 resource bytes without normalizing line endings.
