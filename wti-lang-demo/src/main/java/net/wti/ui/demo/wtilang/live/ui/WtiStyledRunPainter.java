@@ -47,21 +47,27 @@ final class WtiStyledRunPainter {
             return;
         }
 
-        // 1. Background pills for code spans first.
-        if (theme.getCodePillBg() != null) {
-            batch.setColor(1f, 1f, 1f, parentAlpha);
-            for (int i = 0; i < localStyles.size(); i++) {
-                final InlineStyleSpan s = localStyles.get(i);
-                if (s.getKind() != InlineStyleSpan.Kind.CODE) {
-                    continue;
-                }
-                final int rs = Math.max(lineStartRel, s.getStartOffset() - blockSourceStart);
-                final int re = Math.min(lineEndRel, s.getEndOffset() - blockSourceStart);
-                if (re > rs) {
-                    final float x0 = baseX + measurer.measure(lineStartRel, rs);
-                    final float x1 = baseX + measurer.measure(lineStartRel, re);
-                    theme.getCodePillBg().draw(batch, x0 - 1f, drawY - lineHeight + 2f, Math.max(2f, x1 - x0 + 2f), lineHeight - 2f);
-                }
+        // 1. Background pills for code spans and cited quotes first.
+        batch.setColor(1f, 1f, 1f, parentAlpha);
+        for (int i = 0; i < localStyles.size(); i++) {
+            final InlineStyleSpan s = localStyles.get(i);
+            final com.badlogic.gdx.scenes.scene2d.utils.Drawable pill;
+            if (s.getKind() == InlineStyleSpan.Kind.CODE) {
+                pill = theme.getCodePillBg();
+            } else if (s.getKind() == InlineStyleSpan.Kind.CITATION_QUOTE) {
+                pill = theme.getCitationQuoteBg();
+            } else {
+                continue;
+            }
+            if (pill == null) {
+                continue;
+            }
+            final int rs = Math.max(lineStartRel, s.getStartOffset() - blockSourceStart);
+            final int re = Math.min(lineEndRel, s.getEndOffset() - blockSourceStart);
+            if (re > rs) {
+                final float x0 = baseX + measurer.measure(lineStartRel, rs);
+                final float x1 = baseX + measurer.measure(lineStartRel, re);
+                pill.draw(batch, x0 - 1f, drawY - lineHeight + 2f, Math.max(2f, x1 - x0 + 2f), lineHeight - 2f);
             }
         }
 
@@ -151,6 +157,7 @@ final class WtiStyledRunPainter {
             case LINK:
                 return 4;
             case REFERENCE:
+            case CITATION_QUOTE:
                 return 3;
             case FORMAT_MARK:
                 return 2;
@@ -174,6 +181,8 @@ final class WtiStyledRunPainter {
                 return theme.getCodeInk();
             case REFERENCE:
                 return theme.getReferenceInk();
+            case CITATION_QUOTE:
+                return theme.getCitationQuoteInk();
             case HEADING:
                 return theme.getHeadingInk();
             case FORMAT_MARK:

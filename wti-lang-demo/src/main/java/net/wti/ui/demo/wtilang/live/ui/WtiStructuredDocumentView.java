@@ -12,6 +12,10 @@ import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationHelper;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationIntentSnapshot;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationProvider;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.DocumentSnapshot;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.LinkIntentSnapshot;
 import net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant;
@@ -38,6 +42,10 @@ public final class WtiStructuredDocumentView extends Table {
         void onSourceChanged(String source, String statusMessage);
     }
 
+    public interface CitationJumpListener {
+        void onJumpToCitationSource(WtiCitationStatement statement, int sliceStart, int sliceEnd);
+    }
+
     private final WtiEditorWorkspaceHost workspaceHost;
     private final ToolbarMode toolbarMode;
     private final WtiLiveEditorSession session;
@@ -46,7 +54,10 @@ public final class WtiStructuredDocumentView extends Table {
     private final HostListener hostListener;
     private final WtiStructuredFlowContainer rootFlow;
     private final WtiLinkEditorPopup linkPopup;
+    private final WtiCitationPopup citationPopup;
+    private final WtiCitationResizerPopup citationResizerPopup;
     private final WtiEditorContextMenu contextMenu;
+    private CitationJumpListener citationJumpListener;
     private final WtiFindReplaceBar findReplaceBar;
     private final WtiSectionBreadcrumbBar breadcrumbBar;
     private final Table toolbarSlot;
@@ -163,6 +174,25 @@ public final class WtiStructuredDocumentView extends Table {
                 focusCaretBlock();
             }
         });
+        this.citationPopup = new WtiCitationPopup(session, theme, new Runnable() {
+            @Override
+            public void run() {
+                focusCaretBlock();
+            }
+        });
+        this.citationResizerPopup = new WtiCitationResizerPopup(session, theme, new WtiCitationResizerPopup.Callbacks() {
+            @Override
+            public void onJumpToSource(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+                if (citationJumpListener != null && statement != null) {
+                    citationJumpListener.onJumpToCitationSource(statement, sliceStart, sliceEnd);
+                }
+            }
+
+            @Override
+            public void onReturnFocusToEditor() {
+                focusCaretBlock();
+            }
+        });
         this.contextMenu = new WtiEditorContextMenu(
                 session,
                 theme,
@@ -190,6 +220,22 @@ public final class WtiStructuredDocumentView extends Table {
                         focusCaretBlock();
                     }
                 });
+        this.contextMenu.setOnJumpToCitationSource(new Runnable() {
+            @Override
+            public void run() {
+                final WtiCitationHelper.CitationNodeInfo info = session.getCitationAtCaret();
+                if (info == null || !info.hasLink() || citationJumpListener == null) {
+                    return;
+                }
+                final WtiCitationStatement stmt = session.getCitationProvider().resolveByTarget(info.getLinkTarget());
+                if (stmt == null) {
+                    return;
+                }
+                final WtiCitationHelper.InitialSlice slice =
+                        WtiCitationHelper.resolveInitialSlice(stmt, info.getLinkTarget(), info.getQuoteText());
+                citationJumpListener.onJumpToCitationSource(stmt, slice.start, slice.end);
+            }
+        });
         this.findReplaceBar = new WtiFindReplaceBar(session, theme, new Runnable() {
             @Override
             public void run() {
@@ -249,6 +295,13 @@ public final class WtiStructuredDocumentView extends Table {
                 focusCaretBlock();
             }
         });
+        final TextButton citeButton = makeToolbarButton("@", new Runnable() {
+            @Override
+            public void run() {
+                session.typeChar('@');
+                focusCaretBlock();
+            }
+        });
 
         this.savedBadgeLabel = new Label(" Saved ", theme.getSavedBadgeStyle());
         this.savedBadgeLabel.setAlignment(Align.center);
@@ -286,7 +339,8 @@ public final class WtiStructuredDocumentView extends Table {
         toolbarContent.add(boldButton).padRight(3f);
         toolbarContent.add(italicButton).padRight(3f);
         toolbarContent.add(codeButton).padRight(3f);
-        toolbarContent.add(linkButton).padRight(10f);
+        toolbarContent.add(linkButton).padRight(3f);
+        toolbarContent.add(citeButton).padRight(10f);
         toolbarContent.add(statusLabel).growX().minWidth(60f).left();
         toolbarContent.add(diagLabel).right().padLeft(6f);
 
@@ -331,6 +385,22 @@ public final class WtiStructuredDocumentView extends Table {
         return linkPopup;
     }
 
+    public WtiCitationPopup getCitationPopup() {
+        return citationPopup;
+    }
+
+    public WtiCitationResizerPopup getCitationResizerPopup() {
+        return citationResizerPopup;
+    }
+
+    public void setCitationProvider(WtiCitationProvider provider) {
+        session.setCitationProvider(provider);
+    }
+
+    public void setCitationJumpListener(CitationJumpListener citationJumpListener) {
+        this.citationJumpListener = citationJumpListener;
+    }
+
     public WtiEditorContextMenu getContextMenu() {
         return contextMenu;
     }
@@ -364,6 +434,8 @@ public final class WtiStructuredDocumentView extends Table {
         if (!active) {
             findReplaceBar.closeBar();
             linkPopup.setVisible(false);
+            citationPopup.setVisible(false);
+            citationResizerPopup.setVisible(false);
             contextMenu.hideMenu(false);
         }
         refreshToolbarVisibility();
@@ -387,6 +459,8 @@ public final class WtiStructuredDocumentView extends Table {
             return true;
         }
         return linkPopup.containsActor(actor)
+                || citationPopup.containsActor(actor)
+                || citationResizerPopup.containsActor(actor)
                 || contextMenu.containsActor(actor)
                 || findReplaceBar.containsActor(actor)
                 || rootFlow.containsInlineRenameActor(actor);
@@ -464,6 +538,8 @@ public final class WtiStructuredDocumentView extends Table {
         final Stage oldStage = getStage();
         if (oldStage != null && oldStage != stage) {
             linkPopup.remove();
+            citationPopup.remove();
+            citationResizerPopup.remove();
             contextMenu.remove();
             workspaceHost.unregisterView(this);
         }
@@ -471,6 +547,12 @@ public final class WtiStructuredDocumentView extends Table {
         if (stage != null) {
             if (linkPopup.getStage() != stage) {
                 stage.addActor(linkPopup);
+            }
+            if (citationPopup.getStage() != stage) {
+                stage.addActor(citationPopup);
+            }
+            if (citationResizerPopup.getStage() != stage) {
+                stage.addActor(citationResizerPopup);
             }
             if (contextMenu.getStage() != stage) {
                 stage.addActor(contextMenu);
@@ -487,7 +569,9 @@ public final class WtiStructuredDocumentView extends Table {
 
         final boolean structureChanged = snapshot.getStructureEpoch() != lastStructureEpoch;
         lastStructureEpoch = snapshot.getStructureEpoch();
-        if (structureChanged && panelActive && !session.isPopoverEngaged()) {
+        final boolean citationFocusActive = snapshot.getCitationIntent() != null
+                && snapshot.getCitationIntent().isPopupFocused();
+        if (structureChanged && panelActive && !session.isPopoverEngaged() && !citationFocusActive) {
             focusCaretBlock();
         }
 
@@ -526,8 +610,11 @@ public final class WtiStructuredDocumentView extends Table {
         }
         if (panelActive) {
             refreshPopup(snapshot);
+            refreshCitationPopups(snapshot);
         } else {
             linkPopup.setVisible(false);
+            citationPopup.setVisible(false);
+            citationResizerPopup.setVisible(false);
         }
 
         final String src = snapshot.getSource();
@@ -594,5 +681,40 @@ public final class WtiStructuredDocumentView extends Table {
         }
         final WtiFlowTextBlock.StageAnchor anchor = block.getStageAnchorForSourceOffset(intent.getNodeStart());
         linkPopup.updateIntent(intent, anchor);
+    }
+
+    private void refreshCitationPopups(DocumentSnapshot snapshot) {
+        if (snapshot == null) {
+            citationPopup.setVisible(false);
+            citationResizerPopup.setVisible(false);
+            return;
+        }
+        final WtiCitationIntentSnapshot cite = snapshot.getCitationIntent();
+        if (cite == null) {
+            citationPopup.setVisible(false);
+            citationResizerPopup.setVisible(false);
+            return;
+        }
+        final Stage stage = getStage();
+        final WtiFlowTextBlock block = rootFlow.findTextBlockForOffset(cite.getTriggerStart());
+        if (block == null) {
+            citationPopup.setVisible(false);
+            citationResizerPopup.setVisible(false);
+            return;
+        }
+        final WtiFlowTextBlock.StageAnchor anchor = block.getStageAnchorForSourceOffset(cite.getTriggerStart());
+        if (cite.getMode() == WtiCitationIntentSnapshot.Mode.RESIZE_CHUNK) {
+            citationPopup.setVisible(false);
+            if (stage != null && citationResizerPopup.getStage() != stage) {
+                stage.addActor(citationResizerPopup);
+            }
+            citationResizerPopup.updateIntent(cite, anchor);
+        } else {
+            citationResizerPopup.setVisible(false);
+            if (stage != null && citationPopup.getStage() != stage) {
+                stage.addActor(citationPopup);
+            }
+            citationPopup.updateIntent(cite, anchor);
+        }
     }
 }

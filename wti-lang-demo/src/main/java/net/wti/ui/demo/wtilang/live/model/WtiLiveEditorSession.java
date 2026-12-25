@@ -109,6 +109,7 @@ public final class WtiLiveEditorSession {
     private final List<Listener> listeners = new ArrayList<Listener>();
 
     private WtiLinkTargetProvider targetProvider;
+    private WtiCitationProvider citationProvider = new InMemoryWtiCitationProvider();
     private WtiSaveTarget defaultSaveTarget;
     private String documentId = "";
     private String source = "";
@@ -146,6 +147,23 @@ public final class WtiLiveEditorSession {
     private int inlineSelectedIndex;
     private List<WtiLinkSuggestion> latestSuggestions = Collections.emptyList();
 
+    // Citation workflow intent state (`@person` -> statement search -> interactive chunk resizer)
+    private WtiCitationIntentSnapshot.Mode citationMode;
+    private int citeTriggerStart = -1;
+    private int citeTriggerEnd = -1;
+    private String citeAuthorHandle = "";
+    private String citeQueryText = "";
+    private List<WtiCitationProvider.PersonSummary> citeAuthors = Collections.emptyList();
+    private List<WtiCitationProvider.StatementMatch> citeMatches = Collections.emptyList();
+    private int citeSelectedIndex;
+    private boolean citePopupFocused;
+    private String citeSourceLabel = "";
+    private WtiCitationStatement citeStatement;
+    private int citeSliceStart;
+    private int citeSliceEnd;
+    private boolean citeRematched;
+    private String citeUnavailableReason = "";
+
     private DocumentSnapshot currentSnapshot;
 
     public WtiLiveEditorSession(WtiLinkTargetProvider targetProvider) {
@@ -155,6 +173,14 @@ public final class WtiLiveEditorSession {
 
     public void setTargetProvider(WtiLinkTargetProvider targetProvider) {
         this.targetProvider = targetProvider;
+    }
+
+    public WtiCitationProvider getCitationProvider() {
+        return citationProvider;
+    }
+
+    public void setCitationProvider(WtiCitationProvider citationProvider) {
+        this.citationProvider = citationProvider == null ? new InMemoryWtiCitationProvider() : citationProvider;
     }
 
     public void setDefaultSaveTarget(WtiSaveTarget saveTarget) {
@@ -172,6 +198,7 @@ public final class WtiLiveEditorSession {
         this.readOnly = readOnly;
         if (readOnly) {
             clearLinkIntent();
+            clearCitationIntent();
         }
         statusMessage = readOnly ? "Read-only (Ctrl+Shift+R to edit)" : "Editing enabled";
         publish();
@@ -345,6 +372,7 @@ public final class WtiLiveEditorSession {
         this.caretOffset = 0;
         this.selectionAnchor = 0;
         clearLinkIntent();
+        clearCitationIntent();
         reindexEmbedsFresh();
         this.statusMessage = "Loaded " + this.documentId + " (" + this.source.length() + " chars)";
         bumpStructureAndPublish();
@@ -364,6 +392,9 @@ public final class WtiLiveEditorSession {
         syncFocusStackWithCaret();
         if (linkIntentMode != null && (safe < intentNodeStart || safe > intentNodeEnd + 8)) {
             clearLinkIntent();
+        }
+        if (citationMode != null && (safe < citeTriggerStart || safe > citeTriggerEnd)) {
+            clearCitationIntent();
         }
         publish();
     }
@@ -794,6 +825,9 @@ public final class WtiLiveEditorSession {
         if (oldIntentLabelStart >= 0 && linkIntentMode != null) {
             clearLinkIntent();
         }
+        if (linkIntentMode == null && citationMode != WtiCitationIntentSnapshot.Mode.RESIZE_CHUNK) {
+            refreshCitationTrigger();
+        }
     }
 
     private boolean isAllowedArrowContinuationChar(char ch) {
@@ -977,6 +1011,8 @@ public final class WtiLiveEditorSession {
                     publish();
                 }
             }
+        } else if (linkIntentMode == null) {
+            refreshCitationTrigger();
         }
     }
 
@@ -1047,8 +1083,29 @@ public final class WtiLiveEditorSession {
                 selStart + text.length(),
                 WtiLiveUndoStack.EditKind.STRUCTURAL,
                 true);
-        statusMessage = "Pasted " + text.length() + " chars";
+        if (activeEmbedId() > 0 && hasMoreClosingBraces(text)) {
+            statusMessage = "Pasted " + text.length()
+                    + " chars (unbalanced '}' — Ctrl+Z then Right-click -> Paste Escaping Braces if unintended)";
+        } else {
+            statusMessage = "Pasted " + text.length() + " chars";
+        }
         publish();
+    }
+
+    private static boolean hasMoreClosingBraces(String text) {
+        int balance = 0;
+        for (int i = 0; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (c == '{') {
+                balance++;
+            } else if (c == '}') {
+                balance--;
+                if (balance < 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public static boolean isSingleUrl(String text) {
@@ -1225,10 +1282,14 @@ public final class WtiLiveEditorSession {
         }
     }
 
-    /// Esc dismisses popover first; otherwise exits the active Section Editor cleanly.
+    /// Esc dismisses popover or citation overlay first; otherwise exits the active Section Editor cleanly.
     public boolean escape() {
         if (linkIntentMode != null) {
             dismissLinkPopover();
+            return true;
+        }
+        if (citationMode != null) {
+            dismissCitationIntent();
             return true;
         }
         final long activeId = activeEmbedId();
@@ -1237,6 +1298,354 @@ public final class WtiLiveEditorSession {
             return true;
         }
         return false;
+    }
+
+    // ---- live @citation workflow (delegates parsing/math to WtiCitationHelper) ----
+
+    public boolean isCitationPickerActive() {
+        return citationMode == WtiCitationIntentSnapshot.Mode.PERSON_PICK
+                || citationMode == WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH;
+    }
+
+    public boolean isCitationResizerActive() {
+        return citationMode == WtiCitationIntentSnapshot.Mode.RESIZE_CHUNK;
+    }
+
+    public WtiCitationHelper.CitationNodeInfo getCitationAtCaret() {
+        return WtiCitationHelper.findReferenceAtCaret(parseResult, caretOffset);
+    }
+
+    public boolean stepCitationSuggestion(int delta) {
+        if (citationMode == WtiCitationIntentSnapshot.Mode.PERSON_PICK && !citeAuthors.isEmpty()) {
+            citeSelectedIndex = (citeSelectedIndex + delta + citeAuthors.size()) % citeAuthors.size();
+            publish();
+            return true;
+        }
+        if (citationMode == WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH && !citeMatches.isEmpty()) {
+            citeSelectedIndex = (citeSelectedIndex + delta + citeMatches.size()) % citeMatches.size();
+            publish();
+            return true;
+        }
+        return false;
+    }
+
+    public boolean commitCitationSelection() {
+        if (citationMode == WtiCitationIntentSnapshot.Mode.PERSON_PICK && !citeAuthors.isEmpty()) {
+            return selectCitationAuthor(citeSelectedIndex);
+        }
+        if (citationMode == WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH && !citeMatches.isEmpty()) {
+            return commitCitationMatch(citeSelectedIndex);
+        }
+        return false;
+    }
+
+    public boolean selectCitationAuthor(int index) {
+        if (!guardWritable() || citationMode != WtiCitationIntentSnapshot.Mode.PERSON_PICK
+                || citeAuthors.isEmpty()) {
+            return false;
+        }
+        final int idx = Math.max(0, Math.min(index, citeAuthors.size() - 1));
+        final WtiCitationProvider.PersonSummary person = citeAuthors.get(idx);
+        final String replacement = "@" + person.getHandle() + ": ";
+        final int start = Math.max(0, Math.min(citeTriggerStart, source.length()));
+        final int end = Math.max(start, Math.min(citeTriggerEnd, source.length()));
+        applyEdit(
+                new TextEdit(start, end, replacement),
+                start + replacement.length(),
+                WtiLiveUndoStack.EditKind.STRUCTURAL,
+                false);
+        openStatementSearch(start, start + replacement.length(), person.getHandle(), "", false);
+        statusMessage = "Cite @" + person.getHandle() + " — type words to filter statements";
+        publish();
+        return true;
+    }
+
+    public boolean commitCitationMatch(int index) {
+        if (!guardWritable() || citationMode != WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH
+                || citeMatches.isEmpty()) {
+            return false;
+        }
+        final int idx = Math.max(0, Math.min(index, citeMatches.size() - 1));
+        final WtiCitationProvider.StatementMatch match = citeMatches.get(idx);
+        final WtiCitationStatement stmt = match.getStatement();
+        final int s = Math.max(0, Math.min(match.getSuggestedStart(), stmt.getFullText().length()));
+        final int e = Math.max(s, Math.min(match.getSuggestedEnd(), stmt.getFullText().length()));
+        final int start = Math.max(0, Math.min(citeTriggerStart, source.length()));
+        final int end = Math.max(start, Math.min(citeTriggerEnd, source.length()));
+        final boolean insideEmbed = WtiParserContextHelper.findEnclosingEmbedForBody(parseResult, start) != null;
+        final String formatted = WtiCitationHelper.formatCitation(
+                stmt.getAuthorHandle(),
+                stmt.getSourceLabel(),
+                stmt.buildTarget(s, e),
+                stmt.getFullText().substring(s, e),
+                insideEmbed);
+        applyEdit(
+                new TextEdit(start, end, formatted),
+                start + formatted.length(),
+                WtiLiveUndoStack.EditKind.STRUCTURAL,
+                true);
+        openResizeChunk(start, start + formatted.length(), stmt.getAuthorHandle(),
+                stmt.getSourceLabel(), stmt, s, e, false, "");
+        statusMessage = "Inserted @" + stmt.getAuthorHandle() + " citation — resize chunk or Enter when done";
+        publish();
+        return true;
+    }
+
+    public boolean engageCitationSearchFocus() {
+        if (citationMode != WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH) {
+            return false;
+        }
+        citePopupFocused = true;
+        publish();
+        return true;
+    }
+
+    public void updateCitationSearchQuery(String query) {
+        if (citationMode != WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH) {
+            return;
+        }
+        citeQueryText = query == null ? "" : query;
+        citeMatches = citationProvider == null
+                ? Collections.<WtiCitationProvider.StatementMatch>emptyList()
+                : citationProvider.searchStatements(citeAuthorHandle, citeQueryText);
+        citeSelectedIndex = 0;
+        publish();
+    }
+
+    /// Context-aware `Ctrl+Space` / menu action: advances active citation picker, opens chunk
+    /// resizer on an existing qualified citation, or starts statement search on a plain `@mention`.
+    public boolean engageCitationAtCaret() {
+        if (citationMode == WtiCitationIntentSnapshot.Mode.PERSON_PICK && !citeAuthors.isEmpty()) {
+            final boolean ok = selectCitationAuthor(citeSelectedIndex);
+            if (ok) {
+                citePopupFocused = true;
+                publish();
+            }
+            return ok;
+        }
+        if (citationMode == WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH) {
+            citePopupFocused = true;
+            publish();
+            return true;
+        }
+        final WtiCitationHelper.CitationNodeInfo info = WtiCitationHelper.findReferenceAtCaret(parseResult, caretOffset);
+        if (info == null) {
+            return false;
+        }
+        if (info.hasLink() || info.hasQuote()) {
+            WtiCitationStatement resolved = info.hasLink()
+                    ? citationProvider.resolveByTarget(info.getLinkTarget())
+                    : null;
+            if (resolved == null && info.hasQuote()) {
+                final List<WtiCitationProvider.StatementMatch> candidates =
+                        citationProvider.searchStatements(info.getAuthorHandle(), info.getQuoteText());
+                if (!candidates.isEmpty()) {
+                    resolved = candidates.get(0).getStatement();
+                }
+            }
+            if (resolved == null) {
+                openResizeChunk(
+                        info.getNodeStart(),
+                        info.getNodeEnd(),
+                        info.getAuthorHandle(),
+                        info.getLinkLabel(),
+                        null,
+                        0,
+                        0,
+                        false,
+                        "Original statement unavailable — citation pin preserved");
+                statusMessage = "Cited source unavailable";
+                publish();
+                return true;
+            }
+            final WtiCitationHelper.InitialSlice initial =
+                    WtiCitationHelper.resolveInitialSlice(resolved, info.getLinkTarget(), info.getQuoteText());
+            final String label = info.getLinkLabel().isEmpty() ? resolved.getSourceLabel() : info.getLinkLabel();
+            openResizeChunk(
+                    info.getNodeStart(),
+                    info.getNodeEnd(),
+                    resolved.getAuthorHandle(),
+                    label,
+                    resolved,
+                    initial.start,
+                    initial.end,
+                    initial.rematchedAfterEdit,
+                    "");
+            statusMessage = "Resizing @" + resolved.getAuthorHandle() + " citation";
+            publish();
+            return true;
+        }
+        // Plain `@alice` mention -> promote to statement search.
+        if (!guardWritable()) {
+            return false;
+        }
+        final String replacement = "@" + info.getAuthorHandle() + ": ";
+        applyEdit(
+                new TextEdit(info.getNodeStart(), info.getNodeEnd(), replacement),
+                info.getNodeStart() + replacement.length(),
+                WtiLiveUndoStack.EditKind.STRUCTURAL,
+                false);
+        openStatementSearch(info.getNodeStart(), info.getNodeStart() + replacement.length(),
+                info.getAuthorHandle(), "", true);
+        statusMessage = "Cite @" + info.getAuthorHandle() + " — search statements";
+        publish();
+        return true;
+    }
+
+    public boolean resizeActiveCitation(int newSliceStart, int newSliceEnd, boolean structuralUndo) {
+        if (!guardWritable()
+                || citationMode != WtiCitationIntentSnapshot.Mode.RESIZE_CHUNK
+                || citeStatement == null) {
+            return false;
+        }
+        final String full = citeStatement.getFullText();
+        if (full.isEmpty()) {
+            return false;
+        }
+        final int s = WtiParserContextHelper.clampToCodePointBoundary(full, newSliceStart, true);
+        int e = WtiParserContextHelper.clampToCodePointBoundary(full, newSliceEnd, false);
+        if (e <= s) {
+            e = Math.min(full.length(), WtiParserContextHelper.stepCodePoint(full, s, 1));
+        }
+        final int nodeStart = Math.max(0, Math.min(citeTriggerStart, source.length()));
+        final int nodeEnd = Math.max(nodeStart, Math.min(citeTriggerEnd, source.length()));
+        final boolean insideEmbed = WtiParserContextHelper.findEnclosingEmbedForBody(parseResult, nodeStart) != null;
+        final String formatted = WtiCitationHelper.formatCitation(
+                citeStatement.getAuthorHandle(),
+                citeSourceLabel,
+                citeStatement.buildTarget(s, e),
+                full.substring(s, e),
+                insideEmbed);
+        applyEdit(
+                new TextEdit(nodeStart, nodeEnd, formatted),
+                nodeStart + formatted.length(),
+                structuralUndo ? WtiLiveUndoStack.EditKind.STRUCTURAL : WtiLiveUndoStack.EditKind.TYPING_RUN,
+                false);
+        this.citeTriggerStart = nodeStart;
+        this.citeTriggerEnd = nodeStart + formatted.length();
+        this.citeSliceStart = s;
+        this.citeSliceEnd = e;
+        this.citeRematched = false;
+        this.statusMessage = "Resized @" + citeStatement.getAuthorHandle() + " citation (" + (e - s) + " chars)";
+        publish();
+        return true;
+    }
+
+    public void dismissCitationIntent() {
+        if (citationMode != null) {
+            clearCitationIntent();
+            statusMessage = "Citation closed";
+            publish();
+        }
+    }
+
+    private void refreshCitationTrigger() {
+        if (citationProvider == null) {
+            return;
+        }
+        final WtiCitationHelper.MentionTrigger trigger =
+                WtiCitationHelper.detectMentionTrigger(parseResult, source, caretOffset);
+        if (trigger == null) {
+            if (citationMode == WtiCitationIntentSnapshot.Mode.PERSON_PICK
+                    || citationMode == WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH) {
+                clearCitationIntent();
+                publish();
+            }
+            return;
+        }
+        if (trigger.getKind() == WtiCitationHelper.MentionTrigger.Kind.PERSON_PICK) {
+            final List<WtiCitationProvider.PersonSummary> authors =
+                    citationProvider.listAuthors(trigger.getAuthorHandle());
+            if (authors.isEmpty()) {
+                if (citationMode != null) {
+                    clearCitationIntent();
+                    publish();
+                }
+                return;
+            }
+            this.citationMode = WtiCitationIntentSnapshot.Mode.PERSON_PICK;
+            this.citeTriggerStart = trigger.getTriggerStart();
+            this.citeTriggerEnd = trigger.getTriggerEnd();
+            this.citeAuthorHandle = trigger.getAuthorHandle();
+            this.citeQueryText = trigger.getAuthorHandle();
+            this.citeAuthors = authors;
+            this.citeMatches = Collections.emptyList();
+            this.citeSelectedIndex = 0;
+            this.citePopupFocused = false;
+            publish();
+        } else {
+            openStatementSearch(
+                    trigger.getTriggerStart(),
+                    trigger.getTriggerEnd(),
+                    trigger.getAuthorHandle(),
+                    trigger.getQueryText(),
+                    false);
+            publish();
+        }
+    }
+
+    private void openStatementSearch(
+            int start,
+            int end,
+            String handle,
+            String query,
+            boolean popupFocused) {
+        this.citationMode = WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH;
+        this.citeTriggerStart = start;
+        this.citeTriggerEnd = end;
+        this.citeAuthorHandle = WtiCitationStatement.normalizeHandle(handle);
+        this.citeQueryText = query == null ? "" : query;
+        this.citeAuthors = Collections.emptyList();
+        this.citeMatches = citationProvider == null
+                ? Collections.<WtiCitationProvider.StatementMatch>emptyList()
+                : citationProvider.searchStatements(this.citeAuthorHandle, this.citeQueryText);
+        this.citeSelectedIndex = 0;
+        this.citePopupFocused = popupFocused;
+        this.citeStatement = null;
+        this.citeUnavailableReason = "";
+    }
+
+    private void openResizeChunk(
+            int start,
+            int end,
+            String handle,
+            String sourceLabel,
+            WtiCitationStatement statement,
+            int sliceStart,
+            int sliceEnd,
+            boolean rematched,
+            String unavailableReason) {
+        this.citationMode = WtiCitationIntentSnapshot.Mode.RESIZE_CHUNK;
+        this.citeTriggerStart = start;
+        this.citeTriggerEnd = end;
+        this.citeAuthorHandle = WtiCitationStatement.normalizeHandle(handle);
+        this.citeSourceLabel = sourceLabel == null ? "" : sourceLabel;
+        this.citeStatement = statement;
+        this.citeSliceStart = sliceStart;
+        this.citeSliceEnd = sliceEnd;
+        this.citeRematched = rematched;
+        this.citeUnavailableReason = unavailableReason == null ? "" : unavailableReason;
+        this.citeAuthors = Collections.emptyList();
+        this.citeMatches = Collections.emptyList();
+        this.citePopupFocused = true;
+    }
+
+    private void clearCitationIntent() {
+        citationMode = null;
+        citeTriggerStart = -1;
+        citeTriggerEnd = -1;
+        citeAuthorHandle = "";
+        citeQueryText = "";
+        citeAuthors = Collections.emptyList();
+        citeMatches = Collections.emptyList();
+        citeSelectedIndex = 0;
+        citePopupFocused = false;
+        citeSourceLabel = "";
+        citeStatement = null;
+        citeSliceStart = 0;
+        citeSliceEnd = 0;
+        citeRematched = false;
+        citeUnavailableReason = "";
     }
 
     /// Applies a chosen suggestion from {@link WtiLinkEditorPopup} to the active link/embed.
@@ -1615,6 +2024,7 @@ public final class WtiLiveEditorSession {
     }
 
     private void activateLinkIntent(SyntaxNode node, LinkIntentMode mode, String query) {
+        clearCitationIntent();
         final TextSpan labelSpan = WtiParserContextHelper.labelSpan(node);
         this.linkIntentMode = mode;
         this.intentNodeStart = node.offset();
@@ -1709,6 +2119,7 @@ public final class WtiLiveEditorSession {
                 : -1L;
         this.justExitedSide = this.justExitedEmbedId > 0 ? frame.getJustExitedSide() : null;
         clearLinkIntent();
+        clearCitationIntent();
     }
 
     // ---- snapshot projection ----
@@ -1772,6 +2183,22 @@ public final class WtiLiveEditorSession {
             effectiveStatus = "Undo behind save point \u00b7 " + effectiveStatus;
         }
 
+        final WtiCitationIntentSnapshot citationSnapshot;
+        if (citationMode == WtiCitationIntentSnapshot.Mode.PERSON_PICK) {
+            citationSnapshot = WtiCitationIntentSnapshot.personPick(
+                    citeTriggerStart, citeTriggerEnd, citeQueryText, citeAuthors, citeSelectedIndex);
+        } else if (citationMode == WtiCitationIntentSnapshot.Mode.STATEMENT_SEARCH) {
+            citationSnapshot = WtiCitationIntentSnapshot.statementSearch(
+                    citeTriggerStart, citeTriggerEnd, citeAuthorHandle, citeQueryText,
+                    citeMatches, citeSelectedIndex, citePopupFocused);
+        } else if (citationMode == WtiCitationIntentSnapshot.Mode.RESIZE_CHUNK) {
+            citationSnapshot = WtiCitationIntentSnapshot.resizeChunk(
+                    citeTriggerStart, citeTriggerEnd, citeAuthorHandle, citeSourceLabel,
+                    citeStatement, citeSliceStart, citeSliceEnd, citeRematched, citeUnavailableReason);
+        } else {
+            citationSnapshot = null;
+        }
+
         this.currentSnapshot = new DocumentSnapshot(
                 version,
                 structureEpoch,
@@ -1795,6 +2222,7 @@ public final class WtiLiveEditorSession {
                 styleSpans,
                 diagnostics,
                 intentSnapshot,
+                citationSnapshot,
                 effectiveStatus);
 
         for (int i = 0; i < listeners.size(); i++) {

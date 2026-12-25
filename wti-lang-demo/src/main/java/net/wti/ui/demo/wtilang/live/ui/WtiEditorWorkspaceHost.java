@@ -45,6 +45,13 @@ public final class WtiEditorWorkspaceHost {
                 if (v != hitView && v.getLinkPopup().isVisible() && !v.getLinkPopup().containsActor(target)) {
                     v.getLinkPopup().setVisible(false);
                 }
+                if (v != hitView && v.getCitationPopup().isVisible() && !v.getCitationPopup().containsActor(target)) {
+                    v.getCitationPopup().setVisible(false);
+                }
+                if (v != hitView && v.getCitationResizerPopup().isVisible()
+                        && !v.getCitationResizerPopup().containsActor(target)) {
+                    v.getCitationResizerPopup().setVisible(false);
+                }
             }
             if (hitView != null && hitView != activeView) {
                 setActiveView(hitView);
@@ -123,6 +130,8 @@ public final class WtiEditorWorkspaceHost {
         }
         if (activeView != null) {
             activeView.getLinkPopup().setVisible(false);
+            activeView.getCitationPopup().setVisible(false);
+            activeView.getCitationResizerPopup().setVisible(false);
             activeView.getContextMenu().hideMenu(false);
             activeView.setPanelActive(false);
         }
@@ -205,6 +214,8 @@ public final class WtiEditorWorkspaceHost {
             final WtiStructuredDocumentView v = views.get(i);
             if (actor == v || actor.isDescendantOf(v)
                     || v.getLinkPopup().containsActor(actor)
+                    || v.getCitationPopup().containsActor(actor)
+                    || v.getCitationResizerPopup().containsActor(actor)
                     || v.getContextMenu().containsActor(actor)) {
                 return v;
             }

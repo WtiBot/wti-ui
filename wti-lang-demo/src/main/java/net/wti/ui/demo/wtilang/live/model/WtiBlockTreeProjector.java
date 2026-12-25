@@ -211,7 +211,38 @@ public final class WtiBlockTreeProjector {
             return;
         }
         if (kind == SyntaxKind.REFERENCE) {
-            out.add(new InlineStyleSpan(InlineStyleSpan.Kind.REFERENCE, node.offset(), node.endOffset()));
+            int prefixEnd = node.endOffset();
+            final List<SyntaxElement> children = node.children();
+            for (int i = 0; i < children.size(); i++) {
+                final SyntaxElement el = children.get(i);
+                if (el.kind() == SyntaxKind.LINK || el.kind() == SyntaxKind.QUOTE) {
+                    if (el.offset() < prefixEnd) {
+                        prefixEnd = el.offset();
+                    }
+                    break;
+                }
+            }
+            if (prefixEnd > node.offset()) {
+                out.add(new InlineStyleSpan(InlineStyleSpan.Kind.REFERENCE, node.offset(), prefixEnd));
+            }
+            for (int i = 0; i < children.size(); i++) {
+                final SyntaxElement el = children.get(i);
+                if (el instanceof SyntaxNode) {
+                    final SyntaxNode child = (SyntaxNode) el;
+                    if (child.kind() == SyntaxKind.LINK) {
+                        final boolean external = child.firstChildToken(SyntaxKind.URL) != null;
+                        out.add(new InlineStyleSpan(
+                                external ? InlineStyleSpan.Kind.EXTERNAL_URL : InlineStyleSpan.Kind.LINK,
+                                child.offset(),
+                                child.endOffset()));
+                    } else if (child.kind() == SyntaxKind.QUOTE) {
+                        out.add(new InlineStyleSpan(
+                                InlineStyleSpan.Kind.CITATION_QUOTE,
+                                child.offset(),
+                                child.endOffset()));
+                    }
+                }
+            }
             return;
         }
         if (kind == SyntaxKind.HEADING) {

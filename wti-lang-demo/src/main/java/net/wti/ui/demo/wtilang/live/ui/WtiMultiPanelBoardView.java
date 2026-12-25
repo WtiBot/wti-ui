@@ -8,6 +8,9 @@ import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
+import net.wti.ui.demo.wtilang.live.model.InMemoryWtiCitationProvider;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationProvider;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement;
 import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
 
 import java.util.ArrayList;
@@ -23,10 +26,14 @@ public final class WtiMultiPanelBoardView extends Table {
 
     public interface HostListener {
         void onActiveSourceChanged(String panelTitle, String source, String statusMessage);
+
+        default void onCitationJumpRequested(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+        }
     }
 
     private final WtiEditorWorkspaceHost workspaceHost;
     private final WtiLinkTargetProvider targetProvider;
+    private final WtiCitationProvider citationProvider;
     private final WtiDocumentStore documentStore;
     private final HostListener hostListener;
     private final WtiLiveEditorTheme theme;
@@ -44,8 +51,20 @@ public final class WtiMultiPanelBoardView extends Table {
             WtiLinkTargetProvider targetProvider,
             WtiDocumentStore documentStore,
             HostListener hostListener) {
+        this(workspaceHost, targetProvider, new InMemoryWtiCitationProvider(), documentStore, hostListener);
+    }
+
+    public WtiMultiPanelBoardView(
+            WtiEditorWorkspaceHost workspaceHost,
+            WtiLinkTargetProvider targetProvider,
+            WtiCitationProvider baseCitationProvider,
+            WtiDocumentStore documentStore,
+            HostListener hostListener) {
         this.workspaceHost = workspaceHost;
         this.targetProvider = new WtiCrossPanelLinkTargetProvider(targetProvider, workspaceHost);
+        this.citationProvider = baseCitationProvider instanceof WtiCrossPanelCitationProvider
+                ? baseCitationProvider
+                : new WtiCrossPanelCitationProvider(baseCitationProvider, workspaceHost);
         this.documentStore = documentStore;
         this.hostListener = hostListener;
         this.theme = workspaceHost.getSharedTheme();
@@ -118,16 +137,47 @@ public final class WtiMultiPanelBoardView extends Table {
         return panels.size();
     }
 
+    /// Jumps straight to a live panel card and highlights `[sliceStart, sliceEnd)` (used by citation backlinks).
+    public boolean jumpToPanelStatement(String panelDocId, int sliceStart, int sliceEnd) {
+        if (panelDocId == null || panelDocId.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < panels.size(); i++) {
+            final WtiStructuredDocumentView view = panels.get(i);
+            if (panelDocId.equals(view.getSession().getDocumentId())) {
+                workspaceHost.setActiveView(view);
+                final String src = view.getSession().getSource();
+                final String title = panelTitles.get(i);
+                int offsetShift = 0;
+                final String trimmed = src;
+                final int quoteIdx = trimmed.indexOf('"');
+                if (trimmed.trim().startsWith("@") && quoteIdx >= 0) {
+                    offsetShift = quoteIdx + 1;
+                }
+                final int s = Math.max(0, Math.min(offsetShift + sliceStart, src.length()));
+                final int e = Math.max(s, Math.min(offsetShift + sliceEnd, src.length()));
+                view.getSession().jumpToMatch(s, e);
+                view.focusCaretBlock();
+                activeLabel.setText("Active: " + title);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void seedDefaultCards() {
         addPanel(
                 "board-quest-overview",
                 "Quest Overview",
-                "# Multi-Panel WTI Editor\n\nClick any card below to edit. Toolbars appear only on focus.\nTry [cross-panel link]( inside any card!\n",
+                "# Multi-Panel WTI Editor\n\n"
+                        + "Click any card below to edit. Toolbars appear only on focus.\n"
+                        + "@alice: [@alice Comment (Read-only)](cite:panel:board-alice-comment#c0-47) \"Click Edit or Ctrl+Shift+R to unlock this note.\"\n"
+                        + "Press Ctrl+Space on the citation above to resize it across Card 2's two sentences!\n",
                 false);
         addPanel(
                 "board-alice-comment",
                 "@alice Comment (Read-only)",
-                "@alice: \"Click Edit or Ctrl+Shift+R to unlock this note — protects agent logs from accidental edits!\"\n",
+                "@alice: \"Click Edit or Ctrl+Shift+R to unlock this note. That protects agent logs and review notes from accidental edits.\"\n",
                 true);
         addPanel(
                 "board-checklist",
@@ -165,6 +215,21 @@ public final class WtiMultiPanelBoardView extends Table {
                     }
                 });
         cardView.setPanelTitle(title);
+        cardView.setCitationProvider(citationProvider);
+        cardView.setCitationJumpListener(new WtiStructuredDocumentView.CitationJumpListener() {
+            @Override
+            public void onJumpToCitationSource(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+                if (statement == null) {
+                    return;
+                }
+                if (statement.isLivePanel() && jumpToPanelStatement(statement.getPanelDocId(), sliceStart, sliceEnd)) {
+                    return;
+                }
+                if (hostListener != null) {
+                    hostListener.onCitationJumpRequested(statement, sliceStart, sliceEnd);
+                }
+            }
+        });
         cardView.loadDocument(docId, initialSource, null);
         if (startReadOnly) {
             cardView.getSession().setReadOnly(true);

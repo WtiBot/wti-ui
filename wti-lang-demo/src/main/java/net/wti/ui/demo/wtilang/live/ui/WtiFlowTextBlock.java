@@ -496,7 +496,10 @@ public final class WtiFlowTextBlock extends Widget {
                 }
 
                 if (ctrl && keycode == Input.Keys.SPACE) {
-                    return session.engageLinkPopover(false);
+                    if (session.engageLinkPopover(false)) {
+                        return true;
+                    }
+                    return session.engageCitationAtCaret();
                 }
                 if (ctrl && keycode == Input.Keys.B) {
                     session.wrapSelection("*", "*");
@@ -603,6 +606,19 @@ public final class WtiFlowTextBlock extends Widget {
                     }
                     if (keycode == Input.Keys.TAB || keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
                         return session.commitInlineSuggestion();
+                    }
+                }
+
+                // Live citation picker (`@person` / `@person: query`): navigate & commit without stealing focus!
+                if (session.isCitationPickerActive()) {
+                    if (keycode == Input.Keys.DOWN) {
+                        return session.stepCitationSuggestion(1);
+                    }
+                    if (keycode == Input.Keys.UP) {
+                        return session.stepCitationSuggestion(-1);
+                    }
+                    if (keycode == Input.Keys.TAB || keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
+                        return session.commitCitationSelection();
                     }
                 }
 

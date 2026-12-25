@@ -56,6 +56,7 @@ public final class WtiLiveEditorTheme {
     private final Drawable selectionDrawable;
     private final Drawable chipBg;
     private final Drawable codePillBg;
+    private final Drawable citationQuoteBg;
     private final Drawable linkUnderlineDrawable;
     private final Drawable diagnosticUnderlineDrawable;
     private final Drawable caretBeaconDrawable;
@@ -65,9 +66,13 @@ public final class WtiLiveEditorTheme {
     private final Color externalLinkInk;
     private final Color codeInk;
     private final Color referenceInk;
+    private final Color citationQuoteInk;
     private final Color headingInk;
     private final Color formatMarkInk;
     private final Color placeholderInk;
+
+    private final TextButtonStyle citationWordActiveStyle;
+    private final TextButtonStyle citationWordMutedStyle;
 
     public WtiLiveEditorTheme(WtiDemoShellTheme shellTheme) {
         this.bodyFont = shellTheme.getSource().font;
@@ -97,6 +102,7 @@ public final class WtiLiveEditorTheme {
         this.selectionDrawable = tintOrFallback(base, new Color(0.22f, 0.50f, 0.88f, 0.28f), shellTheme.getDivider());
         this.chipBg = tintOrFallback(base, new Color(0.84f, 0.89f, 0.96f, 1f), shellTheme.getPaper());
         this.codePillBg = tintOrFallback(base, new Color(0.88f, 0.90f, 0.93f, 1f), shellTheme.getPaper());
+        this.citationQuoteBg = tintOrFallback(base, new Color(0.92f, 0.90f, 0.98f, 1f), shellTheme.getPaper());
         this.linkUnderlineDrawable = tintOrFallback(base, new Color(0.14f, 0.40f, 0.78f, 0.80f), shellTheme.getDivider());
         this.diagnosticUnderlineDrawable = tintOrFallback(base, new Color(0.82f, 0.20f, 0.20f, 0.90f), shellTheme.getDivider());
         this.caretBeaconDrawable = tintOrFallback(base, new Color(0.22f, 0.56f, 0.96f, 0.28f), shellTheme.getDivider());
@@ -106,9 +112,24 @@ public final class WtiLiveEditorTheme {
         this.externalLinkInk = new Color(0.07f, 0.47f, 0.34f, 1f);
         this.codeInk = new Color(0.22f, 0.24f, 0.30f, 1f);
         this.referenceInk = new Color(0.36f, 0.24f, 0.64f, 1f);
+        this.citationQuoteInk = new Color(0.24f, 0.17f, 0.44f, 1f);
         this.headingInk = new Color(0.08f, 0.20f, 0.42f, 1f);
         this.formatMarkInk = new Color(0.50f, 0.55f, 0.63f, 1f);
         this.placeholderInk = new Color(0.46f, 0.51f, 0.59f, 1f);
+
+        this.citationWordActiveStyle = new TextButtonStyle();
+        this.citationWordActiveStyle.font = chromeFont;
+        this.citationWordActiveStyle.fontColor = new Color(0.99f, 0.99f, 1.00f, 1f);
+        this.citationWordActiveStyle.up = tintOrFallback(base, new Color(0.33f, 0.26f, 0.74f, 1f), shellTheme.getDivider());
+        this.citationWordActiveStyle.over = tintOrFallback(base, new Color(0.40f, 0.32f, 0.84f, 1f), shellTheme.getDivider());
+        this.citationWordActiveStyle.down = this.citationWordActiveStyle.over;
+
+        this.citationWordMutedStyle = new TextButtonStyle();
+        this.citationWordMutedStyle.font = chromeFont;
+        this.citationWordMutedStyle.fontColor = new Color(0.72f, 0.76f, 0.84f, 1f);
+        this.citationWordMutedStyle.up = tintOrFallback(base, new Color(0.18f, 0.22f, 0.30f, 1f), shellTheme.getBar());
+        this.citationWordMutedStyle.over = tintOrFallback(base, new Color(0.26f, 0.31f, 0.42f, 1f), shellTheme.getDivider());
+        this.citationWordMutedStyle.down = this.citationWordMutedStyle.over;
 
         // Light ink for dark popover rows.
         this.uiStyle = new LabelStyle(chromeFont, new Color(0.92f, 0.95f, 0.99f, 1f));
@@ -336,6 +357,10 @@ public final class WtiLiveEditorTheme {
         return codePillBg;
     }
 
+    public Drawable getCitationQuoteBg() {
+        return citationQuoteBg;
+    }
+
     public Drawable getLinkUnderlineDrawable() {
         return linkUnderlineDrawable;
     }
@@ -366,6 +391,18 @@ public final class WtiLiveEditorTheme {
 
     public Color getReferenceInk() {
         return referenceInk;
+    }
+
+    public Color getCitationQuoteInk() {
+        return citationQuoteInk;
+    }
+
+    public TextButtonStyle getCitationWordActiveStyle() {
+        return citationWordActiveStyle;
+    }
+
+    public TextButtonStyle getCitationWordMutedStyle() {
+        return citationWordMutedStyle;
     }
 
     public Color getHeadingInk() {

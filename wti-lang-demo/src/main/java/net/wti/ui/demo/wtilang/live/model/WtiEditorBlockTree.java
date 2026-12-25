@@ -368,6 +368,7 @@ public final class WtiEditorBlockTree {
             EXTERNAL_URL,
             CODE,
             REFERENCE,
+            CITATION_QUOTE,
             HEADING,
             FORMAT_MARK,
             BOLD,
@@ -449,6 +450,7 @@ public final class WtiEditorBlockTree {
         private final List<InlineStyleSpan> styleSpans;
         private final List<Diagnostic> diagnostics;
         private final LinkIntentSnapshot linkIntent;
+        private final WtiCitationIntentSnapshot citationIntent;
         private final String statusMessage;
 
         public DocumentSnapshot(
@@ -474,6 +476,58 @@ public final class WtiEditorBlockTree {
                 List<InlineStyleSpan> styleSpans,
                 List<Diagnostic> diagnostics,
                 LinkIntentSnapshot linkIntent,
+                String statusMessage) {
+            this(
+                    version,
+                    structureEpoch,
+                    source,
+                    caretOffset,
+                    selectionAnchor,
+                    caretLine,
+                    caretColumn,
+                    dirty,
+                    readOnly,
+                    behindSavePoint,
+                    lastSaveReceipt,
+                    canUndo,
+                    canRedo,
+                    activeEmbedId,
+                    justExitedEmbedId,
+                    justExitedSide,
+                    focusTrail,
+                    rootBlock,
+                    linkSpans,
+                    styleSpans,
+                    diagnostics,
+                    linkIntent,
+                    null,
+                    statusMessage);
+        }
+
+        public DocumentSnapshot(
+                long version,
+                long structureEpoch,
+                String source,
+                int caretOffset,
+                int selectionAnchor,
+                int caretLine,
+                int caretColumn,
+                boolean dirty,
+                boolean readOnly,
+                boolean behindSavePoint,
+                WtiSaveReceipt lastSaveReceipt,
+                boolean canUndo,
+                boolean canRedo,
+                long activeEmbedId,
+                long justExitedEmbedId,
+                JustExitedSide justExitedSide,
+                List<BreadcrumbEntry> focusTrail,
+                BlockNode rootBlock,
+                List<InlineLinkSpan> linkSpans,
+                List<InlineStyleSpan> styleSpans,
+                List<Diagnostic> diagnostics,
+                LinkIntentSnapshot linkIntent,
+                WtiCitationIntentSnapshot citationIntent,
                 String statusMessage) {
             this.version = version;
             this.structureEpoch = structureEpoch;
@@ -505,6 +559,7 @@ public final class WtiEditorBlockTree {
                     ? Collections.<Diagnostic>emptyList()
                     : Collections.unmodifiableList(new ArrayList<Diagnostic>(diagnostics));
             this.linkIntent = linkIntent;
+            this.citationIntent = citationIntent;
             this.statusMessage = statusMessage == null ? "" : statusMessage;
         }
 
@@ -606,6 +661,10 @@ public final class WtiEditorBlockTree {
 
         public LinkIntentSnapshot getLinkIntent() {
             return linkIntent;
+        }
+
+        public WtiCitationIntentSnapshot getCitationIntent() {
+            return citationIntent;
         }
 
         public String getStatusMessage() {

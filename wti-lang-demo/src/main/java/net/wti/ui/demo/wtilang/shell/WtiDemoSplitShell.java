@@ -35,9 +35,13 @@ import net.wti.ui.demo.wtilang.editor.WtiLegacyEmbedSpanScanner;
 import net.wti.ui.demo.wtilang.editor.WtiRegionLocator;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorBridge;
 import net.wti.ui.demo.wtilang.editor.ui.WtiScopedEditorPanel;
+import net.wti.ui.demo.wtilang.live.model.InMemoryWtiCitationProvider;
 import net.wti.ui.demo.wtilang.live.model.InMemoryWtiLinkTargetProvider;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationHelper;
+import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement;
 import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
+import net.wti.ui.demo.wtilang.live.ui.WtiCrossPanelCitationProvider;
 import net.wti.ui.demo.wtilang.live.ui.WtiEditorWorkspaceHost;
 import net.wti.ui.demo.wtilang.live.ui.WtiMultiPanelBoardView;
 import net.wti.ui.demo.wtilang.live.ui.WtiStructuredDocumentView;
@@ -111,9 +115,17 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final WtiScopedEditorBridge editorBridge;
     private final WtiDocumentStore documentStoreRef;
     private final WtiEditorWorkspaceHost workspaceHost;
+    private final WtiCrossPanelCitationProvider crossPanelCitationProvider;
     private final WtiStructuredDocumentView liveEditorView;
     private final WtiMultiPanelBoardView multiPanelView;
     private final WtiDirtySwitchBanner dirtySwitchBanner;
+    private final Table citationSourceSlot;
+    private final Table citationSourceBanner;
+    private final Label citationSourceLabel;
+    private final TextButton citationOpenPanelButton;
+    private WtiCitationStatement shownCitationStatement;
+    private int shownCitationStart;
+    private int shownCitationEnd;
     private final TextButton multiPanelModeButton;
     private final TextButton detailsToggleButton;
     private final TextButton sourceToggleButton;
@@ -371,9 +383,43 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                 }
             }
         });
+        this.citationSourceLabel = new Label("", labelStyleWithoutBackground(theme.getStatus()));
+        this.citationSourceLabel.setWrap(true);
+        this.citationSourceLabel.setAlignment(Align.topLeft);
+        this.citationOpenPanelButton = new TextButton("Open Panel \u2197", theme.getButton());
+        this.citationOpenPanelButton.setVisible(false);
+        this.citationOpenPanelButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                if (shownCitationStatement != null && shownCitationStatement.isLivePanel()) {
+                    jumpToCitationSource(shownCitationStatement, shownCitationStart, shownCitationEnd);
+                }
+            }
+        });
+        final TextButton citationCloseBtn = new TextButton("Close", theme.getButton());
+        citationCloseBtn.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                hideCitationSourceBanner();
+            }
+        });
+        this.citationSourceBanner = new Table();
+        if (theme.getBar() != null) {
+            this.citationSourceBanner.setBackground(theme.getBar());
+        }
+        this.citationSourceBanner.pad(6f, 10f, 6f, 10f);
+        this.citationSourceBanner.add(citationSourceLabel).growX().minWidth(0f).left().padRight(8f);
+        this.citationSourceBanner.add(citationOpenPanelButton).padRight(4f);
+        this.citationSourceBanner.add(citationCloseBtn).right();
+        this.citationSourceSlot = new Table();
+        this.citationSourceSlot.top().left();
+
         if (useR2) {
             final WtiLinkTargetProvider provider = new InMemoryWtiLinkTargetProvider(this.entries);
             this.workspaceHost = new WtiEditorWorkspaceHost(theme);
+            this.crossPanelCitationProvider = new WtiCrossPanelCitationProvider(
+                    new InMemoryWtiCitationProvider(),
+                    this.workspaceHost);
             this.liveEditorView = new WtiStructuredDocumentView(
                     this.workspaceHost,
                     WtiStructuredDocumentView.ToolbarMode.ALWAYS_VISIBLE,
@@ -396,10 +442,18 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                             }
                         }
                     });
+            this.liveEditorView.setCitationProvider(this.crossPanelCitationProvider);
+            this.liveEditorView.setCitationJumpListener(new WtiStructuredDocumentView.CitationJumpListener() {
+                @Override
+                public void onJumpToCitationSource(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+                    jumpToCitationSource(statement, sliceStart, sliceEnd);
+                }
+            });
             this.liveEditorView.setEnclosingScrollPane(this.renderedScrollPane);
             this.multiPanelView = new WtiMultiPanelBoardView(
                     this.workspaceHost,
                     provider,
+                    this.crossPanelCitationProvider,
                     this.documentStoreRef,
                     new WtiMultiPanelBoardView.HostListener() {
                         @Override
@@ -417,10 +471,16 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
                                 refreshStatusMessage();
                             }
                         }
+
+                        @Override
+                        public void onCitationJumpRequested(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+                            showCitationSourceBanner(statement, sliceStart, sliceEnd);
+                        }
                     });
             this.multiPanelView.setEnclosingScrollPane(this.renderedScrollPane);
         } else {
             this.workspaceHost = null;
+            this.crossPanelCitationProvider = null;
             this.liveEditorView = null;
             this.multiPanelView = null;
         }
@@ -440,6 +500,19 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             @Override
             public void onLinkOpened(WtiDocLink link) {
                 if (link == null) {
+                    return;
+                }
+                if (crossPanelCitationProvider != null && link.getTarget() != null
+                        && link.getTarget().startsWith("cite:")) {
+                    final WtiCitationStatement stmt = crossPanelCitationProvider.resolveByTarget(link.getTarget());
+                    if (stmt != null) {
+                        final WtiCitationHelper.InitialSlice slice =
+                                WtiCitationHelper.resolveInitialSlice(stmt, link.getTarget(), "");
+                        jumpToCitationSource(stmt, slice.start, slice.end);
+                        return;
+                    }
+                    lastEventMessage = "Cited source unavailable: " + link.getTarget();
+                    refreshStatusMessage();
                     return;
                 }
                 final String kind = link.isExternal() ? "external" : "internal";
@@ -718,6 +791,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         rightPane.add(rightHeader).growX().minWidth(0f).row();
         rightPane.add(buildDivider(1f, true)).height(1f).growX().row();
         rightPane.add(dirtySwitchBanner).growX().minWidth(0f).row();
+        rightPane.add(citationSourceSlot).growX().minWidth(0f).row();
         rightPane.add(warningSlot).growX().minWidth(0f).row();
         rightPane.add(renderedScrollPane).grow().minWidth(0f).row();
         rightPane.add(editorBridge.getPanel()).growX().minWidth(0f);
@@ -862,6 +936,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             return false;
         }
         dirtySwitchBanner.hideBanner();
+        hideCitationSourceBanner();
         overlay.closeOverlay();
 
         selectedIndex = wrapped;
@@ -1229,6 +1304,55 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             liveEditorEnabled = false;
             toggleLiveEditorMode();
         }
+    }
+
+    private void jumpToCitationSource(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+        if (statement == null) {
+            return;
+        }
+        if (statement.isLivePanel() && multiPanelView != null) {
+            if (!multiPanelEnabled) {
+                toggleMultiPanelMode();
+            }
+            if (multiPanelView.jumpToPanelStatement(statement.getPanelDocId(), sliceStart, sliceEnd)) {
+                hideCitationSourceBanner();
+                lastEventMessage = "Jumped to cited panel: " + statement.getSourceLabel();
+                refreshStatusMessage();
+                return;
+            }
+        }
+        showCitationSourceBanner(statement, sliceStart, sliceEnd);
+    }
+
+    private void showCitationSourceBanner(WtiCitationStatement statement, int sliceStart, int sliceEnd) {
+        if (statement == null) {
+            return;
+        }
+        shownCitationStatement = statement;
+        shownCitationStart = sliceStart;
+        shownCitationEnd = sliceEnd;
+        final String full = statement.getFullText();
+        final int s = Math.max(0, Math.min(sliceStart, full.length()));
+        final int e = Math.max(s, Math.min(sliceEnd, full.length()));
+        final String highlighted = full.substring(0, s)
+                + "\u27e6" + full.substring(s, e) + "\u27e7"
+                + full.substring(e);
+        final String ts = statement.getTimestampLabel().isEmpty() ? "" : (" \u00b7 " + statement.getTimestampLabel());
+        citationSourceLabel.setText(
+                "Cited source \u00b7 @" + statement.getAuthorHandle()
+                        + " \u00b7 " + statement.getSourceLabel() + ts + "\n" + highlighted);
+        citationOpenPanelButton.setVisible(statement.isLivePanel());
+        citationSourceSlot.clearChildren();
+        citationSourceSlot.add(citationSourceBanner).growX();
+        lastEventMessage = "Viewing cited source: @" + statement.getAuthorHandle() + " (" + statement.getSourceLabel() + ")";
+        refreshStatusMessage();
+        invalidateHierarchy();
+    }
+
+    private void hideCitationSourceBanner() {
+        shownCitationStatement = null;
+        citationSourceSlot.clearChildren();
+        invalidateHierarchy();
     }
 
     private void loadLiveExample(WtiExampleEntry entry) {

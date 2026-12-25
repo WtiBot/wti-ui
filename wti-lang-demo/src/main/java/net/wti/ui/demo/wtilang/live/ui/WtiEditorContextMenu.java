@@ -55,6 +55,7 @@ public final class WtiEditorContextMenu extends Table {
     private final Runnable onSaveRequested;
     private final Runnable onFindRequested;
     private final Runnable onRenameActiveRequested;
+    private Runnable onJumpToCitationSource;
     private final Runnable returnFocusToEditor;
 
     private final List<MenuItem> items = new ArrayList<MenuItem>();
@@ -110,6 +111,10 @@ public final class WtiEditorContextMenu extends Table {
         return actor != null && (actor == this || actor.isDescendantOf(this));
     }
 
+    public void setOnJumpToCitationSource(Runnable onJumpToCitationSource) {
+        this.onJumpToCitationSource = onJumpToCitationSource;
+    }
+
     public void showAtStage(float stageX, float stageY) {
         final DocumentSnapshot snap = session.getSnapshot();
         if (snap == null) {
@@ -156,6 +161,25 @@ public final class WtiEditorContextMenu extends Table {
         final boolean hasClip = clip != null && !clip.isEmpty();
         final boolean insideSection = snap.getActiveEmbedId() > 0;
         final boolean clipHasBraces = hasClip && (clip.indexOf('{') >= 0 || clip.indexOf('}') >= 0);
+
+        // 0. Citation controls when caret is on an @mention / citation
+        if (session.getCitationAtCaret() != null) {
+            items.add(MenuItem.action("Resize Citation Chunk\u2026", "Ctrl+Space", true, new Runnable() {
+                @Override
+                public void run() {
+                    session.engageCitationAtCaret();
+                }
+            }));
+            items.add(MenuItem.action("Jump to Cited Source \u2197", "", onJumpToCitationSource != null, new Runnable() {
+                @Override
+                public void run() {
+                    if (onJumpToCitationSource != null) {
+                        onJumpToCitationSource.run();
+                    }
+                }
+            }));
+            items.add(MenuItem.sep());
+        }
 
         // 1. Clipboard & selection group
         items.add(MenuItem.action("Cut", "Ctrl+X", hasSel, new Runnable() {
