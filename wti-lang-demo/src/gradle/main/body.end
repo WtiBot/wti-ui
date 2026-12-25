@@ -1,3 +1,5 @@
+sourceSets.main.java.srcDir("$rootDir/wti-lang-demo/src/wtiR2/java")
+
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
 }

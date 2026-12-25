@@ -9,6 +9,10 @@ public final class WtiDialectPin {
     public static final String GRAMMAR_COMMIT = "WtiBot/wti@a28cd19";
     public static final String GRAMMAR_SHA256 = "ab13f0184f4c7dbf8228ac5d9b7d5bd8df50acae3c3a447f02f370e985154191";
     public static final String LEGACY_DIALECT_LABEL = "wti-legacy (Wti.jjt a28cd19 via WtiLegacyDocSource)";
+    public static final String R2_PARSER_REPO_COMMIT = "WtiBot/wti@d2dd13e4";
+    public static final String R2_GRAMMAR_COMMIT = "WtiBot/wti@d2dd13e4 (r2 slices 1-3)";
+    public static final String R2_MANIFEST_SHA256 = "44268e3b325caaa505835cc0f941aedd97e5a439b16778303f23fa420879dfba";
+    public static final String R2_DIALECT_LABEL = "wti-r2 (de.mocra.cy.lang d2dd13e4 via WtiR2DocSource)";
     public static final String RENDERER_LABEL = "WtiDocPage (wti-ui components-ui)";
 
     private final String wtiUiCommit;
@@ -41,6 +45,17 @@ public final class WtiDialectPin {
                 GRAMMAR_COMMIT,
                 GRAMMAR_SHA256,
                 LEGACY_DIALECT_LABEL,
+                RENDERER_LABEL);
+    }
+
+    /// Returns the pinned r2 dialect metadata matching the vendored `de.mocra.cy.lang` copy.
+    public static WtiDialectPin r2Pinned() {
+        return new WtiDialectPin(
+                WTI_UI_COMMIT,
+                R2_PARSER_REPO_COMMIT,
+                R2_GRAMMAR_COMMIT,
+                R2_MANIFEST_SHA256,
+                R2_DIALECT_LABEL,
                 RENDERER_LABEL);
     }
 

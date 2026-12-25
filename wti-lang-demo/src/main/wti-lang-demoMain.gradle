@@ -69,6 +69,8 @@ ext.publications.create("xapi", MavenPublication, {
 })
 // GenEnd net.wti.gradle.settings.plugin.XapiSettingsPlugin
 // GenInclude body.end from file://$rootDir/wti-lang-demo/src/gradle/main/body.end
+sourceSets.main.java.srcDir("$rootDir/wti-lang-demo/src/wtiR2/java")
+
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
 }
