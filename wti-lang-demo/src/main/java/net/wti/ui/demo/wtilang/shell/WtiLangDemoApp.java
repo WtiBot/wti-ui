@@ -11,10 +11,12 @@ import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
+import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
 import net.wti.gdx.theme.raeleus.sgx.GdxThemeSgx;
 import net.wti.ui.demo.wtilang.api.WtiDemoRendererAdapter;
 import net.wti.ui.demo.wtilang.api.WtiExampleCatalog;
+import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
 
 /// LibGDX application lifecycle host for the standalone WTI-lang split demo.
 ///
@@ -25,6 +27,7 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
 
     private final WtiExampleCatalog catalog;
     private final WtiDemoRendererAdapterFactory adapterFactory;
+    private final WtiDocumentStore documentStore;
 
     private Stage stage;
     private GdxThemeSgx sgxTheme;
@@ -33,6 +36,14 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
 
     /// Creates the app host with decoupled catalog and renderer factory collaborators.
     public WtiLangDemoApp(WtiExampleCatalog catalog, WtiDemoRendererAdapterFactory adapterFactory) {
+        this(catalog, adapterFactory, null);
+    }
+
+    /// Creates the app host with an optional {@link WtiDocumentStore} for M2 scoped edits.
+    public WtiLangDemoApp(
+            WtiExampleCatalog catalog,
+            WtiDemoRendererAdapterFactory adapterFactory,
+            WtiDocumentStore documentStore) {
         if (catalog == null) {
             throw new IllegalArgumentException("catalog must not be null");
         }
@@ -41,6 +52,7 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         }
         this.catalog = catalog;
         this.adapterFactory = adapterFactory;
+        this.documentStore = documentStore;
     }
 
     @Override
@@ -49,7 +61,7 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         sgxTheme = new GdxThemeSgx();
         shellTheme = WtiDemoShellTheme.fromSgx(sgxTheme);
         final WtiDemoRendererAdapter renderer = adapterFactory.create(shellTheme.getDocStyle());
-        shell = new WtiDemoSplitShell(catalog, renderer, shellTheme);
+        shell = new WtiDemoSplitShell(catalog, renderer, shellTheme, documentStore);
 
         stage.addActor(shell);
         attachScrollFocusListener(shell.getSourceScrollPane());
@@ -76,6 +88,26 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         });
     }
 
+    /// @return true when a {@link TextField} (including a scoped text editor) holds keyboard focus
+    public boolean isEditingText() {
+        return stage != null && stage.getKeyboardFocus() instanceof TextField;
+    }
+
+    /// Test seam returning the mounted split shell, or null before {@link #create()}.
+    WtiDemoSplitShell getShell() {
+        return shell;
+    }
+
+    /// Test seam returning the stage, or null before {@link #create()}.
+    Stage getStage() {
+        return stage;
+    }
+
+    /// Test seam delegating directly to the app-level shortcut guard before Stage dispatch.
+    boolean dispatchKeyDown(int keycode) {
+        return handleKeyDown(keycode);
+    }
+
     private boolean handleKeyDown(int keycode) {
         if (shell == null) {
             return false;
@@ -83,6 +115,9 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         if (keycode == Input.Keys.ESCAPE && shell.isOverlayOpen()) {
             shell.closeOverlay();
             return true;
+        }
+        if (isEditingText()) {
+            return false;
         }
         final boolean altDown = Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT)
                 || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT);

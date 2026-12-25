@@ -10,6 +10,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane.ScrollPaneStyle;
 import com.badlogic.gdx.scenes.scene2d.ui.SelectBox.SelectBoxStyle;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton.TextButtonStyle;
+import com.badlogic.gdx.scenes.scene2d.ui.TextField.TextFieldStyle;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.Disposable;
@@ -42,6 +43,7 @@ public final class WtiDemoShellTheme implements Disposable {
     private final SelectBoxStyle selectBox;
     private final ScrollPaneStyle scrollPane;
     private final TextButtonStyle button;
+    private final TextFieldStyle editorField;
     private final Drawable panel;
     private final Drawable bar;
     private final Drawable paper;
@@ -71,6 +73,51 @@ public final class WtiDemoShellTheme implements Disposable {
             Drawable overlayBackdrop,
             WtiDocStyle docStyle,
             List<Disposable> ownedDisposables) {
+        this(
+                ui,
+                muted,
+                badgeWorks,
+                badgePartial,
+                badgeUnsupported,
+                source,
+                heading,
+                status,
+                warning,
+                selectBox,
+                scrollPane,
+                button,
+                defaultEditorFieldStyle(source, divider, panel, bar),
+                panel,
+                bar,
+                paper,
+                divider,
+                overlayBackdrop,
+                docStyle,
+                ownedDisposables);
+    }
+
+    /// Constructs a theme with an explicit {@link TextFieldStyle} for the scoped M2 editor.
+    public WtiDemoShellTheme(
+            LabelStyle ui,
+            LabelStyle muted,
+            LabelStyle badgeWorks,
+            LabelStyle badgePartial,
+            LabelStyle badgeUnsupported,
+            LabelStyle source,
+            LabelStyle heading,
+            LabelStyle status,
+            LabelStyle warning,
+            SelectBoxStyle selectBox,
+            ScrollPaneStyle scrollPane,
+            TextButtonStyle button,
+            TextFieldStyle editorField,
+            Drawable panel,
+            Drawable bar,
+            Drawable paper,
+            Drawable divider,
+            Drawable overlayBackdrop,
+            WtiDocStyle docStyle,
+            List<Disposable> ownedDisposables) {
         this.ui = requireNonNull(ui, "ui");
         this.muted = requireNonNull(muted, "muted");
         this.badgeWorks = requireNonNull(badgeWorks, "badgeWorks");
@@ -83,6 +130,7 @@ public final class WtiDemoShellTheme implements Disposable {
         this.selectBox = requireNonNull(selectBox, "selectBox");
         this.scrollPane = requireNonNull(scrollPane, "scrollPane");
         this.button = requireNonNull(button, "button");
+        this.editorField = requireNonNull(editorField, "editorField");
         this.panel = panel;
         this.bar = bar;
         this.paper = paper;
@@ -94,6 +142,24 @@ public final class WtiDemoShellTheme implements Disposable {
         } else {
             this.ownedDisposables = new ArrayList<Disposable>(ownedDisposables);
         }
+    }
+
+    private static TextFieldStyle defaultEditorFieldStyle(
+            LabelStyle source,
+            Drawable divider,
+            Drawable panel,
+            Drawable bar) {
+        final TextFieldStyle style = new TextFieldStyle();
+        if (source != null) {
+            style.font = source.font;
+            style.fontColor = source.fontColor == null ? Color.WHITE : new Color(source.fontColor);
+        } else {
+            style.fontColor = Color.WHITE;
+        }
+        style.cursor = divider;
+        style.selection = bar;
+        style.background = panel;
+        return style;
     }
 
     /// Builds a desktop theme from an initialized {@link GdxThemeSgx} skin.
@@ -155,6 +221,21 @@ public final class WtiDemoShellTheme implements Disposable {
         final TextButtonStyle buttonStyle = new TextButtonStyle(
                 skin.get("small", TextButtonStyle.class));
 
+        final Drawable editorBg = white.tint(new Color(0.10f, 0.13f, 0.17f, 1f));
+        editorBg.setLeftWidth(6f);
+        editorBg.setRightWidth(6f);
+        editorBg.setTopHeight(6f);
+        editorBg.setBottomHeight(6f);
+        final Drawable editorCursor = white.tint(new Color(0.92f, 0.96f, 1.00f, 1f));
+        editorCursor.setMinWidth(2f);
+        final Drawable editorSelection = white.tint(new Color(0.22f, 0.45f, 0.78f, 0.55f));
+        final TextFieldStyle editorFieldStyle = new TextFieldStyle(
+                smallFont,
+                new Color(0.95f, 0.97f, 1.00f, 1f),
+                editorCursor,
+                editorSelection,
+                editorBg);
+
         final WtiDocStyle docStyle = WtiDemoDocStyleFactory.create(
                 new LabelStyle(bodyFont, Color.WHITE),
                 mediumFont,
@@ -174,6 +255,7 @@ public final class WtiDemoShellTheme implements Disposable {
                 selectBoxStyle,
                 scrollPaneStyle,
                 buttonStyle,
+                editorFieldStyle,
                 panelDrawable,
                 barDrawable,
                 paperDrawable,
@@ -229,6 +311,10 @@ public final class WtiDemoShellTheme implements Disposable {
 
     public TextButtonStyle getButton() {
         return button;
+    }
+
+    public TextFieldStyle getEditorField() {
+        return editorField;
     }
 
     public Drawable getPanel() {
