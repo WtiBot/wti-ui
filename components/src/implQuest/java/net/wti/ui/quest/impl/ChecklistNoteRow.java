@@ -664,6 +664,11 @@ final class ChecklistNoteRow extends Table {
             } else if (chrome.keepsFormOpen() && body.getText().isEmpty()) {
                 // Nothing to discard: Esc puts the idle field back to its small size.
                 if (getStage() != null) getStage().setKeyboardFocus(null);
+            } else if (!body.getText().isEmpty()) {
+                // No device drafts (the phone): Esc steps out of the field and leaves the comment there,
+                // rather than throwing it away. Cancel discards it; leaving the row still asks first (R022).
+                if (getStage() != null) getStage().setKeyboardFocus(null);
+                if (com.badlogic.gdx.Gdx.input != null) com.badlogic.gdx.Gdx.input.setOnscreenKeyboardVisible(false);
             } else cancelDraft();
         }
 

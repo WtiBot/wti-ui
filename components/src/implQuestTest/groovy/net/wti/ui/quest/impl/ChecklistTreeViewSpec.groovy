@@ -1769,14 +1769,31 @@ class ChecklistTreeViewSpec extends Specification {
         stage.keyDown(Input.Keys.ESCAPE)
         stage.keyUp(Input.Keys.ESCAPE)
 
-        then:
+        then: 'with no device drafts (the phone), Esc steps out and keeps the comment (R022)'
         1 * notes.load('root', 'member', _) >> { String root, String member, java.util.function.Consumer done ->
             done.accept(new ChecklistTreeView.NoteResult(2L, [], null))
         }
-        editor.text.empty
+        editor.text == 'Keep this unsaved text'
+        !stage.keyboardFocus.is(editor)
         !view.findActor('Reload notes')
-        !view.findActor('Save note')
+        view.findActor('Save note')
         view.findActor('quest-note-text').is(editor)
+
+        when: 'leaving still asks to save or discard it first'
+        click('open:task:child')
+
+        then:
+        view.findActor('quest-note-text').is(editor)
+        editor.text == 'Keep this unsaved text'
+        1 * notes.switchBlocked()
+        0 * notes._
+
+        when: 'Cancel is what throws it away'
+        click('Cancel')
+
+        then:
+        editor.text.empty
+        !view.findActor('Save note')
 
         when:
         click('open:task:child')
