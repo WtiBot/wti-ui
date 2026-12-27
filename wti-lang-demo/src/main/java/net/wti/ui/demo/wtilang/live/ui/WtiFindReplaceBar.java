@@ -5,6 +5,7 @@ import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import com.badlogic.gdx.scenes.scene2d.ui.Cell;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
@@ -28,11 +29,11 @@ public final class WtiFindReplaceBar extends Table {
     private final TextField findField;
     private final TextField replaceField;
     private final Table replaceRow;
+    private final Cell<Table> replaceCell;
     private final Label countLabel;
     private final TextButton caseButton;
 
     private boolean caseSensitive;
-    private boolean showReplace;
 
     public WtiFindReplaceBar(
             WtiLiveEditorSession session,
@@ -147,7 +148,28 @@ public final class WtiFindReplaceBar extends Table {
         }));
 
         add(findRow).growX().row();
-        add(replaceRow).growX().padTop(3f);
+        this.replaceCell = add((Table) null).growX();
+    }
+
+    // Scene2D tables still measure invisible actors unless their layout size collapses.
+    @Override
+    public float getMinWidth() {
+        return isVisible() ? super.getMinWidth() : 0f;
+    }
+
+    @Override
+    public float getPrefWidth() {
+        return isVisible() ? super.getPrefWidth() : 0f;
+    }
+
+    @Override
+    public float getMinHeight() {
+        return isVisible() ? super.getMinHeight() : 0f;
+    }
+
+    @Override
+    public float getPrefHeight() {
+        return isVisible() ? super.getPrefHeight() : 0f;
     }
 
     public boolean containsActor(Actor actor) {
@@ -155,9 +177,9 @@ public final class WtiFindReplaceBar extends Table {
     }
 
     public void open(boolean withReplace) {
-        this.showReplace = withReplace;
-        replaceRow.setVisible(withReplace);
-        if (!isVisible()) {
+        final Table wantedReplaceRow = withReplace ? replaceRow : null;
+        if (!isVisible() || replaceCell.getActor() != wantedReplaceRow) {
+            replaceCell.setActor(wantedReplaceRow).padTop(withReplace ? 3f : 0f);
             setVisible(true);
             invalidateHierarchy();
         }

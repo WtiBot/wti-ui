@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.math.Vector2
+import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.ui.Label
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.SelectBox
@@ -140,6 +141,61 @@ class WtiStructuredFlowLayoutSpec extends Specification {
         fitsMeasuredHeight(flow.findTextBlockForOffset(innerStart))
         linesDoNotOverlap(flow.findSectionBox(outer).bodyContainer)
         session.source == NESTED
+    }
+
+    def 'hidden find chrome takes no layout space and find-only does not measure the replace row'() {
+        given:
+        def find = new WtiFindReplaceBar(session, headlessTheme(), null)
+        def firstBodyRow = new Actor()
+        viewport.clearChildren()
+        viewport.add(find).growX().row()
+        viewport.add(firstBodyRow).size(10).left()
+        settle(300)
+        float restingTop = firstBodyRow.y
+
+        expect:
+        !find.visible
+        find.minHeight == 0f
+        find.prefHeight == 0f
+        find.minWidth == 0f
+        find.prefWidth == 0f
+
+        when:
+        find.open(false)
+        settle(300)
+        float searchHeight = find.prefHeight
+        float searchBodyTop = firstBodyRow.y
+
+        then:
+        find.visible
+        searchHeight > 0f
+        searchBodyTop < restingTop
+
+        when:
+        find.open(true)
+        settle(300)
+
+        then:
+        find.prefHeight > searchHeight
+        firstBodyRow.y < searchBodyTop
+
+        when:
+        find.open(false)
+        settle(300)
+
+        then:
+        find.prefHeight == searchHeight
+        firstBodyRow.y == searchBodyTop
+
+        when:
+        find.closeBar()
+        settle(300)
+
+        then:
+        !find.visible
+        firstBodyRow.y == restingTop
+        find.prefHeight == 0f
+        find.prefWidth == 0f
     }
 
     private void settle(float width) {
