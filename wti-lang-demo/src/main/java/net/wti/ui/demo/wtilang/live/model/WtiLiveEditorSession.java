@@ -662,13 +662,12 @@ public final class WtiLiveEditorSession {
             if (linkController.isInlineTarget() && commitInlineSuggestion()) {
                 return;
             }
-            SyntaxNode atCaret = WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset);
-            if (atCaret == null) {
-                atCaret = embedTracker.findCollapsedEmbedAdjacentTo(caretOffset);
-            }
+            final SyntaxNode atCaret = WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset);
             if (atCaret != null && atCaret.kind() == SyntaxKind.EMBED) {
                 final Long id = embedTracker.getIdForNode(atCaret);
-                if (id != null) {
+                final TextSpan label = WtiParserContextHelper.labelSpan(atCaret);
+                // Enter opens from the label, not from a parent boundary or hidden source.
+                if (id != null && label != null && caretOffset >= label.start() && caretOffset <= label.end()) {
                     openAndEnterEmbed(id);
                     return;
                 }

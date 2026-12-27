@@ -257,6 +257,40 @@ class WtiLangR2MvpAcceptanceSpec extends Specification {
         session.undo()
     }
 
+    def "Enter after a section leaves the caret in the parent (#state)"() {
+        given:
+        def store = new FileWtiDocumentStore(tempDir)
+        def shell = new WtiDemoSplitShell(new WtiR2ExampleCatalog(), new WtiR2DemoRendererAdapter(theme.docStyle), theme, store)
+        stage.addActor(shell)
+        shell.setSize(1280f, 820f)
+        shell.validate()
+        def view = shell.liveEditorView
+        def session = view.session
+        String section = "[topic]->{private words}"
+        String original = "Start " + section + " Tail"
+        int afterSection = original.indexOf("}") + 1
+        view.loadDocument("keyboard", original, null)
+        if (state == "expanded") {
+            def embed = session.snapshot.rootBlock.slices.find { it.embed != null }.embed
+            session.openAndEnterEmbed(embed.embedId)
+        }
+        session.setCaret(afterSection, false)
+        view.focusCaretBlock()
+        stage.act(0f)
+
+        when:
+        stage.keyDown(Input.Keys.ENTER)
+        stage.keyTyped("\n" as char)
+
+        then:
+        session.source == original.take(afterSection) + "\n" + original.drop(afterSection)
+        session.snapshot.caretOffset == afterSection + 1
+        session.snapshot.activeEmbedId <= 0
+
+        where:
+        state << ["closed", "expanded"]
+    }
+
     private static List<Object> allItems(doc) {
         def out = []
         doc.sections.each { s ->

@@ -274,19 +274,6 @@ final class WtiEmbedFocusTracker {
         return -1;
     }
 
-    SyntaxNode findCollapsedEmbedAdjacentTo(int offset) {
-        for (Map.Entry<Long, SyntaxNode> e : embedsById.entrySet()) {
-            if (openEmbedIds.contains(e.getKey())) {
-                continue;
-            }
-            final SyntaxNode node = e.getValue();
-            if (offset >= node.offset() && offset <= node.endOffset()) {
-                return node;
-            }
-        }
-        return null;
-    }
-
     boolean expandEnclosingEmbedsForOffset(ParseResult parseResult, int offset) {
         if (parseResult == null || parseResult.source().isEmpty()) {
             return false;

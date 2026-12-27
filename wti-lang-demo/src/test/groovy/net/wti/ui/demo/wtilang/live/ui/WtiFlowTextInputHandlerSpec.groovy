@@ -56,4 +56,27 @@ class WtiFlowTextInputHandlerSpec extends Specification {
         NUM_2 | [CONTROL_LEFT]              | false  | false  | '[x]->' | null
         NUM_2 | [CONTROL_LEFT]              | true   | true   | '[x]->' | null
     }
+    def "Enter inside the section label still opens that section without editing the source"() {
+        given:
+        def previousInput = Gdx.input
+        Gdx.input = Stub(Input)
+        def session = new WtiLiveEditorSession(null)
+        String source = "Start [topic]->{private words} Tail"
+        session.loadDocument("keyboard", source, null)
+        def embed = session.snapshot.rootBlock.slices.find { it.embed != null }.embed
+        session.setCaret(source.indexOf("topic") + 2, false)
+        def handler = new WtiFlowTextInputHandler(null, session, null)
+
+        when:
+        def handled = handler.keyDown(new InputEvent(), ENTER)
+
+        then:
+        handled
+        session.snapshot.activeEmbedId == embed.embedId
+        session.source == source
+        session.snapshot.caretOffset == source.indexOf("}")
+
+        cleanup:
+        Gdx.input = previousInput
+    }
 }
