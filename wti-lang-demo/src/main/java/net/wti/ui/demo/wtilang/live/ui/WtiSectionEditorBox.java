@@ -1,7 +1,6 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
 import com.badlogic.gdx.Input;
-import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
@@ -77,7 +76,7 @@ public final class WtiSectionEditorBox extends Table {
         header.pad(3f, 6f, 3f, 6f);
         header.left();
 
-        final Label.LabelStyle titleStyle = theme.makeDarkLabelStyle(new Color(0.14f, 0.22f, 0.36f, 1f));
+        final Label.LabelStyle titleStyle = theme.makeSectionTitleStyle();
         this.titleLabel = new Label("", titleStyle);
         this.titleLabel.setEllipsis(true);
         this.titleLabel.setAlignment(Align.left);
@@ -111,7 +110,7 @@ public final class WtiSectionEditorBox extends Table {
         this.titleSlot.left();
         this.titleSlot.add(titleLabel).growX().minWidth(80f).left();
 
-        final Label.LabelStyle hintStyle = theme.makeDarkLabelStyle(new Color(0.36f, 0.42f, 0.52f, 1f));
+        final Label.LabelStyle hintStyle = theme.makeSectionHintStyle();
         this.exitHintLabel = new Label("", hintStyle);
         this.exitHintLabel.setAlignment(Align.right);
 
@@ -296,7 +295,7 @@ public final class WtiSectionEditorBox extends Table {
             leftLine.setBackground(theme.getCloseRule());
             rightLine.setBackground(theme.getCloseRule());
         }
-        final Label xLabel = new Label(" x ", theme.makeDarkLabelStyle(new Color(0.35f, 0.40f, 0.48f, 1f)));
+        final Label xLabel = new Label(" x ", theme.makeCloseRuleLabelStyle());
         row.add(leftLine).growX().height(1f).center();
         row.add(xLabel).center();
         row.add(rightLine).growX().height(1f).center();

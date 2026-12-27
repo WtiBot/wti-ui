@@ -32,6 +32,9 @@ import java.util.List;
 /// non-GL stub styles and an empty disposable list.
 public final class WtiDemoShellTheme implements Disposable {
 
+    public static final String APPEARANCE_PROPERTY = "wti.demo.appearance";
+
+    private final boolean dark;
     private final LabelStyle ui;
     private final LabelStyle muted;
     private final LabelStyle badgeWorks;
@@ -119,6 +122,35 @@ public final class WtiDemoShellTheme implements Disposable {
             Drawable overlayBackdrop,
             WtiDocStyle docStyle,
             List<Disposable> ownedDisposables) {
+        this(ui, muted, badgeWorks, badgePartial, badgeUnsupported, source, heading, status, warning,
+                selectBox, scrollPane, button, editorField, panel, bar, paper, divider, overlayBackdrop,
+                docStyle, ownedDisposables, false);
+    }
+
+    /// Explicit appearance for callers providing their own non-GL styles.
+    public WtiDemoShellTheme(
+            LabelStyle ui,
+            LabelStyle muted,
+            LabelStyle badgeWorks,
+            LabelStyle badgePartial,
+            LabelStyle badgeUnsupported,
+            LabelStyle source,
+            LabelStyle heading,
+            LabelStyle status,
+            LabelStyle warning,
+            SelectBoxStyle selectBox,
+            ScrollPaneStyle scrollPane,
+            TextButtonStyle button,
+            TextFieldStyle editorField,
+            Drawable panel,
+            Drawable bar,
+            Drawable paper,
+            Drawable divider,
+            Drawable overlayBackdrop,
+            WtiDocStyle docStyle,
+            List<Disposable> ownedDisposables,
+            boolean dark) {
+        this.dark = dark;
         this.ui = requireNonNull(ui, "ui");
         this.muted = requireNonNull(muted, "muted");
         this.badgeWorks = requireNonNull(badgeWorks, "badgeWorks");
@@ -169,6 +201,10 @@ public final class WtiDemoShellTheme implements Disposable {
     /// light paper card so {@link net.wti.ui.components.wti.view.WtiDocPage}'s ink tints
     /// remain crisp and legible.
     public static WtiDemoShellTheme fromSgx(GdxThemeSgx sgx) {
+        return fromSgx(sgx, false);
+    }
+
+    public static WtiDemoShellTheme fromSgx(GdxThemeSgx sgx, boolean dark) {
         requireNonNull(sgx, "sgx");
         final Skin skin = sgx.getSkin();
 
@@ -189,7 +225,7 @@ public final class WtiDemoShellTheme implements Disposable {
         final Drawable barDrawable = white.tint(new Color(0.11f, 0.14f, 0.18f, 1f));
         final Drawable panelDrawable = white.tint(new Color(0.14f, 0.17f, 0.22f, 1f));
         final Drawable dividerDrawable = white.tint(new Color(0.24f, 0.29f, 0.37f, 1f));
-        final Drawable paperDrawable = white.tint(new Color(0.97f, 0.96f, 0.94f, 1f));
+        final Drawable paperDrawable = white.tint(dark ? new Color(0x171F2DFF) : new Color(0.97f, 0.96f, 0.94f, 1f));
         final Drawable backdropDrawable = white.tint(new Color(0.05f, 0.07f, 0.10f, 0.62f));
 
         final Drawable badgeWorksBg = white.tint(new Color(0.14f, 0.37f, 0.24f, 1f));
@@ -245,8 +281,9 @@ public final class WtiDemoShellTheme implements Disposable {
         final WtiDocStyle docStyle = WtiDemoDocStyleFactory.create(
                 new LabelStyle(bodyFont, Color.WHITE),
                 mediumFont,
-                white.tint(new Color(0.68f, 0.70f, 0.74f, 1f)),
-                1.5f);
+                white.tint(dark ? new Color(0x899DB7FF) : new Color(0.68f, 0.70f, 0.74f, 1f)),
+                1.5f,
+                dark);
 
         return new WtiDemoShellTheme(
                 uiStyle,
@@ -268,7 +305,16 @@ public final class WtiDemoShellTheme implements Disposable {
                 dividerDrawable,
                 backdropDrawable,
                 docStyle,
-                disposables);
+                disposables,
+                dark);
+    }
+
+    public static boolean isDarkPreference(String value) {
+        return value != null && "dark".equalsIgnoreCase(value.trim());
+    }
+
+    public boolean isDark() {
+        return dark;
     }
 
     public LabelStyle getUi() {

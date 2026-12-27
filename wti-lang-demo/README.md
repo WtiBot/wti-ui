@@ -12,6 +12,7 @@ card on the right, using the pinned legacy parser and renderer in this repositor
 
 - Uses the Gradle JVM by default (override with `-PwtiDemoJavaVersion=8` or `-PwtiDemoJavaVersion=17`); `--add-opens=java.base/java.lang.invoke=ALL-UNNAMED` is added conditionally only when launching on Java 9+.
 - UI scale auto-detects display density (avoiding double-scaling when `backBufferScale > 1`); override with `-PwtiDemoUiScale=1.5` (or `-Dwti.demo.uiScale=1.5`).
+- To opt into dark editor and reader surfaces, launch with `-PwtiDemoAppearance=dark` (or `-Dwti.demo.appearance=dark`). Light is the default. Save any unsaved edits before restarting to change appearance.
 - Override the M2 saved-edits directory with `-PwtiDemoStoreDir=/path/to/dir` (or `-Dwti.demo.storeDir=/path/to/dir`).
 - Optional headless smoke-exit check (under `xvfb-run` with software GL): `-PwtiDemoExitAfterFrames=5`
 - Preflight check: `com.badlogicgames.gdx:gdx-platform:2.13.2-SNAPSHOT:natives-desktop` must resolve to a populated jar containing OS native libraries (`.so` / `.dll` / `.dylib`). Empty stub jars fail fast with the resolved path and byte size.

@@ -50,20 +50,26 @@ public final class WtiDemoDocStyleFactory {
             BitmapFont secondaryFont,
             Drawable rule,
             float wordSpacing) {
+        return create(baseText, secondaryFont, rule, wordSpacing, false);
+    }
+
+    /// Uses the same renderer metrics on either palette.
+    public static WtiDocStyle create(
+            LabelStyle baseText, BitmapFont secondaryFont, Drawable rule, float wordSpacing, boolean dark) {
         if (baseText == null) {
             throw new IllegalArgumentException("baseText must not be null");
         }
         final BitmapFont codeAndMarkerFont = secondaryFont == null ? baseText.font : secondaryFont;
         final WtiDocStyle style = new WtiDocStyle();
-        style.text = tinted(baseText, TEXT_CHARCOAL);
-        style.bold = tinted(baseText, BOLD_BLACK);
-        style.italic = tinted(baseText, ITALIC_SLATE_PURPLE);
-        style.boldItalic = tinted(baseText, BOLD_ITALIC_PLUM);
-        style.code = tintedWithFont(codeAndMarkerFont, CODE_WARM_BROWN);
-        style.link = tinted(baseText, LINK_BLUE);
-        style.trigger = tinted(baseText, TRIGGER_BLUE);
-        style.triggerOpen = tinted(baseText, TRIGGER_OPEN_DARK_BLUE);
-        style.marker = tintedWithFont(codeAndMarkerFont, MARKER_GRAY);
+        style.text = tinted(baseText, ink(dark, 0xE3EAF5FF, TEXT_CHARCOAL));
+        style.bold = tinted(baseText, ink(dark, 0xF8FAFFFF, BOLD_BLACK));
+        style.italic = tinted(baseText, ink(dark, 0xDCC8F5FF, ITALIC_SLATE_PURPLE));
+        style.boldItalic = tinted(baseText, ink(dark, 0xE5B7EAFF, BOLD_ITALIC_PLUM));
+        style.code = tintedWithFont(codeAndMarkerFont, ink(dark, 0xF1C7A0FF, CODE_WARM_BROWN));
+        style.link = tinted(baseText, ink(dark, 0x8FC3FFFF, LINK_BLUE));
+        style.trigger = tinted(baseText, ink(dark, 0x8FC3FFFF, TRIGGER_BLUE));
+        style.triggerOpen = tinted(baseText, ink(dark, 0xB8D7FFFF, TRIGGER_OPEN_DARK_BLUE));
+        style.marker = tintedWithFont(codeAndMarkerFont, ink(dark, 0x9BAEC5FF, MARKER_GRAY));
         style.rule = rule;
         style.indent = 18f;
         style.rowGap = 3f;
@@ -75,6 +81,10 @@ public final class WtiDemoDocStyleFactory {
         style.wordSpacing = wordSpacing;
         style.lineThickness = 1f;
         return style;
+    }
+
+    private static Color ink(boolean dark, int darkRgba, Color light) {
+        return dark ? new Color(darkRgba) : light;
     }
 
     private static LabelStyle tinted(LabelStyle base, Color color) {

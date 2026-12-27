@@ -75,7 +75,8 @@ public final class WtiLangDemoApp extends ApplicationAdapter {
         updateViewportScale(width, height);
         stage = new Stage(viewport);
         sgxTheme = new GdxThemeSgx();
-        shellTheme = WtiDemoShellTheme.fromSgx(sgxTheme);
+        shellTheme = WtiDemoShellTheme.fromSgx(sgxTheme, WtiDemoShellTheme.isDarkPreference(
+                System.getProperty(WtiDemoShellTheme.APPEARANCE_PROPERTY)));
         final WtiDemoRendererAdapter renderer = adapterFactory.create(shellTheme.getDocStyle());
         shell = new WtiDemoSplitShell(catalog, renderer, shellTheme, documentStore);
         shell.setZoomListener(new WtiDemoSplitShell.ZoomListener() {

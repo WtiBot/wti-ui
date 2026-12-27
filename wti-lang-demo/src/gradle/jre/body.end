@@ -34,6 +34,11 @@ tasks.register('runWtiLangDemo', JavaExec) {
         systemProperty 'wti.demo.uiScale', uiScale.toString().trim()
     }
 
+    def appearance = findProperty('wtiDemoAppearance') ?: System.getProperty('wti.demo.appearance')
+    if (appearance != null && !appearance.toString().trim().isEmpty()) {
+        systemProperty 'wti.demo.appearance', appearance.toString().trim()
+    }
+
     doFirst {
         def launcherVersion = javaLauncher.get().metadata.languageVersion.asInt()
         logger.lifecycle("[wti-lang-demo] javaLauncher=${launcherVersion} (${javaLauncher.get().executablePath.asFile})")
