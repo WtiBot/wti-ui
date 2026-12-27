@@ -479,6 +479,9 @@ public final class WtiLiveEditorSession {
     }
 
     public boolean renameEmbedLabel(long embedId, String newRawLabel) {
+        if (!guardWritable()) {
+            return false;
+        }
         if (newRawLabel == null) {
             return false;
         }
