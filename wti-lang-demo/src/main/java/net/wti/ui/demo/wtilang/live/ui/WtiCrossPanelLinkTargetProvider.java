@@ -6,6 +6,7 @@ import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -78,6 +79,8 @@ public final class WtiCrossPanelLinkTargetProvider implements WtiLinkTargetProvi
         if (workspaceHost == null) {
             return out;
         }
+        final List<Integer> pageSlots = new ArrayList<Integer>();
+        final List<WtiLinkSuggestion> pages = new ArrayList<WtiLinkSuggestion>();
         final WtiStructuredDocumentView active = workspaceHost.getActiveView();
         final List<WtiStructuredDocumentView> all = workspaceHost.getViews();
         for (int i = 0; i < all.size(); i++) {
@@ -90,11 +93,11 @@ public final class WtiCrossPanelLinkTargetProvider implements WtiLinkTargetProvi
             if (lowerFilter.isEmpty()
                     || title.toLowerCase(Locale.ROOT).contains(lowerFilter)
                     || docId.toLowerCase(Locale.ROOT).contains(lowerFilter)) {
-                out.add(WtiLinkSuggestion.forDocument(
-                        "panel:" + docId,
-                        "Panel: " + title,
-                        docId,
-                        WtiLinkBinding.liveDemoDocument(docId)));
+                final WtiLinkSuggestion page = WtiLinkSuggestion.forDocument(
+                        "panel:" + docId, "Panel: " + title, docId, WtiLinkBinding.liveDemoDocument(docId));
+                pageSlots.add(out.size());
+                pages.add(page);
+                out.add(page);
             }
             final List<String> sectionLabels = view.getSession().collectSectionLabels();
             for (int j = 0; j < sectionLabels.size() && j < 8; j++) {
@@ -106,6 +109,13 @@ public final class WtiCrossPanelLinkTargetProvider implements WtiLinkTargetProvi
                     out.add(WtiLinkSuggestion.forAnchor(title + " \u203a " + section, anchorTarget));
                 }
             }
+        }
+        // Only permute document rows; sibling anchors and delegated ranking stay untouched.
+        Collections.sort(pages, Comparator
+                .comparing(WtiLinkSuggestion::getDisplayTitle, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(WtiLinkSuggestion::getTargetText));
+        for (int i = 0; i < pageSlots.size(); i++) {
+            out.set(pageSlots.get(i), pages.get(i));
         }
         return out;
     }
