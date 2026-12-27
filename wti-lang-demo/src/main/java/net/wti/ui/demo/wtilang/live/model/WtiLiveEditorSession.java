@@ -509,6 +509,9 @@ public final class WtiLiveEditorSession {
     }
 
     public void changeEmbedVariant(long embedId, WtiEmbedVariant newVariant) {
+        if (!guardWritable()) {
+            return;
+        }
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.changeEmbedVariant(
                 source, embedTracker.getEmbed(embedId), caretOffset, newVariant);
         if (plan == null) {
