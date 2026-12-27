@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.ui.Label
 import com.badlogic.gdx.scenes.scene2d.ui.List as GdxList
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
@@ -34,6 +35,7 @@ import net.wti.ui.demo.wtilang.api.WtiExampleEntry
 import net.wti.ui.demo.wtilang.api.WtiFeatureStatus
 import net.wti.ui.demo.wtilang.api.WtiRenderedDocument
 import net.wti.ui.demo.wtilang.editor.InMemoryWtiDocumentStore
+import net.wti.ui.demo.wtilang.live.ui.WtiStructuredDocumentView
 import net.wti.ui.demo.wtilang.r2.WtiR2DemoRendererAdapter
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -423,6 +425,55 @@ class WtiDemoSplitShellSpec extends Specification {
         shell.liveEditorView.is(editor)
         companionPreviewPage(shell).document.revision == draftRevision("draft-demo", session.source)
         session.snapshot.dirty
+    }
+
+    def "returning from the board restores the exact source mirror of the existing draft"() {
+        given:
+        def theme = headlessTheme()
+        def shell = new WtiDemoSplitShell(
+                catalogOf(WtiDialectPin.r2Pinned(),
+                        [entry("draft-demo", "Draft", WtiFeatureStatus.WORKS, "Original.\r\n")]),
+                new WtiR2DemoRendererAdapter(theme.docStyle), theme, new InMemoryWtiDocumentStore())
+        shell.setSize(1280f, 820f)
+        def editor = shell.liveEditorView
+        editor.session.typeChar('A' as char)
+        String draft = editor.session.source
+        shell.toggleSourcePreview()
+
+        when:
+        shell.toggleMultiPanelMode()
+        firstMountedEditor(shell.renderedScrollPane.actor).focusCaretBlock()
+        shell.act(0.02f)
+
+        then:
+        shell.isMultiPanelEnabled()
+        shell.displayedSourceText != draft
+
+        when:
+        shell.toggleMultiPanelMode()
+        shell.act(0.02f)
+        shell.toggleSourcePreview()
+
+        then:
+        shell.liveEditorView.is(editor)
+        editor.session.snapshot.dirty
+        shell.sourceLabel.text.toString() == draft
+        shell.lineEndingSummary == "CRLF"
+    }
+
+    private static WtiStructuredDocumentView firstMountedEditor(Actor actor) {
+        if (actor instanceof WtiStructuredDocumentView) {
+            return actor as WtiStructuredDocumentView
+        }
+        if (actor instanceof Group) {
+            for (Actor child : ((Group) actor).children) {
+                def editor = firstMountedEditor(child)
+                if (editor != null) {
+                    return editor
+                }
+            }
+        }
+        return null
     }
 
     private static WtiDocPage companionPreviewPage(WtiDemoSplitShell shell) {

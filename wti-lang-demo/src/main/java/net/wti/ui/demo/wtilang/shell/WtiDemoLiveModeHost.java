@@ -312,6 +312,9 @@ final class WtiDemoLiveModeHost {
             callbacks.onCloseLegacyEditorIfOpen();
             callbacks.onMountLiveActor(liveEditorView, false);
             liveEditorView.focusCaretBlock();
+            // The other mode may have last updated the companion pane. Rebind the
+            // single document even when its existing draft was mounted without reloading.
+            callbacks.onLiveSourceChanged("", liveEditorView.getSession().getSource(), null);
             callbacks.onEventMessage("Live structured editor active (Ctrl+E for reader view)");
         } else {
             liveEditorView.getLinkPopup().setVisible(false);
