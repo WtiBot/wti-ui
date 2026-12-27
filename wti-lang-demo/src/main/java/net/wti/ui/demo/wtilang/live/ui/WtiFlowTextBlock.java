@@ -267,14 +267,23 @@ public final class WtiFlowTextBlock extends Widget {
 
     @Override
     public void layout() {
-        final float prevWidth = textLayout.getLastMeasureWidth();
         ensureLayout();
-        if (prevWidth >= 0f && Math.abs(getWidth() - prevWidth) > 0.5f && callbacks != null) {
-            final int count = textLayout.getVisualLines().size();
-            if (count != lastReportedLineCount) {
-                lastReportedLineCount = count;
-                callbacks.onVisualLineCountChanged(this, count);
-            }
+        final int count = textLayout.getLineCount();
+        if (count != lastReportedLineCount && callbacks != null) {
+            lastReportedLineCount = count;
+            callbacks.onVisualLineCountChanged(this, count);
+        }
+    }
+
+    @Override
+    protected void sizeChanged() {
+        super.sizeChanged();
+        final int previousLineCount = textLayout.getLineCount();
+        ensureLayout();
+        if (textLayout.getLineCount() != previousLineCount) {
+            // Scene2D tables measure height before assigning the new column width.
+            // Re-measure the ancestors once the text has wrapped at its actual width.
+            invalidateHierarchy();
         }
     }
 

@@ -33,10 +33,6 @@ final class WtiFlowTextLayout {
         lastMeasureWidth = -1f;
     }
 
-    float getLastMeasureWidth() {
-        return lastMeasureWidth;
-    }
-
     List<VisualLine> getVisualLines() {
         return visualLines;
     }
