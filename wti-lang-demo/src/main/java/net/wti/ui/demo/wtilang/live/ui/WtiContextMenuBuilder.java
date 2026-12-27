@@ -6,6 +6,7 @@ import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /// Package-private builder producing the context-aware menu entries for {@link WtiEditorContextMenu}.
 final class WtiContextMenuBuilder {
@@ -16,21 +17,27 @@ final class WtiContextMenuBuilder {
         final boolean enabled;
         final boolean separator;
         final Runnable action;
+        final BooleanSupplier navigate;
 
-        private MenuItem(String label, String shortcut, boolean enabled, boolean separator, Runnable action) {
+        private MenuItem(String label, String shortcut, boolean enabled, boolean separator, Runnable action, BooleanSupplier navigate) {
             this.label = label;
             this.shortcut = shortcut;
             this.enabled = enabled;
             this.separator = separator;
             this.action = action;
+            this.navigate = navigate;
         }
 
         static MenuItem sep() {
-            return new MenuItem("", "", false, true, null);
+            return new MenuItem("", "", false, true, null, null);
+        }
+
+        static MenuItem navigate(String label, BooleanSupplier action) {
+            return new MenuItem(label, "", true, false, null, action);
         }
 
         static MenuItem action(String label, String shortcut, boolean enabled, Runnable action) {
-            return new MenuItem(label, shortcut, enabled, false, action);
+            return new MenuItem(label, shortcut, enabled, false, action, null);
         }
     }
 
@@ -53,6 +60,7 @@ final class WtiContextMenuBuilder {
             final WtiLiveEditorSession session,
             final DocumentSnapshot snap,
             final String clip,
+            BooleanSupplier openPage,
             final Callbacks callbacks) {
         final List<MenuItem> items = new ArrayList<MenuItem>();
         final boolean hasSel = snap.hasSelection();
@@ -60,6 +68,10 @@ final class WtiContextMenuBuilder {
         final boolean insideSection = snap.getActiveEmbedId() > 0;
         final boolean clipHasBraces = hasClip && (clip.indexOf('{') >= 0 || clip.indexOf('}') >= 0);
 
+        if (openPage != null) {
+            items.add(MenuItem.navigate("Open page", openPage));
+            items.add(MenuItem.sep());
+        }
         addCitationGroup(items, session, callbacks);
         addClipboardAndSelectionGroup(items, session, snap, clip, hasSel, hasClip, insideSection, clipHasBraces, callbacks);
         items.add(MenuItem.sep());

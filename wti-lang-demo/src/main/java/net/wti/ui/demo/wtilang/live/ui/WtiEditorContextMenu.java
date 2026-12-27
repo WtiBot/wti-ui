@@ -15,6 +15,8 @@ import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 /// Context-aware menu widget triggered by right-click, 500ms touch long-press, or
 /// `Shift+F10` / `Menu`. Menu item composition lives in {@link WtiContextMenuBuilder}.
@@ -28,6 +30,7 @@ public final class WtiEditorContextMenu extends Table {
     private final Runnable onFindRequested;
     private final Runnable onRenameActiveRequested;
     private Runnable onJumpToCitationSource;
+    private Function<String, BooleanSupplier> pageNavigator;
     private final Runnable returnFocusToEditor;
 
     private List<WtiContextMenuBuilder.MenuItem> items = new ArrayList<WtiContextMenuBuilder.MenuItem>();
@@ -87,12 +90,18 @@ public final class WtiEditorContextMenu extends Table {
         this.onJumpToCitationSource = onJumpToCitationSource;
     }
 
+    void setPageNavigator(Function<String, BooleanSupplier> pageNavigator) {
+        this.pageNavigator = pageNavigator;
+    }
+
     public void showAtStage(float stageX, float stageY) {
         final DocumentSnapshot snap = session.getSnapshot();
         if (snap == null) {
             return;
         }
-        this.items = WtiContextMenuBuilder.build(session, snap, readClipboard(), new WtiContextMenuBuilder.Callbacks() {
+        final BooleanSupplier openPage = pageNavigator == null ? null
+                : pageNavigator.apply(session.getLinkTargetAtCaret());
+        this.items = WtiContextMenuBuilder.build(session, snap, readClipboard(), openPage, new WtiContextMenuBuilder.Callbacks() {
             @Override
             public void onSave() {
                 if (onSaveRequested != null) {
@@ -249,6 +258,9 @@ public final class WtiEditorContextMenu extends Table {
         }
         final WtiContextMenuBuilder.MenuItem item = items.get(selectedIndex);
         hideMenu(false);
+        if (item.navigate != null && item.navigate.getAsBoolean()) {
+            return; // Successful navigation already focused a different page.
+        }
         if (item.enabled && item.action != null) {
             item.action.run();
         }

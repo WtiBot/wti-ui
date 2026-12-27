@@ -817,6 +817,16 @@ public final class WtiLiveEditorSession {
 
     // ---- link popover delegation ----
 
+    /// Reads an existing link under the caret without opening the editor or editing source.
+    public String getLinkTargetAtCaret() {
+        final SyntaxNode node = WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset);
+        if (node == null || node.kind() != SyntaxKind.LINK
+                || caretOffset <= node.offset() || caretOffset >= node.endOffset()) {
+            return "";
+        }
+        return WtiLinkIntentController.extractExistingLinkTarget(node);
+    }
+
     public boolean hasLinkAtCaret() {
         return WtiParserContextHelper.findLinkOrEmbedAtCaret(parseResult, caretOffset) != null;
     }

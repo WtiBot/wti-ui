@@ -13,6 +13,8 @@ import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.ui.Label
+import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.Label.LabelStyle
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane.ScrollPaneStyle
 import com.badlogic.gdx.scenes.scene2d.ui.SelectBox.SelectBoxStyle
@@ -46,10 +48,13 @@ class WtiPageLinkTargetsIntegrationSpec extends Specification {
     private FileWtiDocumentStore files
     private WtiEditorWorkspaceHost workspace
     private WtiLinkTargetProvider delegate
+    private ScrollPane pane
+    private final List<Runnable> posted = []
 
     void setup() {
         Gdx.app = Stub(Application) {
             getType() >> Application.ApplicationType.HeadlessDesktop
+            postRunnable(_) >> { Runnable task -> posted.add(task) }
         }
         Gdx.graphics = Stub(Graphics) {
             getWidth() >> 1280
@@ -159,12 +164,115 @@ class WtiPageLinkTargetsIntegrationSpec extends Specification {
         workspace.views.last().session.source.getBytes(UTF_8) == createdBytes
     }
 
-    private WtiMultiPanelBoardView mountBoard(WtiLinkTargetProvider base) {
+    def "Menu then Enter opens the exact mounted page without replacing drafts or stealing focus back"() {
+        given:
+        files.save(MANIFEST_DOC_ID, 'fixture', (
+                '# wti-board-manifest v1\norigin\tfalse\tWrite here\n' +
+                'b-page\tfalse\tApricot\na-page\tfalse\tApricot\n').getBytes(UTF_8))
+        files.save('origin', 'fixture', '[go](a-page) original'.getBytes(UTF_8))
+        files.save('b-page', 'fixture', 'Wrong duplicate.'.getBytes(UTF_8))
+        files.save('a-page', 'fixture', ('Target body.\n' * 24).getBytes(UTF_8))
+        mountBoard(null, true)
+        def origin = workspace.views[0]
+        def duplicate = workspace.views[1]
+        def target = workspace.views[2]
+        origin.session.setCaret(0, false)
+        origin.session.pasteRaw('Unpublished ')
+        origin.session.setCaret(origin.session.source.indexOf('go') + 1, false)
+        target.session.setCaret(0, false)
+        target.session.pasteRaw('Unpublished ')
+        target.session.setCaret(3, false)
+        origin.openFindBar(false)
+        origin.focusCaretBlock()
+        drainPosted()
+        pane.setScrollY(0f)
+        pane.updateVisualScroll()
+        def sourceBefore = origin.session.snapshot
+        def targetBefore = target.session.snapshot
+
+        when:
+        boolean menuHandled = stage.keyDown(Input.Keys.MENU)
+        boolean offeredOpen = hasLabel(origin.contextMenu, 'Open page')
+        boolean openHandled = stage.keyDown(Input.Keys.ENTER)
+        drainPosted()
+        def focus = stage.keyboardFocus
+
+        then:
+        menuHandled && openHandled && offeredOpen
+        workspace.activeView.is(target)
+        focus.isDescendantOf(target)
+        pane.getScrollY() > 0f
+        origin.session.source == sourceBefore.source
+        origin.session.snapshot.caretOffset == sourceBefore.caretOffset
+        origin.session.snapshot.dirty
+        target.session.source == targetBefore.source
+        target.session.snapshot.caretOffset == targetBefore.caretOffset
+        target.session.snapshot.dirty
+
+        when:
+        stage.keyTyped('!' as char)
+
+        then:
+        origin.session.source == sourceBefore.source
+        duplicate.session.source == 'Wrong duplicate.'
+        target.session.source == targetBefore.source.take(3) + '!' + targetBefore.source.drop(3)
+        new String(files.load('origin'), UTF_8) == '[go](a-page) original'
+        new String(files.load('a-page'), UTF_8) == 'Target body.\n' * 24
+    }
+
+    def "non-page or non-exact targets never offer local page activation (#link)"() {
+        given:
+        files.save(MANIFEST_DOC_ID, 'fixture',
+                '# wti-board-manifest v1\norigin\tfalse\tWrite here\na-page\tfalse\tApricot\n'.getBytes(UTF_8))
+        files.save('origin', 'fixture', ('[go](' + link + ')').getBytes(UTF_8))
+        files.save('a-page', 'fixture', 'Target remains.'.getBytes(UTF_8))
+        mountBoard(null)
+        def origin = workspace.views.first()
+        def target = workspace.views.last()
+        origin.session.setCaret(2, false)
+        origin.focusCaretBlock()
+
+        when:
+        boolean handled = stage.keyDown(Input.Keys.MENU)
+
+        then:
+        handled
+        !hasLabel(origin.contextMenu, 'Open page')
+        workspace.activeView.is(origin)
+        target.session.source == 'Target remains.'
+
+        where:
+        link << ['missing', 'origin', 'A-page', 'a%2Dpage', 'Apricot', '../a-page', 'a-page#top', 'https://example.com/a-page']
+    }
+
+    private static boolean hasLabel(Actor root, String text) {
+        if (root instanceof Label && root.text.toString() == text) {
+            return true
+        }
+        root instanceof Group && root.children.any { hasLabel(it, text) }
+    }
+
+    private void drainPosted() {
+        while (!posted.isEmpty()) {
+            posted.remove(0).run()
+        }
+    }
+
+    private WtiMultiPanelBoardView mountBoard(WtiLinkTargetProvider base, boolean scroll = false) {
         stage.clear()
         workspace = new WtiEditorWorkspaceHost(theme())
         delegate = base
         def board = new WtiMultiPanelBoardView(workspace, base, files, null)
-        stage.addActor(board)
+        if (scroll) {
+            pane = new ScrollPane(board)
+            pane.setScrollingDisabled(true, false)
+            pane.setSize(960f, 300f)
+            board.setEnclosingScrollPane(pane)
+            stage.addActor(pane)
+            pane.validate()
+        } else {
+            stage.addActor(board)
+        }
         board
     }
 

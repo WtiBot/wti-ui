@@ -370,6 +370,22 @@ public final class WtiStructuredDocumentView extends Table {
         }
     }
 
+    boolean focusAndRevealPageCaret() {
+        final Stage stage = getStage();
+        final DocumentSnapshot snap = session.getSnapshot();
+        final WtiFlowTextBlock target = snap == null ? null : rootFlow.findTextBlockForOffset(snap.getCaretOffset());
+        if (stage == null || target == null) {
+            return false;
+        }
+        workspaceHost.setActiveView(this);
+        // Deactivation can close a find bar and restore its former text focus.
+        if (!stage.setKeyboardFocus(target)) {
+            return false;
+        }
+        overlays.scheduleRevealCaret(this, rootFlow, panelActive);
+        return true;
+    }
+
     public void saveDocument() {
         if (saveTarget != null) {
             session.save(saveTarget);

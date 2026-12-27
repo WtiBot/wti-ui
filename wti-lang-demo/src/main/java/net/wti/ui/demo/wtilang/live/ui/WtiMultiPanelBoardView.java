@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /// Live multi-panel showcase demonstrating many independent WTI-lang editor panels rendered
 /// simultaneously inside one app view, all sharing a single {@link WtiEditorWorkspaceHost}.
@@ -74,6 +75,8 @@ public final class WtiMultiPanelBoardView extends Table {
             return sb.toString();
         }
     }
+
+    private static final Pattern PAGE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]*");
 
     private static final String CARD2_SOURCE =
             "@alice: \"Click Edit or Ctrl+Shift+R to unlock this note. "
@@ -357,6 +360,15 @@ public final class WtiMultiPanelBoardView extends Table {
                     }
                 });
         cardView.setPanelTitle(title);
+        cardView.getContextMenu().setPageNavigator(target -> {
+            if (findLinkedPage(cardView, target) == null) {
+                return null;
+            }
+            return () -> {
+                final WtiStructuredDocumentView linked = findLinkedPage(cardView, target);
+                return linked != null && linked.focusAndRevealPageCaret();
+            };
+        });
         cardView.setCitationProvider(citationProvider);
         cardView.setCitationJumpListener(new WtiStructuredDocumentView.CitationJumpListener() {
             @Override
@@ -402,6 +414,24 @@ public final class WtiMultiPanelBoardView extends Table {
         cardsColumn.add(frame).growX().padBottom(8f).row();
         countLabel.setText(panels.size() + " panels");
         return cardView;
+    }
+
+    /// Only open an already mounted, unique sibling identified by the link verbatim.
+    private WtiStructuredDocumentView findLinkedPage(WtiStructuredDocumentView source, String target) {
+        if (target == null || !PAGE_ID.matcher(target).matches() || getStage() == null
+                || source.getStage() != getStage() || workspaceHost.getActiveView() != source) {
+            return null;
+        }
+        WtiStructuredDocumentView found = null;
+        for (WtiStructuredDocumentView panel : panels) {
+            if (target.equals(panel.getSession().getDocumentId())) {
+                if (found != null || panel == source || panel.getStage() != getStage()) {
+                    return null;
+                }
+                found = panel;
+            }
+        }
+        return found;
     }
 
     private void refreshAllPinHealth() {
