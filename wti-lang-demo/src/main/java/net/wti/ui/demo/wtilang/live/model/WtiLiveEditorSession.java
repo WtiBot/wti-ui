@@ -694,6 +694,9 @@ public final class WtiLiveEditorSession {
                 return;
             }
         }
+        if (!guardWritable()) {
+            return;
+        }
         if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
             structureEpoch++;
         }

@@ -459,6 +459,57 @@ class WtiLangR2MvpAcceptanceSpec extends Specification {
         false | Input.Keys.FORWARD_DEL | true        | 'Lead  Tail'
     }
 
+    def "Enter inserts a prose newline only on an editable card (locked #locked)"() {
+        given:
+        String original = 'Plain words here.'
+        def view = keyboardFixture(original)
+        def session = view.session
+        session.readOnly = locked
+        session.setCaret(7, false)
+        view.focusCaretBlock()
+
+        when:
+        boolean handled = stage.keyDown(Input.Keys.ENTER)
+        stage.keyTyped('\n' as char)
+
+        then:
+        handled
+        session.source == (locked ? original : 'Plain w\nords here.')
+        session.snapshot.caretOffset == (locked ? 7 : 8)
+        session.snapshot.dirty == !locked
+        session.snapshot.canUndo() == !locked
+        !session.snapshot.canRedo()
+        !locked || session.snapshot.statusMessage.contains('Read-only')
+
+        where:
+        locked << [true, false]
+    }
+
+    def "Enter still opens a nonmutating link or section on a locked card (#source)"() {
+        given:
+        def view = keyboardFixture(source)
+        def session = view.session
+        session.readOnly = true
+        session.setCaret(2, false)
+        view.focusCaretBlock()
+
+        when:
+        boolean handled = stage.keyDown(Input.Keys.ENTER)
+
+        then:
+        handled
+        session.source == source
+        !session.snapshot.dirty
+        !session.snapshot.canUndo()
+        (session.snapshot.linkIntent != null) == ordinaryLink
+        (session.snapshot.activeEmbedId > 0) == !ordinaryLink
+
+        where:
+        source                        | ordinaryLink
+        '[label](other-page)'         | true
+        '[label]->{Read-only body.}'  | false
+    }
+
     private def keyboardFixture(String source) {
         def store = new FileWtiDocumentStore(tempDir)
         def shell = new WtiDemoSplitShell(new WtiR2ExampleCatalog(), new WtiR2DemoRendererAdapter(theme.docStyle), theme, store)
