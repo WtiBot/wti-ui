@@ -1,0 +1,24 @@
+++Arrow and escape quirks++
+
+Space before arrow makes a large embed small in legacy Wti.jjt: (spaced) ->{
+  Large by arrow syntax, small because NestedAst checks startsWith without trimming.
+}
+
+Undocumented arrows are also parsed as small: (plus right)+>{
+  Plus-right arrow maps to small in legacy NestedAst.
+} and (plus left)<+{
+  Plus-left arrow maps to small in legacy NestedAst.
+}
+
+Escaped closing delimiters truncate labels inside NestedAst split() and flip small=true:
+Case A: [a \] in label]->{
+  Escaped closing square bracket quirk (label ends with a backslash and the arrow is no longer matched).
+}
+Case B: (a \) in label)->{
+  Escaped closing paren quirk (label ends with a backslash and the arrow is no longer matched).
+}
+
+(before comma)<-{
+  Leading embed followed by a comma at the start of a section.
+},
+and the row after it (same section-start pattern as m1-comparison.wti).

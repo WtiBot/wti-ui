@@ -1,0 +1,10 @@
+++Inline formatting++
+
+Plain text with *bold* words, _italic_ words, and ~underlined~ words.
+
+Size markers support +bigger+ text and -smaller- text.
+
+Combined formatting: *_bold and italic_* text in one span.
+
+Note: WtiDocStyle tints bold and italic by default and leaves rule null,
+so underline only draws a visible line when the active skin supplies a rule.
