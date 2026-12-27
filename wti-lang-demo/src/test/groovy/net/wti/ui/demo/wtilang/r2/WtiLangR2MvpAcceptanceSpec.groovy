@@ -379,6 +379,97 @@ class WtiLangR2MvpAcceptanceSpec extends Specification {
         session.source == original
     }
 
+    def "deletion cannot nick a collapsed anchor or modify a locked card (#locked, #ctrl, #key)"() {
+        given:
+        String anchor = '[topic]->{Hidden words.}'
+        String original = 'Lead ' + anchor + ' Tail'
+        def view = keyboardFixture(original)
+        def session = view.session
+        session.readOnly = locked
+        boolean backward = key == Input.Keys.BACKSPACE
+        int boundary = backward ? original.indexOf('}') + 1 : original.indexOf('[')
+        int offset = locked ? (backward ? 2 : 0) : boundary
+        session.setCaret(offset, false)
+        view.focusCaretBlock()
+        Gdx.input = Stub(Input) {
+            isKeyPressed(Input.Keys.CONTROL_LEFT) >> ctrl
+        }
+
+        when:
+        boolean handled = stage.keyDown(key)
+
+        then:
+        handled
+        session.source == original
+        session.snapshot.caretOffset == offset
+        !session.snapshot.dirty
+        !session.snapshot.canUndo()
+        !session.snapshot.canRedo()
+        session.snapshot.statusMessage.contains(locked ? 'Read-only' : 'Closed section')
+
+        where:
+        locked | ctrl  | key
+        false  | false | Input.Keys.BACKSPACE
+        false  | false | Input.Keys.FORWARD_DEL
+        false  | true  | Input.Keys.BACKSPACE
+        false  | true  | Input.Keys.FORWARD_DEL
+        true   | false | Input.Keys.BACKSPACE
+        true   | false | Input.Keys.FORWARD_DEL
+        true   | true  | Input.Keys.BACKSPACE
+        true   | true  | Input.Keys.FORWARD_DEL
+    }
+
+    def "deletion still works on adjacent prose and an explicitly selected complete section (#ctrl, #key, #wholeAnchor)"() {
+        given:
+        String anchor = '[topic]->{Hidden words.}'
+        String original = 'Lead ' + anchor + ' Tail'
+        def view = keyboardFixture(original)
+        def session = view.session
+        int start = original.indexOf('[')
+        int end = original.indexOf('}') + 1
+        session.setCaret(wholeAnchor || key == Input.Keys.BACKSPACE ? start : end, false)
+        view.focusCaretBlock()
+
+        when:
+        if (wholeAnchor) {
+            Gdx.input = Stub(Input) {
+                isKeyPressed(Input.Keys.SHIFT_LEFT) >> true
+            }
+            stage.keyDown(Input.Keys.RIGHT)
+            assert session.selectedText == anchor
+        }
+        Gdx.input = Stub(Input) {
+            isKeyPressed(Input.Keys.CONTROL_LEFT) >> ctrl
+        }
+        stage.keyDown(key)
+
+        then:
+        session.source == expected.replace('@', anchor)
+        session.snapshot.dirty
+        session.snapshot.canUndo()
+        session.undo()
+        session.source == original
+
+        where:
+        ctrl  | key                    | wholeAnchor | expected
+        false | Input.Keys.BACKSPACE   | false       | 'Lead@ Tail'
+        false | Input.Keys.FORWARD_DEL | false       | 'Lead @Tail'
+        true  | Input.Keys.BACKSPACE   | false       | '@ Tail'
+        true  | Input.Keys.FORWARD_DEL | false       | 'Lead @'
+        false | Input.Keys.FORWARD_DEL | true        | 'Lead  Tail'
+    }
+
+    private def keyboardFixture(String source) {
+        def store = new FileWtiDocumentStore(tempDir)
+        def shell = new WtiDemoSplitShell(new WtiR2ExampleCatalog(), new WtiR2DemoRendererAdapter(theme.docStyle), theme, store)
+        stage.addActor(shell)
+        shell.setSize(1280f, 820f)
+        shell.validate()
+        def view = shell.liveEditorView
+        view.loadDocument('keyboard-delete', source, null)
+        view
+    }
+
     private static List<Object> allItems(doc) {
         def out = []
         doc.sections.each { s ->

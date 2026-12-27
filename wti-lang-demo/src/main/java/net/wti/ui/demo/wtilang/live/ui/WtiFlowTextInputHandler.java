@@ -307,10 +307,11 @@ final class WtiFlowTextInputHandler extends InputListener {
             return true;
         }
         if (keycode == Input.Keys.X) {
-            final String sel = session.getSelectedText();
-            if (!sel.isEmpty() && Gdx.app != null && Gdx.app.getClipboard() != null) {
-                Gdx.app.getClipboard().setContents(sel);
-                session.backspace();
+            if (Gdx.app != null && Gdx.app.getClipboard() != null) {
+                final String cut = session.cutSelection();
+                if (!cut.isEmpty()) {
+                    Gdx.app.getClipboard().setContents(cut);
+                }
             }
             return true;
         }

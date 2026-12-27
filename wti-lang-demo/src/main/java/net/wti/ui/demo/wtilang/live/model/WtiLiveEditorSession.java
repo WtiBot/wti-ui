@@ -371,6 +371,9 @@ public final class WtiLiveEditorSession {
     }
 
     public void deleteWordBackward() {
+        if (!guardWritable()) {
+            return;
+        }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
         if (selStart != selEnd) {
@@ -378,12 +381,15 @@ public final class WtiLiveEditorSession {
             return;
         }
         final int target = WtiWordNavigator.wordStartLeft(source, caretOffset);
-        if (target < caretOffset) {
+        if (target < caretOffset && guardClosedEmbedDeletion(target, caretOffset, false)) {
             applyEdit(new TextEdit(target, caretOffset, ""), target, WtiLiveUndoStack.EditKind.STRUCTURAL, true);
         }
     }
 
     public void deleteWordForward() {
+        if (!guardWritable()) {
+            return;
+        }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
         if (selStart != selEnd) {
@@ -391,14 +397,16 @@ public final class WtiLiveEditorSession {
             return;
         }
         final int target = WtiWordNavigator.wordEndRight(source, caretOffset);
-        if (target > caretOffset) {
+        if (target > caretOffset && guardClosedEmbedDeletion(caretOffset, target, false)) {
             applyEdit(new TextEdit(caretOffset, target, ""), caretOffset, WtiLiveUndoStack.EditKind.STRUCTURAL, true);
         }
     }
 
     public String cutSelection() {
         final String selected = getSelectedText();
-        if (selected.isEmpty()) {
+        if (selected.isEmpty() || !guardWritable()
+                || !guardClosedEmbedDeletion(Math.min(caretOffset, selectionAnchor),
+                        Math.max(caretOffset, selectionAnchor), true)) {
             return "";
         }
         backspace();
@@ -699,10 +707,15 @@ public final class WtiLiveEditorSession {
     }
 
     public void backspace() {
+        if (!guardWritable()) {
+            return;
+        }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
         if (selStart != selEnd) {
-            applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
+            if (guardClosedEmbedDeletion(selStart, selEnd, true)) {
+                applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
+            }
             return;
         }
         if (caretOffset == 0) {
@@ -712,6 +725,9 @@ public final class WtiLiveEditorSession {
             return;
         }
         final int deleteFrom = WtiParserContextHelper.stepCodePoint(source, caretOffset, -1);
+        if (!guardClosedEmbedDeletion(deleteFrom, caretOffset, false)) {
+            return;
+        }
         final char deletedChar = source.charAt(deleteFrom);
         final boolean structural = deletedChar == '{' || deletedChar == '}';
         applyEdit(
@@ -727,16 +743,24 @@ public final class WtiLiveEditorSession {
     }
 
     public void deleteForward() {
+        if (!guardWritable()) {
+            return;
+        }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
         if (selStart != selEnd) {
-            applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
+            if (guardClosedEmbedDeletion(selStart, selEnd, true)) {
+                applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
+            }
             return;
         }
         if (caretOffset >= source.length()) {
             return;
         }
         final int deleteTo = WtiParserContextHelper.stepCodePoint(source, caretOffset, 1);
+        if (!guardClosedEmbedDeletion(caretOffset, deleteTo, false)) {
+            return;
+        }
         final boolean structural = source.charAt(caretOffset) == '{' || source.charAt(caretOffset) == '}';
         applyEdit(
                 new TextEdit(caretOffset, deleteTo, ""),
@@ -1062,6 +1086,15 @@ public final class WtiLiveEditorSession {
     private boolean guardWritable() {
         if (readOnly) {
             statusMessage = "Read-only card \u2014 press Ctrl+Shift+R or click Lock to edit";
+            publish();
+            return false;
+        }
+        return true;
+    }
+
+    private boolean guardClosedEmbedDeletion(int start, int end, boolean explicitSelection) {
+        if (embedTracker.deletionWouldCutClosedEmbed(start, end, explicitSelection)) {
+            statusMessage = "Closed section: open it to edit inside, or select the entire section to remove it.";
             publish();
             return false;
         }

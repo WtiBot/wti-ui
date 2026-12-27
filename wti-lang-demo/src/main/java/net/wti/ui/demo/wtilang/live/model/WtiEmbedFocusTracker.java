@@ -294,6 +294,19 @@ final class WtiEmbedFocusTracker {
         return visible;
     }
 
+    /// A collapsed embed is atomic for deletion, and only an explicit containing
+    /// selection may remove it. Touching its boundary does not overlap it.
+    boolean deletionWouldCutClosedEmbed(int start, int end, boolean explicitSelection) {
+        for (Map.Entry<Long, SyntaxNode> entry : embedsById.entrySet()) {
+            final SyntaxNode node = entry.getValue();
+            if (!openEmbedIds.contains(entry.getKey()) && start < node.endOffset() && end > node.offset()
+                    && (!explicitSelection || start > node.offset() || end < node.endOffset())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     boolean expandEnclosingEmbedsForOffset(ParseResult parseResult, int offset) {
         if (parseResult == null || parseResult.source().isEmpty()) {
             return false;
