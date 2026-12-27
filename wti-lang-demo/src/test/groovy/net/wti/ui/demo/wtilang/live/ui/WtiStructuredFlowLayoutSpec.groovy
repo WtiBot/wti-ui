@@ -198,6 +198,46 @@ class WtiStructuredFlowLayoutSpec extends Specification {
         find.prefWidth == 0f
     }
 
+    def 'nested section mode and close buttons are reachable inside a preview-width editor'() {
+        given:
+        def editor = new WtiStructuredDocumentView(null, null, headlessShellTheme(), null)
+        viewport.clearChildren()
+        viewport.add(editor).growX()
+        editor.loadDocument('14-r2-fenced-code-blocks-f72ad20c2983331b', NESTED, null)
+        def live = editor.session
+        live.openAndEnterEmbed(flowEntry(live.snapshot.rootBlock, 'Hi there').embedId)
+        long inner = flowEntry(flowEntry(live.snapshot.rootBlock, 'Hi there').bodyBlock, 'tweaks').embedId
+        live.openAndEnterEmbed(inner)
+        def root = editor.children.find { it instanceof WtiStructuredFlowContainer }
+        def box = root.findSectionBox(inner)
+
+        expect:
+        widthFits(editor, box, paneWidth)
+        live.snapshot.activeEmbedId == inner
+        live.source == NESTED
+
+        where:
+        paneWidth << [610f, 530f]
+    }
+
+    private boolean widthFits(WtiStructuredDocumentView editor, WtiSectionEditorBox box, float width) {
+        settle(width)
+        def buttons = buttonsWithin(box).findAll { ['page', 'peek', 'below', 'note', 'x'].contains(it.text.toString()) }
+        assert buttons.size() == 5
+        def rightEdges = buttons.collect { it.localToStageCoordinates(new Vector2(it.width, 0)).x }
+        assert rightEdges.every { it <= width } :
+                "pane=$width, viewWidth=${editor.width}, min=${editor.minWidth}, boxWidth=${box.width}, boxMin=${box.minWidth}, rightEdges=$rightEdges"
+        return true
+    }
+
+    private static List<TextButton> buttonsWithin(com.badlogic.gdx.scenes.scene2d.Group container) {
+        return container.children.collectMany { child ->
+            if (child instanceof TextButton) return [child]
+            if (child instanceof com.badlogic.gdx.scenes.scene2d.Group) return buttonsWithin(child)
+            return []
+        }
+    }
+
     private void settle(float width) {
         viewport.setSize(width, 1000)
         // Advance independent layout/animation frames instead of asserting an intermediate size.
@@ -236,6 +276,10 @@ class WtiStructuredFlowLayoutSpec extends Specification {
     }
 
     private static WtiLiveEditorTheme headlessTheme() {
+        return new WtiLiveEditorTheme(headlessShellTheme())
+    }
+
+    private static WtiDemoShellTheme headlessShellTheme() {
         def data = new BitmapFont.BitmapFontData()
         data.capHeight = 14f
         data.lineHeight = 16f
@@ -253,9 +297,9 @@ class WtiStructuredFlowLayoutSpec extends Specification {
         def scroll = new ScrollPane.ScrollPaneStyle()
         def drawable = new BaseDrawable()
         def button = new TextButton.TextButtonStyle(drawable, drawable, null, font)
-        return new WtiLiveEditorTheme(new WtiDemoShellTheme(
+        return new WtiDemoShellTheme(
                 label, label, label, label, label, label, label, label, label,
                 new SelectBox.SelectBoxStyle(), scroll, button, drawable, drawable, drawable, drawable, drawable,
-                new WtiDocStyle(label), []))
+                new WtiDocStyle(label), [])
     }
 }

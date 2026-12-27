@@ -108,6 +108,8 @@ public final class WtiSectionBreadcrumbBar extends Table {
         if (!safePath.isEmpty()) {
             final TextButton pathChip = new TextButton(safePath, theme.getBreadcrumbButtonStyle());
             pathChip.pad(1f, 6f, 1f, 6f);
+            pathChip.getLabel().setEllipsis(true);
+            pathChip.getLabelCell().minWidth(0f);
             pathChip.addListener(new ClickListener() {
                 @Override
                 public void clicked(InputEvent event, float x, float y) {
@@ -119,7 +121,9 @@ public final class WtiSectionBreadcrumbBar extends Table {
                     }
                 }
             });
-            add(pathChip).expandX().right().padLeft(10f);
+            // A long copyable path must not force the whole editor wider than its viewport.
+            add().expandX();
+            add(pathChip).minWidth(48f).right().padLeft(10f);
         }
         invalidateHierarchy();
     }
