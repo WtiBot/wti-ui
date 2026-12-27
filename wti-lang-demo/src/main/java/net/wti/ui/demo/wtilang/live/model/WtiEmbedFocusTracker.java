@@ -274,6 +274,26 @@ final class WtiEmbedFocusTracker {
         return -1;
     }
 
+    /// A closed anchor is one visible unit; an open one exposes only its body.
+    int resolveVisibleHorizontalCaret(int target, boolean movingLeft) {
+        int visible = target;
+        for (Map.Entry<Long, SyntaxNode> entry : embedsById.entrySet()) {
+            final SyntaxNode node = entry.getValue();
+            if (target <= node.offset() || target >= node.endOffset()) {
+                continue;
+            }
+            final TextSpan body = openEmbedIds.contains(entry.getKey())
+                    ? WtiParserContextHelper.embedBodySpan(node) : null;
+            if (body == null || target < body.start()) {
+                visible = movingLeft ? Math.min(visible, node.offset())
+                        : Math.max(visible, body == null ? node.endOffset() : body.start());
+            } else if (target > body.end()) {
+                visible = movingLeft ? Math.min(visible, body.end()) : Math.max(visible, node.endOffset());
+            }
+        }
+        return visible;
+    }
+
     boolean expandEnclosingEmbedsForOffset(ParseResult parseResult, int offset) {
         if (parseResult == null || parseResult.source().isEmpty()) {
             return false;

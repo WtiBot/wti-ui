@@ -291,10 +291,10 @@ public final class WtiLiveEditorSession {
     }
 
     public void moveCaretByWord(int dir, boolean extendSelection) {
-        if (dir < 0) {
-            setCaret(WtiWordNavigator.wordStartLeft(source, caretOffset), extendSelection);
-        } else if (dir > 0) {
-            setCaret(WtiWordNavigator.wordEndRight(source, caretOffset), extendSelection);
+        if (dir != 0) {
+            final int target = dir < 0 ? WtiWordNavigator.wordStartLeft(source, caretOffset)
+                    : WtiWordNavigator.wordEndRight(source, caretOffset);
+            setCaret(embedTracker.resolveVisibleHorizontalCaret(target, dir < 0), extendSelection);
         }
     }
 
@@ -326,7 +326,8 @@ public final class WtiLiveEditorSession {
                     return;
                 }
             }
-            setCaret(WtiParserContextHelper.stepCodePoint(source, caretOffset, -1), extendSelection);
+            final int target = WtiParserContextHelper.stepCodePoint(source, caretOffset, -1);
+            setCaret(embedTracker.resolveVisibleHorizontalCaret(target, true), extendSelection);
         } else if (direction == Direction.RIGHT) {
             if (!extendSelection) {
                 final int stepped = embedTracker.resolveStepAcrossExpandedEmbedCaret(caretOffset, false);
@@ -335,7 +336,8 @@ public final class WtiLiveEditorSession {
                     return;
                 }
             }
-            setCaret(WtiParserContextHelper.stepCodePoint(source, caretOffset, 1), extendSelection);
+            final int target = WtiParserContextHelper.stepCodePoint(source, caretOffset, 1);
+            setCaret(embedTracker.resolveVisibleHorizontalCaret(target, false), extendSelection);
         }
     }
 

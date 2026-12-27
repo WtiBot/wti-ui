@@ -101,6 +101,11 @@ public final class WtiStructuredDocumentView extends Table {
             }
 
             @Override
+            public void onHorizontalCaretMoved() {
+                focusCaretBlock();
+            }
+
+            @Override
             public void onMoveToAdjacentBlock(WtiFlowTextBlock fromBlock, int deltaDir, float preferredLocalX) {
                 final WtiFlowTextBlock next = rootFlow.findAdjacentTextBlock(fromBlock, deltaDir);
                 if (next != null) {

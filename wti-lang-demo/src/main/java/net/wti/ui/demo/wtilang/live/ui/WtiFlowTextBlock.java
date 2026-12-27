@@ -42,6 +42,8 @@ public final class WtiFlowTextBlock extends Widget {
 
         void onVisualLineCountChanged(WtiFlowTextBlock block, int visualLineCount);
 
+        void onHorizontalCaretMoved();
+
         void onMoveToAdjacentBlock(WtiFlowTextBlock fromBlock, int deltaDir, float preferredLocalX);
 
         void onContextMenuRequested(float stageX, float stageY);

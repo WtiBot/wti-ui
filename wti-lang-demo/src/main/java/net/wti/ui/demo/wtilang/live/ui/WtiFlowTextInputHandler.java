@@ -344,6 +344,9 @@ final class WtiFlowTextInputHandler extends InputListener {
             } else {
                 session.moveCaret(WtiLiveEditorSession.Direction.LEFT, shift);
             }
+            if (callbacks != null) {
+                callbacks.onHorizontalCaretMoved();
+            }
             return true;
         }
         if (keycode == Input.Keys.RIGHT) {
@@ -351,6 +354,9 @@ final class WtiFlowTextInputHandler extends InputListener {
                 session.moveCaretByWord(1, shift);
             } else {
                 session.moveCaret(WtiLiveEditorSession.Direction.RIGHT, shift);
+            }
+            if (callbacks != null) {
+                callbacks.onHorizontalCaretMoved();
             }
             return true;
         }

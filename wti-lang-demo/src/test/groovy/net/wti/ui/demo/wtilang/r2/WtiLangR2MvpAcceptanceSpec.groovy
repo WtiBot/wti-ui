@@ -24,6 +24,7 @@ import net.wti.ui.components.wti.doc.WtiDocUnsupported
 import net.wti.ui.components.wti.view.WtiDocStyle
 import net.wti.ui.demo.wtilang.api.WtiDialectPin
 import net.wti.ui.demo.wtilang.editor.FileWtiDocumentStore
+import net.wti.ui.demo.wtilang.live.ui.WtiFlowTextBlock
 import net.wti.ui.demo.wtilang.editor.WtiSaveOutcome
 import net.wti.ui.demo.wtilang.shell.WtiDemoShellTheme
 import net.wti.ui.demo.wtilang.shell.WtiDemoSplitShell
@@ -289,6 +290,93 @@ class WtiLangR2MvpAcceptanceSpec extends Specification {
 
         where:
         state << ["closed", "expanded"]
+    }
+
+    def "arrows from visible prose never place typed text in a collapsed body (#ctrl, #direction)"() {
+        given:
+        def store = new FileWtiDocumentStore(tempDir)
+        def shell = new WtiDemoSplitShell(new WtiR2ExampleCatalog(), new WtiR2DemoRendererAdapter(theme.docStyle), theme, store)
+        stage.addActor(shell)
+        shell.setSize(1280f, 820f)
+        shell.validate()
+        def view = shell.liveEditorView
+        def session = view.session
+        String section = '[topic]->{HIDDEN body.}'
+        String original = 'Start ' + section + ' Tail paragraph.'
+        int start = original.indexOf('[')
+        int end = original.indexOf('}') + 1
+        view.loadDocument('keyboard', original, null)
+        session.setCaret(direction == Input.Keys.LEFT ? end : start, false)
+        view.focusCaretBlock()
+        assert stage.keyboardFocus != null
+        stage.act(0f)
+
+        when:
+        def oldInput = Gdx.input
+        Gdx.input = Stub(Input) {
+            isKeyPressed(Input.Keys.CONTROL_LEFT) >> ctrl
+        }
+        try {
+            stage.keyDown(direction)
+        } finally {
+            Gdx.input = oldInput
+        }
+        int landed = session.snapshot.caretOffset
+        def landedBlock = stage.keyboardFocus
+        stage.keyTyped('q' as char)
+
+        then:
+        landed == (direction == Input.Keys.LEFT ? start : end)
+        landedBlock instanceof WtiFlowTextBlock
+        landedBlock.sourceStart <= landed && landed <= landedBlock.sourceEnd
+        session.source == original.take(landed) + "q" + original.drop(landed)
+        session.snapshot.activeEmbedId <= 0
+
+        where:
+        ctrl  | direction
+        false | Input.Keys.LEFT
+        true  | Input.Keys.LEFT
+        false | Input.Keys.RIGHT
+        true  | Input.Keys.RIGHT
+    }
+
+    def "Ctrl+Right enters the visible expanded body then uses ordinary word boundaries"() {
+        given:
+        def store = new FileWtiDocumentStore(tempDir)
+        def shell = new WtiDemoSplitShell(new WtiR2ExampleCatalog(), new WtiR2DemoRendererAdapter(theme.docStyle), theme, store)
+        stage.addActor(shell)
+        shell.setSize(1280f, 820f)
+        shell.validate()
+        def view = shell.liveEditorView
+        def session = view.session
+        String original = 'Start [topic]->{Visible words.} Tail paragraph.'
+        int opener = original.indexOf('[')
+        int bodyStart = original.indexOf('Visible')
+        view.loadDocument('keyboard', original, null)
+        def embed = session.snapshot.rootBlock.slices.find { it.embed != null }.embed
+        session.openAndEnterEmbed(embed.embedId)
+        session.setCaret(opener, false)
+        view.focusCaretBlock()
+        def previousBlock = stage.keyboardFocus
+        Gdx.input = Stub(Input) {
+            isKeyPressed(Input.Keys.CONTROL_LEFT) >> true
+        }
+
+        when:
+        stage.keyDown(Input.Keys.RIGHT)
+
+        then:
+        session.snapshot.caretOffset == bodyStart
+        session.snapshot.activeEmbedId == embed.embedId
+        stage.keyboardFocus instanceof WtiFlowTextBlock
+        !stage.keyboardFocus.is(previousBlock)
+
+        when:
+        stage.keyDown(Input.Keys.RIGHT)
+
+        then:
+        session.snapshot.caretOffset == bodyStart + 'Visible'.length()
+        session.source == original
     }
 
     private static List<Object> allItems(doc) {
