@@ -9,11 +9,9 @@ import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
 import net.wti.ui.demo.wtilang.live.model.InMemoryWtiCitationProvider;
-import net.wti.ui.demo.wtilang.live.model.LocalStoreWtiSaveTarget;
 import net.wti.ui.demo.wtilang.live.model.WtiCitationProvider;
 import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement;
 import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
-import net.wti.ui.demo.wtilang.live.model.WtiSaveReceipt;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -41,7 +39,10 @@ public final class WtiMultiPanelBoardView extends Table {
         public final int unchangedCount;
         public final List<String> failures;
 
-        SaveAllSummary(int savedCount, int unchangedCount, List<String> failures) {
+        final int firstFailed;
+
+        SaveAllSummary(int savedCount, int unchangedCount, List<String> failures, int firstFailed) {
+            this.firstFailed = firstFailed;
             this.savedCount = savedCount;
             this.unchangedCount = unchangedCount;
             this.failures = Collections.unmodifiableList(new ArrayList<String>(failures));
@@ -61,7 +62,7 @@ public final class WtiMultiPanelBoardView extends Table {
                 sb.append(", ").append(failures.size()).append(" FAILED (")
                         .append(failures.get(0))
                         .append(failures.size() > 1 ? ", +" + (failures.size() - 1) + " more" : "")
-                        .append(")");
+                        .append("). Board metadata unsaved. Retry Save All.");
             }
             return sb.toString();
         }
@@ -76,6 +77,7 @@ public final class WtiMultiPanelBoardView extends Table {
     private final WtiCitationProvider citationProvider;
     private final WtiDocumentStore documentStore;
     private final HostListener hostListener;
+    private final WtiBoardManifestStore boardStore;
     private final WtiLiveEditorTheme theme;
 
     private final Label countLabel;
@@ -110,6 +112,7 @@ public final class WtiMultiPanelBoardView extends Table {
                 ? baseCitationProvider
                 : new WtiCrossPanelCitationProvider(baseCitationProvider, workspaceHost);
         this.documentStore = documentStore;
+        this.boardStore = new WtiBoardManifestStore(documentStore);
         this.hostListener = hostListener;
         this.theme = workspaceHost.getSharedTheme();
 
@@ -208,44 +211,18 @@ public final class WtiMultiPanelBoardView extends Table {
     }
 
     public SaveAllSummary saveAllPanels() {
-        int savedCount = 0;
-        int unchangedCount = 0;
-        final List<String> failures = new ArrayList<String>();
-        WtiStructuredDocumentView firstFailedView = null;
-        final LocalStoreWtiSaveTarget target = new LocalStoreWtiSaveTarget(documentStore);
-
-        for (int i = 0; i < frames.size(); i++) {
-            final WtiBoardCardFrame frame = frames.get(i);
-            final WtiStructuredDocumentView view = frame.getCardView();
-            if (!view.getSession().getSnapshot().isDirty()) {
-                unchangedCount++;
-                continue;
-            }
-            final WtiSaveReceipt receipt = view.getSession().save(target);
-            frame.syncFromSnapshot(view.getSession().getSnapshot());
-            if (receipt.isSuccess()) {
-                if (receipt.getStatus() == WtiSaveReceipt.Status.NOTHING_NEW) {
-                    unchangedCount++;
-                } else {
-                    savedCount++;
-                }
-            } else {
-                failures.add(frame.getTitle() + ": " + receipt.getMessage());
-                if (firstFailedView == null) {
-                    firstFailedView = view;
-                }
-            }
+        final SaveAllSummary summary = boardStore.persist(true);
+        showSummary(summary);
+        if (summary.firstFailed >= 0) {
+            panels.get(summary.firstFailed).focusCaretBlock();
         }
-        persistManifest();
-        final SaveAllSummary summary = new SaveAllSummary(savedCount, unchangedCount, failures);
+        return summary;
+    }
+
+    private void showSummary(SaveAllSummary summary) {
         saveSummaryLabel.setText(summary.toSummaryLine());
         saveSummaryLabel.setStyle(summary.hasFailures() ? theme.getDarkWarningStyle() : theme.getDarkStatusStyle());
         saveSummaryLabel.setVisible(true);
-        if (firstFailedView != null) {
-            workspaceHost.setActiveView(firstFailedView);
-            firstFailedView.focusCaretBlock();
-        }
-        return summary;
     }
 
     public boolean jumpToPanelStatement(String panelDocId, int sliceStart, int sliceEnd) {
@@ -302,7 +279,7 @@ public final class WtiMultiPanelBoardView extends Table {
     }
 
     private void loadPersistedOrSeedCards() {
-        final List<WtiBoardManifestStore.CardSpec> saved = WtiBoardManifestStore.loadManifest(documentStore);
+        final List<WtiBoardManifestStore.CardSpec> saved = boardStore.loadManifest();
         if (!saved.isEmpty()) {
             for (int i = 0; i < saved.size(); i++) {
                 final WtiBoardManifestStore.CardSpec spec = saved.get(i);
@@ -389,7 +366,9 @@ public final class WtiMultiPanelBoardView extends Table {
             }
         });
         // Always reload saved bytes by exact card ID so launches never reset or clobber saved cards.
-        final byte[] savedBytes = WtiBoardManifestStore.loadCardBytes(documentStore, docId);
+        final WtiBoardManifestStore.Card card = boardStore.openCard(docId, title, cardView.getSession());
+        cardView.setSaveTarget(card);
+        final byte[] savedBytes = card.getDiskBytes();
         final String effectiveSource = savedBytes != null
                 ? new String(savedBytes, StandardCharsets.UTF_8)
                 : initialSource;
@@ -440,15 +419,13 @@ public final class WtiMultiPanelBoardView extends Table {
     }
 
     private void persistManifest() {
-        final List<WtiBoardManifestStore.CardSpec> specs =
-                new ArrayList<WtiBoardManifestStore.CardSpec>(frames.size());
-        for (int i = 0; i < frames.size(); i++) {
-            final WtiBoardCardFrame f = frames.get(i);
-            specs.add(new WtiBoardManifestStore.CardSpec(
-                    f.getDocId(),
-                    f.getTitle(),
-                    f.getCardView().getSession().isReadOnly()));
+        final SaveAllSummary summary = boardStore.persist(false);
+        if (summary.hasFailures()) {
+            saveSummaryLabel.setText("Board metadata unsaved. " + summary.failures.get(0) + " Retry Save All.");
+            saveSummaryLabel.setStyle(theme.getDarkWarningStyle());
+            saveSummaryLabel.setVisible(true);
+        } else {
+            saveSummaryLabel.setVisible(false);
         }
-        WtiBoardManifestStore.saveManifest(documentStore, specs);
     }
 }
