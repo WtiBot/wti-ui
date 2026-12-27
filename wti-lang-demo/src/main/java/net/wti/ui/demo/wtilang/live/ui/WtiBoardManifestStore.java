@@ -149,6 +149,7 @@ final class WtiBoardManifestStore {
         int saved = 0;
         int unchanged = 0;
         int firstFailed = -1;
+        WtiSaveReceipt.Status firstFailureStatus = null;
         final List<String> failures = new ArrayList<String>();
         final List<CardSpec> specs = new ArrayList<CardSpec>();
         for (int i = 0; i < cards.size(); i++) {
@@ -157,6 +158,7 @@ final class WtiBoardManifestStore {
             if (!receipt.isSuccess()) {
                 if (firstFailed < 0) {
                     firstFailed = i;
+                    firstFailureStatus = receipt.getStatus();
                 }
                 failures.add(card.title + ": " + receipt.getMessage());
             } else if (receipt.getStatus() == WtiSaveReceipt.Status.NOTHING_NEW) {
@@ -169,10 +171,11 @@ final class WtiBoardManifestStore {
         if (failures.isEmpty()) {
             final WtiSaveReceipt receipt = saveManifest(specs);
             if (!receipt.isSuccess()) {
+                firstFailureStatus = receipt.getStatus();
                 failures.add("Board manifest: " + receipt.getMessage());
             }
         }
-        return new WtiMultiPanelBoardView.SaveAllSummary(saved, unchanged, failures, firstFailed);
+        return new WtiMultiPanelBoardView.SaveAllSummary(saved, unchanged, failures, firstFailed, firstFailureStatus);
     }
 
     private WtiSaveReceipt saveManifest(List<CardSpec> specs) {

@@ -78,6 +78,53 @@ class WtiBoardPersistenceSpec extends Specification {
         original.snapshot.dirty
     }
 
+    def "Save All points to the conflicting card and advises copying edits before reopening"() {
+        given:
+        def neighbor = open('neighbor', 'first')
+        def draft = open('draft', 'second')
+        assert !board.persist(true).hasFailures()
+        byte[] previous = files.load(MANIFEST_DOC_ID)
+        neighbor.pasteRaw('saved ')
+        draft.pasteRaw('local ')
+        byte[] external = "Café  \r\n".getBytes('UTF-8')
+        files.save('draft', 'other', external)
+
+        when:
+        def result = board.persist(true)
+        def line = result.toSummaryLine()
+
+        then:
+        result.savedCount == 1
+        result.firstFailed == 1
+        line.contains('Title draft')
+        line.contains('Board metadata unsaved.')
+        line.contains('Copy your edits before reopening.')
+        !line.contains('Retry Save All')
+        files.load('neighbor') == 'saved first'.getBytes('UTF-8')
+        !neighbor.snapshot.dirty
+        draft.snapshot.dirty
+        draft.source == 'local second'
+        files.load('draft') == external
+        files.load(MANIFEST_DOC_ID) == previous
+    }
+
+    def "Save All reports a manifest conflict without suggesting retry or targeting a card"() {
+        given:
+        open('saved', 'first')
+        assert !board.persist(true).hasFailures()
+        byte[] external = "saved\ttrue\tRenamed\n".getBytes('UTF-8')
+        files.save(MANIFEST_DOC_ID, 'other', external)
+
+        when:
+        def result = board.persist(true)
+
+        then:
+        result.firstFailed == -1
+        result.toSummaryLine().contains('Board manifest')
+        !result.toSummaryLine().contains('Retry Save All')
+        files.load(MANIFEST_DOC_ID) == external
+    }
+
     def "manifest failure leaves old membership readable and retry keeps successful writes (save edits #saveEdits)"() {
         given:
         boolean fail = false
@@ -103,8 +150,10 @@ class WtiBoardPersistenceSpec extends Specification {
 
         then:
         result.hasFailures()
+        result.firstFailed == -1
         result.toSummaryLine().contains('manifest')
         result.toSummaryLine().contains('Retry Save All')
+        !result.toSummaryLine().contains('Copy your edits')
         result.savedCount == 1
         files.load('new') == 'second'.getBytes('UTF-8')
         files.load(MANIFEST_DOC_ID) == previous

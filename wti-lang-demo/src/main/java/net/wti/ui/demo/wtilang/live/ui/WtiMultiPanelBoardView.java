@@ -12,6 +12,7 @@ import net.wti.ui.demo.wtilang.live.model.InMemoryWtiCitationProvider;
 import net.wti.ui.demo.wtilang.live.model.WtiCitationProvider;
 import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement;
 import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider;
+import net.wti.ui.demo.wtilang.live.model.WtiSaveReceipt;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -40,9 +41,12 @@ public final class WtiMultiPanelBoardView extends Table {
         public final List<String> failures;
 
         final int firstFailed;
+        private final WtiSaveReceipt.Status firstFailureStatus;
 
-        SaveAllSummary(int savedCount, int unchangedCount, List<String> failures, int firstFailed) {
+        SaveAllSummary(int savedCount, int unchangedCount, List<String> failures, int firstFailed,
+                       WtiSaveReceipt.Status firstFailureStatus) {
             this.firstFailed = firstFailed;
+            this.firstFailureStatus = firstFailureStatus;
             this.savedCount = savedCount;
             this.unchangedCount = unchangedCount;
             this.failures = Collections.unmodifiableList(new ArrayList<String>(failures));
@@ -62,7 +66,10 @@ public final class WtiMultiPanelBoardView extends Table {
                 sb.append(", ").append(failures.size()).append(" FAILED (")
                         .append(failures.get(0))
                         .append(failures.size() > 1 ? ", +" + (failures.size() - 1) + " more" : "")
-                        .append("). Board metadata unsaved. Retry Save All.");
+                        .append("). Board metadata unsaved. ")
+                        .append(firstFailureStatus == WtiSaveReceipt.Status.CONFLICT
+                                ? "Copy your edits before reopening."
+                                : "Retry Save All.");
             }
             return sb.toString();
         }
@@ -214,6 +221,7 @@ public final class WtiMultiPanelBoardView extends Table {
         final SaveAllSummary summary = boardStore.persist(true);
         showSummary(summary);
         if (summary.firstFailed >= 0) {
+            // addPanel registers cards and panels in the same order, so their indices must stay aligned.
             panels.get(summary.firstFailed).focusCaretBlock();
         }
         return summary;
