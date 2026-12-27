@@ -6,6 +6,7 @@ import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
 import com.badlogic.gdx.scenes.scene2d.Stage;
+import com.badlogic.gdx.scenes.scene2d.ui.Cell;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.SelectBox;
@@ -62,6 +63,7 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
     private static final String PREV_GLYPH = "\u2039";
     private static final String NEXT_GLYPH = "\u203a";
+    private static final float MIN_COMPANION_WIDTH = 840f;
 
     private final WtiDemoRendererAdapter renderer;
     private final WtiDemoShellTheme theme;
@@ -72,6 +74,10 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private final TextButton zoomResetButton;
     private final TextButton zoomInButton;
     private final Label dialectPinLabel;
+    private final Label sourceHeaderLabel;
+    private final TextButton sourcePreviewButton;
+    private final WtiDemoDraftPreview draftPreview;
+    private final Table sourceContent;
     private final Label sourceHeaderStatsLabel;
     private final Label sourceLabel;
     private final ScrollPane sourceScrollPane;
@@ -96,9 +102,11 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     private Table splitTableRef;
     private Table leftPaneRef;
     private Table splitDividerRef;
-    private Table rightPaneRef;
+    private Cell<Table> sourcePaneSlot;
+    private Cell<Table> splitDividerSlot;
     private boolean detailsVisible;
-    private boolean sourcePaneVisible = true;
+    private boolean sourcePaneRequested = true;
+    private boolean previewRequested;
 
     private ZoomListener zoomListener;
     private boolean updatingSelection;
@@ -176,13 +184,24 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
 
         this.metadataBar = new WtiDemoMetadataBar(theme);
         this.warningBanner = new WtiDemoWarningBanner(theme);
+        this.sourceHeaderLabel = new Label("Source (exact verbatim)", theme.getUi());
+        this.sourcePreviewButton = new TextButton("Preview", theme.getButton());
+        this.sourcePreviewButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                toggleSourcePreview();
+            }
+        });
+        this.draftPreview = new WtiDemoDraftPreview(theme, (entry, source) ->
+                renderer.render(copyEntryWithSource(entry, source), WtiDemoInteractionListener.NONE));
         this.sourceHeaderStatsLabel = new Label("", theme.getMuted());
         this.sourceHeaderStatsLabel.setAlignment(Align.right);
+        this.sourceHeaderStatsLabel.setEllipsis(true);
         this.sourceLabel = new Label("", theme.getSource());
         this.sourceLabel.setWrap(true);
         this.sourceLabel.setAlignment(Align.topLeft);
 
-        final Table sourceContent = new Table();
+        this.sourceContent = new Table();
         sourceContent.top().left();
         sourceContent.add(sourceLabel).growX().top().left().pad(12f);
         this.sourceScrollPane = new ScrollPane(sourceContent, theme.getScrollPane());
@@ -611,8 +630,11 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
             leftHeader.setBackground(theme.getBar());
         }
         leftHeader.pad(5f, 12f, 5f, 12f);
-        leftHeader.add(new Label("Source (exact verbatim)", theme.getUi())).left().expandX();
-        leftHeader.add(sourceHeaderStatsLabel).right();
+        leftHeader.add(sourceHeaderLabel).left().padRight(8f);
+        if (liveModeHost.supportsLiveEditor()) {
+            leftHeader.add(sourcePreviewButton).height(29f).padRight(6f);
+        }
+        leftHeader.add(sourceHeaderStatsLabel).growX().minWidth(0f).right();
 
         final Table leftPane = new Table();
         leftPane.setClip(true);
@@ -653,24 +675,82 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
         this.splitTableRef = split;
         this.leftPaneRef = leftPane;
         this.splitDividerRef = buildDivider(2f, false);
-        this.rightPaneRef = rightPane;
+        this.sourcePaneSlot = split.add((Table) null).minWidth(0f).fill();
+        this.splitDividerSlot = split.add((Table) null).growY().width(0f);
+        split.add(rightPane).grow().uniformX().minWidth(0f);
         rebuildSplitPanes();
         return split;
     }
 
     private void rebuildSplitPanes() {
-        if (splitTableRef == null || rightPaneRef == null) {
+        if (sourcePaneSlot == null) {
             return;
         }
-        splitTableRef.clearChildren();
-        if (sourcePaneVisible && leftPaneRef != null) {
-            splitTableRef.add(leftPaneRef).grow().uniformX().minWidth(0f);
-            splitTableRef.add(splitDividerRef).width(2f).growY();
-            splitTableRef.add(rightPaneRef).grow().uniformX().minWidth(0f);
-        } else {
-            splitTableRef.add(rightPaneRef).grow().minWidth(0f);
+        final boolean show = isSourcePaneVisible();
+        final Table wantedPane = show ? leftPaneRef : null;
+        if (sourcePaneSlot.getActor() != wantedPane) {
+            // Keep the editor mounted so resize/hide cannot clear its keyboard focus.
+            sourcePaneSlot.setActor(wantedPane).expand(show, show).uniform(show, false);
+            splitDividerSlot.setActor(show ? splitDividerRef : null).width(show ? 2f : 0f);
+            splitTableRef.invalidateHierarchy();
         }
-        invalidateHierarchy();
+        updateSourceToggleLabel();
+    }
+
+    @Override
+    protected void sizeChanged() {
+        super.sizeChanged();
+        rebuildSplitPanes();
+    }
+
+    @Override
+    public void act(float delta) {
+        // Coalesce pending document edits to one optional reader projection per frame.
+        refreshSourcePreview();
+        super.act(delta);
+    }
+
+    private boolean companionFits() {
+        return getWidth() <= 0f || getWidth() >= MIN_COMPANION_WIDTH;
+    }
+
+    private void updateSourceToggleLabel() {
+        sourceToggleButton.setDisabled(!companionFits());
+        if (!companionFits()) {
+            sourceToggleButton.setText("Side Pane");
+        } else if (isSourcePaneVisible()) {
+            sourceToggleButton.setText(sourceScrollPane.getActor() == draftPreview ? "Hide Preview" : "Hide Source");
+        } else {
+            sourceToggleButton.setText("Show Side Pane");
+        }
+    }
+
+    void toggleSourcePreview() {
+        if (isSourcePaneVisible() && selectedEntry != null
+                && liveModeHost.getSingleDocumentDraft() != null) {
+            previewRequested = !previewRequested;
+            refreshSourcePreview();
+        }
+    }
+
+    private void refreshSourcePreview() {
+        final String draft = isSourcePaneVisible() && selectedEntry != null
+                ? liveModeHost.getSingleDocumentDraft() : null;
+        final boolean preview = previewRequested && draft != null;
+        final Table wantedPane = preview ? draftPreview : sourceContent;
+        sourcePreviewButton.setDisabled(draft == null);
+        if (sourceScrollPane.getActor() != wantedPane) {
+            sourceScrollPane.setActor(wantedPane);
+            sourceScrollPane.setScrollY(0f);
+            sourceHeaderLabel.setText(preview ? "Preview (read-only)" : "Source (exact verbatim)");
+            sourcePreviewButton.setText(preview ? "Source" : "Preview");
+            updateSourceToggleLabel();
+        }
+        if (preview) {
+            draftPreview.showDraft(selectedEntry, draft);
+        } else {
+            draftPreview.clearDraft();
+        }
     }
 
     private void refreshMetadataSlot() {
@@ -935,13 +1015,14 @@ public final class WtiDemoSplitShell extends Table implements WtiDemoShellView {
     }
 
     public void toggleSourcePaneVisible() {
-        sourcePaneVisible = !sourcePaneVisible;
-        sourceToggleButton.setText(sourcePaneVisible ? "Hide Source" : "Show Source");
-        rebuildSplitPanes();
+        if (companionFits()) {
+            sourcePaneRequested = !sourcePaneRequested;
+            rebuildSplitPanes();
+        }
     }
 
     public boolean isSourcePaneVisible() {
-        return sourcePaneVisible;
+        return sourcePaneRequested && companionFits();
     }
 
     public boolean isDetailsVisible() {

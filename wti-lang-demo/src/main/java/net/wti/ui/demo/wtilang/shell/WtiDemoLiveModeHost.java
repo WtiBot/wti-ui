@@ -174,6 +174,11 @@ final class WtiDemoLiveModeHost {
         return (liveEditorEnabled && liveEditorView != null) || isMultiPanelEnabled();
     }
 
+    String getSingleDocumentDraft() {
+        return liveEditorEnabled && !multiPanelEnabled && liveEditorView != null
+                ? liveEditorView.getSession().getSource() : null;
+    }
+
     WtiStructuredDocumentView getActiveView() {
         return workspaceHost != null && workspaceHost.getActiveView() != null
                 ? workspaceHost.getActiveView()

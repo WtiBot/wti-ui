@@ -11,6 +11,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Label
 import com.badlogic.gdx.scenes.scene2d.ui.List as GdxList
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.SelectBox
+import com.badlogic.gdx.scenes.scene2d.ui.Table
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton
 import com.badlogic.gdx.scenes.scene2d.utils.BaseDrawable
 import com.badlogic.gdx.utils.Disposable
@@ -23,6 +24,7 @@ import net.wti.ui.components.wti.doc.WtiDocPiece
 import net.wti.ui.components.wti.doc.WtiDocRow
 import net.wti.ui.components.wti.doc.WtiDocSection
 import net.wti.ui.components.wti.doc.WtiDocUnsupported
+import net.wti.ui.components.wti.view.WtiDocPage
 import net.wti.ui.components.wti.view.WtiDocStyle
 import net.wti.ui.demo.wtilang.api.WtiDemoInteractionListener
 import net.wti.ui.demo.wtilang.api.WtiDemoRendererAdapter
@@ -31,8 +33,13 @@ import net.wti.ui.demo.wtilang.api.WtiExampleCatalog
 import net.wti.ui.demo.wtilang.api.WtiExampleEntry
 import net.wti.ui.demo.wtilang.api.WtiFeatureStatus
 import net.wti.ui.demo.wtilang.api.WtiRenderedDocument
+import net.wti.ui.demo.wtilang.editor.InMemoryWtiDocumentStore
+import net.wti.ui.demo.wtilang.r2.WtiR2DemoRendererAdapter
 import spock.lang.Specification
 import spock.lang.Unroll
+
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 /// Headless Spock specification for {@link WtiDemoSplitShell} backed by a stub renderer
 /// adapter and zero-GL bitmap font fixtures.
@@ -306,6 +313,125 @@ class WtiDemoSplitShellSpec extends Specification {
 
         then:
         1 * disposable.dispose()
+    }
+
+    def "companion preview renders the current exact unsaved draft using the real reader"() {
+        given:
+        String original = "*Bold* original\r\ntrailing spaces  \r\n"
+        def pin = WtiDialectPin.r2Pinned()
+        def theme = headlessTheme()
+        def store = new InMemoryWtiDocumentStore()
+        def shell = new WtiDemoSplitShell(
+                catalogOf(pin, [entry("draft-demo", "Draft", WtiFeatureStatus.WORKS, original)]),
+                new WtiR2DemoRendererAdapter(theme.docStyle), theme, store)
+        shell.setSize(1280f, 820f)
+        def session = shell.liveEditorView.session
+        def raw = shell.sourceScrollPane.actor
+
+        when:
+        shell.toggleSourcePreview()
+        def firstPage = companionPreviewPage(shell)
+
+        then:
+        firstPage.document.revision == draftRevision("draft-demo", original)
+        firstPage.document.pieces().collect { it.text }.join("").contains("Bold original")
+        !firstPage.document.pieces().collect { it.text }.join("").contains("*Bold*")
+
+        when:
+        session.setCaret(original.indexOf("original"), false)
+        session.typeChar('X' as char)
+        session.typeChar('Y' as char)
+        shell.act(0.02f)
+        def latestPage = companionPreviewPage(shell)
+        String latest = original.replace("original", "XYoriginal")
+
+        then:
+        latestPage.document.revision == draftRevision("draft-demo", latest)
+        latestPage.document.pieces().collect { it.text }.join("").contains("XYoriginal")
+        session.source == latest
+        session.snapshot.dirty
+        !store.exists("draft-demo")
+
+        when: "caret motion alone and returning to verbatim source"
+        session.setCaret(0, false)
+        shell.act(0.02f)
+
+        then:
+        companionPreviewPage(shell).is(latestPage)
+
+        when:
+        shell.toggleSourcePreview()
+
+        then:
+        shell.sourceScrollPane.actor.is(raw)
+        shell.sourceLabel.text.toString() == latest
+        shell.lineEndingSummary == "CRLF"
+        session.source == latest
+        session.snapshot.dirty
+    }
+
+    def "narrow widths and Reader View suspend preview without reloading the live draft"() {
+        given:
+        def theme = headlessTheme()
+        def shell = new WtiDemoSplitShell(
+                catalogOf(WtiDialectPin.r2Pinned(),
+                        [entry("draft-demo", "Draft", WtiFeatureStatus.WORKS, "Original.\n")]),
+                new WtiR2DemoRendererAdapter(theme.docStyle), theme, new InMemoryWtiDocumentStore())
+        shell.setSize(1280f, 820f)
+        def raw = shell.sourceScrollPane.actor
+        def editor = shell.liveEditorView
+        def mountedEditor = editor.parent
+        def session = editor.session
+        session.typeChar('A' as char)
+        shell.toggleSourcePreview()
+
+        when:
+        shell.setSize(800f, 820f)
+        shell.act(0.02f)
+        session.typeChar('B' as char)
+
+        then:
+        !shell.isSourcePaneVisible()
+        shell.sourceScrollPane.actor.is(raw)
+        editor.parent.is(mountedEditor)
+        session.snapshot.dirty
+
+        when:
+        shell.setSize(1280f, 820f)
+        shell.act(0.02f)
+
+        then:
+        shell.isSourcePaneVisible()
+        companionPreviewPage(shell).document.revision == draftRevision("draft-demo", session.source)
+        editor.parent.is(mountedEditor)
+
+        when:
+        shell.toggleLiveEditorMode()
+        shell.act(0.02f)
+
+        then:
+        !shell.isLiveEditorEnabled()
+        shell.sourceScrollPane.actor.is(raw)
+        shell.displayedSourceText == session.source
+        session.snapshot.dirty
+
+        when:
+        shell.toggleLiveEditorMode()
+        shell.act(0.02f)
+
+        then:
+        shell.liveEditorView.is(editor)
+        companionPreviewPage(shell).document.revision == draftRevision("draft-demo", session.source)
+        session.snapshot.dirty
+    }
+
+    private static WtiDocPage companionPreviewPage(WtiDemoSplitShell shell) {
+        return ((Table) shell.sourceScrollPane.actor).children.first() as WtiDocPage
+    }
+
+    private static String draftRevision(String id, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8)
+        return id + "@" + MessageDigest.getInstance("SHA-256").digest(bytes).encodeHex().toString()
     }
 
     private WtiExampleEntry entry(String id, String title, WtiFeatureStatus status, String source) {
