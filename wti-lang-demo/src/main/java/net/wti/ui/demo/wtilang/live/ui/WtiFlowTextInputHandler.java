@@ -134,7 +134,9 @@ final class WtiFlowTextInputHandler extends InputListener {
         final boolean alt = isAltDown();
         final boolean shift = isShiftDown();
 
-        if (alt && !ctrl && handleEmbedVariantHotkey(keycode)) {
+        // Opening modes require physical Ctrl, unlike shortcuts that also accept Command.
+        if (ctrl && !alt && !shift && !Gdx.input.isKeyPressed(Input.Keys.SYM)
+                && !session.isReadOnly() && handleEmbedVariantHotkey(keycode)) {
             return true;
         }
         if (handleCtrlShortcuts(keycode, ctrl, shift)) {
