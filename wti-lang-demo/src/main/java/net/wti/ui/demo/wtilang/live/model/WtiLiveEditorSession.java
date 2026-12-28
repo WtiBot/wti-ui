@@ -22,6 +22,7 @@ import net.wti.ui.demo.wtilang.r2.WtiR2DocSource;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.List;
 
@@ -407,8 +408,8 @@ public final class WtiLiveEditorSession {
     public String cutSelection() {
         final String selected = getSelectedText();
         if (selected.isEmpty() || !guardWritable()
-                || !guardClosedEmbedDeletion(Math.min(caretOffset, selectionAnchor),
-                        Math.max(caretOffset, selectionAnchor), true)) {
+                || !guardClosedEmbedSplice(TextEdit.delete(Math.min(caretOffset, selectionAnchor),
+                        Math.max(caretOffset, selectionAnchor)), true)) {
             return "";
         }
         backspace();
@@ -483,6 +484,10 @@ public final class WtiLiveEditorSession {
         }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
+        return extractToSection(selStart, selEnd, variant, defaultLabel);
+    }
+
+    private long extractToSection(int selStart, int selEnd, WtiEmbedVariant variant, String defaultLabel) {
         final WtiDocumentTransform.EditPlan plan =
                 WtiDocumentTransform.extractToSection(source, selStart, selEnd, variant, defaultLabel);
         if (!guardClosedEmbedSplice(plan.getEdit(), selStart != selEnd)) {
@@ -504,12 +509,7 @@ public final class WtiLiveEditorSession {
             return;
         }
         final int pos = Math.min(caretOffset, selectionAnchor);
-        if (!guardClosedEmbedDeletion(pos, pos, false)) {
-            return;
-        }
-        selectionAnchor = pos;
-        caretOffset = pos;
-        extractSelectionToSection(variant, defaultLabel);
+        extractToSection(pos, pos, variant, defaultLabel);
     }
 
     public boolean renameEmbedLabel(long embedId, String newRawLabel) {
@@ -624,15 +624,23 @@ public final class WtiLiveEditorSession {
             return 0;
         }
         // Validate each original span, not the whole-document splice used to apply the batch.
+        final List<TextEdit> edits = new ArrayList<>(matches.size());
         for (WtiTextSearcher.MatchSpan match : matches) {
             if (embedTracker.replacementWouldEditHiddenOrStructuralText(match.getStart(), match.getEnd())) {
                 statusMessage = "Replace All blocked: a match touches a closed section or section syntax. No changes made.";
                 publish();
                 return 0;
             }
+            edits.add(new TextEdit(match.getStart(), match.getEnd(), replacement == null ? "" : replacement));
         }
         final WtiDocumentTransform.EditPlan plan =
                 WtiDocumentTransform.replaceAllMatches(source, replacement, caretOffset, matches);
+        if (!embedTracker.preservesClosedEmbeds(edits, false,
+                () -> WtiParser.parse(plan.getEdit().text()))) {
+            statusMessage = "Replace All blocked: nearby edits would change a closed section. No changes made.";
+            publish();
+            return 0;
+        }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         applySpliceAndReparse(plan.getEdit(), plan.getNewCaret(), true);
         statusMessage = plan.getStatusMessage();
@@ -778,11 +786,13 @@ public final class WtiLiveEditorSession {
         }
         final char deletedChar = source.charAt(deleteFrom);
         final boolean structural = deletedChar == '{' || deletedChar == '}';
-        applyEdit(
+        if (!applyEdit(
                 new TextEdit(deleteFrom, caretOffset, ""),
                 deleteFrom,
                 structural ? WtiLiveUndoStack.EditKind.STRUCTURAL : WtiLiveUndoStack.EditKind.DELETE_RUN,
-                structural);
+                structural)) {
+            return;
+        }
         if (linkController.updateAfterBackspace(deletedChar, source, caretOffset)) {
             publish();
         } else if (!linkController.isActive() && citationController.refreshTrigger(parseResult, source, caretOffset)) {
@@ -1209,11 +1219,15 @@ public final class WtiLiveEditorSession {
     }
 
     private void morphIntoSectionEditor(WtiParserContextHelper.EmbedOpenerMatch opener) {
+        final TextEdit edit = new TextEdit(caretOffset, caretOffset, "{}");
+        if (!guardClosedEmbedSplice(edit, false)) {
+            return;
+        }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         linkController.clear();
         embedTracker.clearJustExited();
         final int newCaret = caretOffset + 1;
-        applySpliceAndReparse(new TextEdit(caretOffset, caretOffset, "{}"), newCaret, true);
+        applySpliceAndReparse(edit, newCaret, true);
         embedTracker.openAndFocusEnclosing(parseResult, newCaret);
         statusMessage = "Opened " + opener.getVariant().getBadge()
                 + " section \u2014 type } to exit bottom, { to exit top";
@@ -1259,9 +1273,13 @@ public final class WtiLiveEditorSession {
         if (lbrace == null || rbrace == null) {
             return false;
         }
+        final TextEdit edit = TextEdit.delete(lbrace.offset(), rbrace.endOffset());
+        if (!guardClosedEmbedSplice(edit, false)) {
+            return true; // Handled by the guard; do not fall back to deleting one brace.
+        }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         embedTracker.collapse(activeId);
-        applySpliceAndReparse(new TextEdit(lbrace.offset(), rbrace.endOffset(), ""), lbrace.offset(), true);
+        applySpliceAndReparse(edit, lbrace.offset(), true);
         statusMessage = "Unwound empty section";
         bumpStructureAndPublish();
         return true;
@@ -1272,7 +1290,16 @@ public final class WtiLiveEditorSession {
     }
 
     private boolean guardClosedEmbedSplice(TextEdit edit, boolean explicitSelection) {
-        return guardClosedEmbedDeletion(edit.start(), edit.end(), explicitSelection);
+        if (!guardClosedEmbedDeletion(edit.start(), edit.end(), explicitSelection)) {
+            return false;
+        }
+        if (!embedTracker.preservesClosedEmbeds(Collections.singletonList(edit), explicitSelection,
+                () -> WtiParser.parse(edit.applyTo(source)))) {
+            statusMessage = "Closed section: this nearby edit would change its structure. No changes made.";
+            publish();
+            return false;
+        }
+        return true;
     }
 
     private boolean applyEdit(TextEdit edit, int newCaret, WtiLiveUndoStack.EditKind editKind, boolean structural) {

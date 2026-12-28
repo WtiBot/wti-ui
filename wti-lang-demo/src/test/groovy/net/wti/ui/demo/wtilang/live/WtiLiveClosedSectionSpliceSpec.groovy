@@ -123,4 +123,43 @@ class WtiLiveClosedSectionSpliceSpec extends Specification {
         session.undo()
         session.source == original
     }
+
+    def "Replace All cannot make an existing escape consume a closed opener from outside its span"() {
+        given:
+        String raw = "\\ [note]->{Café😀}\r\n"
+        session.loadDocument('escape', raw, raw.getBytes(UTF_8))
+        assert session.collectSectionLabels() == ['note']
+
+        expect:
+        session.replaceAllMatches(' ', '', true) == 0
+        Arrays.equals(session.source.getBytes(UTF_8), raw.getBytes(UTF_8))
+        session.collectSectionLabels() == ['note']
+        session.snapshot.statusMessage.contains('nearby edits')
+        !session.snapshot.canUndo()
+    }
+
+    def "typing an escape at the opener is refused but adjoining ordinary text is safe"() {
+        given:
+        String raw = '[note]->{Café😀}' + '\r\n'
+        session.loadDocument('escape', raw, raw.getBytes(UTF_8))
+        assert session.collectSectionLabels() == ['note']
+
+        when:
+        session.typeChar('\\' as char)
+
+        then:
+        Arrays.equals(session.source.getBytes(UTF_8), raw.getBytes(UTF_8))
+        session.collectSectionLabels() == ['note']
+        session.snapshot.statusMessage.contains('nearby edit')
+        !session.snapshot.canUndo()
+
+        when:
+        session.typeChar('x' as char)
+
+        then:
+        session.source == 'x' + raw
+        session.collectSectionLabels() == ['note']
+        session.undo()
+        session.source == raw
+    }
 }
