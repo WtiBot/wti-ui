@@ -9,6 +9,7 @@ public final class WtiSaveReceipt {
         NOTHING_NEW,
         CONFLICT,
         INVALID_SYNTAX,
+        READ_ONLY,
         IO_ERROR
     }
 
@@ -66,6 +67,10 @@ public final class WtiSaveReceipt {
         return new WtiSaveReceipt(Status.INVALID_SYNTAX, message, "", "", 0);
     }
 
+    public static WtiSaveReceipt readOnly() {
+        return new WtiSaveReceipt(Status.READ_ONLY, "Read-only card: unlock it to save edits.", "", "", 0);
+    }
+
     public static WtiSaveReceipt ioError(String message) {
         return new WtiSaveReceipt(Status.IO_ERROR, message, "", "", 0);
     }
@@ -110,6 +115,8 @@ public final class WtiSaveReceipt {
                 return " Conflict ";
             case INVALID_SYNTAX:
                 return " Syntax Issue ";
+            case READ_ONLY:
+                return " Read-only ";
             default:
                 return " Save Failed ";
         }

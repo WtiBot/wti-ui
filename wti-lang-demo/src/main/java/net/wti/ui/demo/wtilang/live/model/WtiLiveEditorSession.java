@@ -454,7 +454,7 @@ public final class WtiLiveEditorSession {
     }
 
     public void pasteEscapingBraces(String text) {
-        if (text == null || text.isEmpty()) {
+        if (text == null || text.isEmpty() || !guardWritable()) {
             return;
         }
         paste(text.replace("{", "\\{").replace("}", "\\}"));
@@ -482,6 +482,9 @@ public final class WtiLiveEditorSession {
     }
 
     public void insertSectionAtCaret(WtiEmbedVariant variant, String defaultLabel) {
+        if (!guardWritable()) {
+            return;
+        }
         final int pos = Math.min(caretOffset, selectionAnchor);
         selectionAnchor = pos;
         caretOffset = pos;
@@ -1053,6 +1056,25 @@ public final class WtiLiveEditorSession {
     }
 
     public WtiSaveReceipt save(WtiSaveTarget target) {
+        if (readOnly) {
+            final WtiSaveReceipt refused = WtiSaveReceipt.readOnly();
+            this.lastSaveReceipt = refused;
+            statusMessage = refused.getMessage();
+            publish();
+            return refused;
+        }
+        return persist(target);
+    }
+
+    /** Internal board bootstrap: materialize only a clean seed with no existing disk baseline. */
+    public WtiSaveReceipt materializeCleanSeed(WtiSaveTarget target) {
+        if (target == null || lastKnownDiskBytes != null || !source.equals(savedSource)) {
+            return WtiSaveReceipt.conflict("No clean unsaved seed to materialize.", "");
+        }
+        return persist(target);
+    }
+
+    private WtiSaveReceipt persist(WtiSaveTarget target) {
         final WtiSaveTarget active = target != null ? target : defaultSaveTarget;
         if (active == null) {
             final WtiSaveReceipt err = WtiSaveReceipt.ioError("No save target configured");
@@ -1165,7 +1187,9 @@ public final class WtiLiveEditorSession {
             publish();
             return;
         }
-        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        if (!readOnly) {
+            recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        }
         linkController.clear();
         embedTracker.markExited(embedId, side);
         final int targetOffset = side == JustExitedSide.BEFORE_TOP

@@ -217,4 +217,34 @@ class WtiBoardPersistenceSpec extends Specification {
         files.load('seed') == 'external'.getBytes('UTF-8')
         !files.exists(MANIFEST_DOC_ID)
     }
+
+    def "Save All writes an editable neighbor but never flushes a locked draft"() {
+        given:
+        def locked = open('locked', "Café 😀\r\n")
+        def editable = open('editable', 'before')
+        assert !board.persist(true).hasFailures()
+        locked.pasteRaw('private draft ')
+        locked.readOnly = true
+        editable.pasteRaw('save ')
+
+        when:
+        def result = board.persist(true)
+
+        then:
+        result.hasFailures()
+        result.firstFailed == 0
+        result.savedCount == 1
+        result.toSummaryLine().contains('Read-only card')
+        files.load('locked') == "Café 😀\r\n".getBytes('UTF-8')
+        files.load('editable') == 'save before'.getBytes('UTF-8')
+        locked.snapshot.dirty
+        locked.snapshot.canUndo()
+
+        when:
+        locked.readOnly = false
+
+        then:
+        !board.persist(true).hasFailures()
+        files.load('locked') == "private draft Café 😀\r\n".getBytes('UTF-8')
+    }
 }

@@ -114,4 +114,103 @@ class WtiLiveReadOnlyCardSpec extends Specification {
         session.source == original
         !session.snapshot.canUndo()
     }
+
+    def "a dirty locked card cannot save through its target or the legacy store"() {
+        given:
+        def writes = []
+        def target = { id, rev, bytes, expected ->
+            writes << bytes
+            net.wti.ui.demo.wtilang.live.model.WtiSaveReceipt.saved(rev, bytes.length)
+        } as net.wti.ui.demo.wtilang.live.model.WtiSaveTarget
+        def store = [
+            save: { id, rev, bytes -> writes << bytes },
+            load: { id -> original.getBytes(UTF_8) },
+            exists: { id -> true }
+        ] as net.wti.ui.demo.wtilang.editor.WtiDocumentStore
+        session.pasteRaw('draft ')
+        session.readOnly = true
+        def before = session.snapshot
+
+        expect:
+        !session.save(target).success
+        !session.save(store).saved
+        !session.materializeCleanSeed(target).success
+        session.snapshot.statusMessage.startsWith('Read-only card')
+        writes.empty
+        session.snapshot.source == before.source
+        session.snapshot.dirty
+        session.snapshot.canUndo()
+        !session.snapshot.canRedo()
+
+        when:
+        session.readOnly = false
+
+        then:
+        session.save(target).success
+        writes.size() == 1
+        Arrays.equals(writes[0], before.source.getBytes(UTF_8))
+        !session.snapshot.dirty
+    }
+
+    def "Escape can leave an open section without consuming locked history"() {
+        given:
+        String section = '[note]->{Café 😀 text}\r\n'
+        session.loadDocument('section', section, section.getBytes(UTF_8))
+        session.pasteRaw('first ')
+        session.pasteRaw('second ')
+        assert session.undo()
+        session.readOnly = true
+        session.setCaret(session.source.indexOf('note') + 1, false)
+        session.insertNewline() // Enter on the link label is still navigation.
+        def before = session.snapshot
+
+        expect:
+        before.canUndo()
+        before.canRedo()
+        session.escape()
+        session.snapshot.source == before.source
+        session.snapshot.canUndo()
+        session.snapshot.canRedo()
+        !session.escape()
+
+        when:
+        session.readOnly = false
+
+        then:
+        session.redo()
+        session.source == 'first second ' + section
+    }
+
+    def "locked insert and escaped paste leave the selected bytes and refusal intact"() {
+        given:
+        session.readOnly = true
+        session.selectRange(0, original.indexOf(' [notes]'))
+        def before = session.snapshot
+
+        when:
+        session.insertSectionAtCaret(net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant.SEPARATE_LARGE, 'new')
+
+        then:
+        session.snapshot.selectionStart == before.selectionStart
+        session.snapshot.selectionEnd == before.selectionEnd
+        session.snapshot.statusMessage.startsWith('Read-only card')
+
+        when:
+        session.pasteEscapingBraces('{x}')
+
+        then:
+        session.snapshot.statusMessage.startsWith('Read-only card')
+        session.snapshot.source == before.source
+        !session.snapshot.dirty
+        !session.snapshot.canUndo()
+
+        when:
+        session.readOnly = false
+        session.pasteEscapingBraces('{x}')
+
+        then:
+        session.source.startsWith('\\{x\\}')
+        session.undo()
+        session.source == original
+    }
 }
