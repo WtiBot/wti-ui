@@ -537,7 +537,7 @@ public final class WtiLiveEditorSession {
     }
 
     public boolean revertToSaved() {
-        if (source.equals(savedSource)) {
+        if (!guardWritable() || source.equals(savedSource)) {
             return false;
         }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
@@ -578,6 +578,9 @@ public final class WtiLiveEditorSession {
     }
 
     public boolean replaceSelectionIfMatches(String query, String replacement, boolean caseSensitive) {
+        if (!guardWritable()) {
+            return false;
+        }
         final int s = Math.min(caretOffset, selectionAnchor);
         final int e = Math.max(caretOffset, selectionAnchor);
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.replaceSelectionIfMatches(
@@ -590,6 +593,9 @@ public final class WtiLiveEditorSession {
     }
 
     public int replaceAllMatches(String query, String replacement, boolean caseSensitive) {
+        if (!guardWritable()) {
+            return 0;
+        }
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.replaceAllMatches(
                 source, query, replacement, caretOffset, caseSensitive);
         if (plan == null) {
@@ -923,6 +929,9 @@ public final class WtiLiveEditorSession {
     }
 
     public void applyLinkSuggestion(WtiLinkSuggestion suggestion) {
+        if (!guardWritable()) {
+            return;
+        }
         final WtiLinkIntentController.ApplyPlan plan = linkController.planApplySuggestion(suggestion, source);
         if (plan == null) {
             return;
@@ -1016,6 +1025,9 @@ public final class WtiLiveEditorSession {
     // ---- undo / redo / save ----
 
     public boolean undo() {
+        if (!guardWritable()) {
+            return false;
+        }
         final WtiLiveUndoStack.UndoFrame prev = undoStack.undo(captureUndoFrame(WtiLiveUndoStack.EditKind.STRUCTURAL));
         if (prev == null) {
             return false;
@@ -1027,6 +1039,9 @@ public final class WtiLiveEditorSession {
     }
 
     public boolean redo() {
+        if (!guardWritable()) {
+            return false;
+        }
         final WtiLiveUndoStack.UndoFrame next = undoStack.redo(captureUndoFrame(WtiLiveUndoStack.EditKind.STRUCTURAL));
         if (next == null) {
             return false;
