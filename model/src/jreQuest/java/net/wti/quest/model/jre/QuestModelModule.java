@@ -7,6 +7,7 @@ import net.wti.quest.api.QuestDefinition;
 import net.wti.quest.api.QuestRequirements;
 import net.wti.quest.api.QuestSnapshot;
 import net.wti.quest.api.RecurrenceRule;
+import net.wti.quest.api.ScheduledQuest;
 import net.wti.time.api.ModelDay;
 import net.wti.time.api.ModelDuration;
 import net.wti.time.api.TimeAnchor;
@@ -39,6 +40,7 @@ public final class QuestModelModule {
         add(module, models, QuestSnapshot.class);
         add(module, models, QuestCompleted.class);
         add(module, models, ModelDay.class);
+        add(module, models, ScheduledQuest.class);
         return module;
     }
 
