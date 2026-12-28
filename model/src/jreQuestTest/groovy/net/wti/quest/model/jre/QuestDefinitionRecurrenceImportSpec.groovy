@@ -1,9 +1,12 @@
 package net.wti.quest.model.jre
 
 import net.wti.quest.api.QuestDefinition
+import net.wti.quest.api.RecurrenceRule
 import net.wti.quest.api.RecurrenceRules
 import net.wti.quest.model.impl.QuestDefinitionSeeder
 import net.wti.time.api.DurationUnit
+import net.wti.time.api.ModelDuration
+import net.wti.time.api.TimeAnchor
 import net.wti.time.api.TimeAnchorKind
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -177,6 +180,51 @@ class QuestDefinitionRecurrenceImportSpec extends Specification {
         rulesAttrs(rule('daily', DAY_START.replace('minute = 0', '')))       | 'minute must be an integer'
         rulesAttrs(rule('daily').replace('ruleId', 'autoMaterialize = true ruleId')) |
                 'unknown or duplicate RecurrenceRule attribute'
+    }
+
+    def "a typed DAILY anchor retains its authored key and bytes when its rule changes namespace"() {
+        given:
+        def models = new ModelServiceJre()
+        models.setRootDir(new File(directory, 'models'))
+        QuestModelModule.create(models)
+        def source = models.create(QuestDefinition)
+        source.key = models.newKey('authored', 'qdef', 'keyed-day')
+        def daily = models.create(RecurrenceRule)
+        daily.key = source.key.getChild('qrule', 'daily')
+        daily.ruleId = 'daily'
+        daily.parentDefinitionKey = source.key
+        daily.active = true
+        daily.autoMaterialize = false
+        daily.cadence = ModelDuration.duration(1, DurationUnit.DAY)
+        daily.anchor = models.create(TimeAnchor)
+        daily.anchor.key = daily.key.getChild('tanc', 'morning')
+        daily.anchor.kind = TimeAnchorKind.DAILY
+        daily.anchor.hour = 7
+        daily.anchor.minute = 45
+        source.rules = [daily] as RecurrenceRule[]
+        def authoredKey = models.keyToString(daily.anchor.key)
+        def authoredBytes = models.serialize(TimeAnchor, daily.anchor).toSource().getBytes('UTF-8')
+        def importDaily = {
+            def result = new CompletableFuture<Integer>()
+            new QuestDefinitionSeeder(models).seedMissing(NAMESPACE, [source], SuccessHandler.handler(
+                    { result.complete(it) }, { result.completeExceptionally(it) }))
+            result.get(10, TimeUnit.SECONDS)
+        }
+
+        when:
+        def created = importDaily()
+        def stored = reopen('keyed-day').rules[0]
+        def beforeRetry = persisted('keyed-day').bytes
+
+        then:
+        created == 1
+        stored.key.namespace == NAMESPACE
+        stored.parentDefinitionKey.namespace == NAMESPACE
+        models.keyToString(stored.anchor.key) == authoredKey
+        models.serialize(TimeAnchor, stored.anchor).toSource().getBytes('UTF-8') == authoredBytes
+        models.keyToString(daily.anchor.key) == authoredKey
+        importDaily() == 0
+        persisted('keyed-day').bytes == beforeRetry
     }
 
     def "the picker WEEK element and an unchanged DAY share a qdef and reopen through canonical model keys"() {
