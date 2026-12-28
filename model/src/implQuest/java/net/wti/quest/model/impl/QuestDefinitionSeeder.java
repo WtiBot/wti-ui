@@ -101,9 +101,8 @@ public final class QuestDefinitionSeeder {
                 final ModelKey rebased = qualifiedKey(ruleKey, destinationKey.getNamespace()).setParent(destinationKey);
                 final TimeAnchor anchor = rule.getAnchor();
                 final ModelKey anchorKey = anchor == null ? null : anchor.getKey();
-                // The WEEK anchor's calendar identity belongs to the rebased rule. DAILY anchors
-                // are unkeyed; leave them and any unrelated embedded keys alone.
-                if (anchorKey != null && sameKey(anchorKey.getParent(), ruleKey)) {
+                // Only WEEK rebases its calendar identity. Preserve authored DAILY keys verbatim.
+                if (weekly && anchorKey != null && sameKey(anchorKey.getParent(), ruleKey)) {
                     anchor.setKey(qualifiedKey(anchorKey, destinationKey.getNamespace()).setParent(rebased));
                 }
                 rule.setKey(rebased);
