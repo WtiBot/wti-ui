@@ -353,6 +353,9 @@ class WtiPageLinkTargetsIntegrationSpec extends Specification {
         (32..126).each { int code ->
             data.setGlyph(code, new BitmapFont.Glyph(id: code, xadvance: 8, width: 8, height: 16))
         }
+        // The citation fixture needs a supplementary glyph when the board measures its text.
+        int emoji = '😀'.codePointAt(0)
+        data.setGlyph(emoji, new BitmapFont.Glyph(id: emoji, xadvance: 16, width: 16, height: 16))
         data.missingGlyph = data.getGlyph('?' as char)
         def label = new LabelStyle(font, Color.WHITE)
         def bg = new BaseDrawable()
