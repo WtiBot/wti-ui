@@ -77,7 +77,9 @@ final class WtiEditorOverlayCoordinator {
                 }
                 final WtiCitationRangeMath.InitialSlice slice =
                         WtiCitationRangeMath.resolveInitialSlice(stmt, info.getLinkTarget(), info.getQuoteText());
-                citationJumpListener.onJumpToCitationSource(stmt, slice.start, slice.end);
+                if (slice.hasUsableRange()) {
+                    citationJumpListener.onJumpToCitationSource(stmt, slice.start, slice.end);
+                }
             }
         });
     }

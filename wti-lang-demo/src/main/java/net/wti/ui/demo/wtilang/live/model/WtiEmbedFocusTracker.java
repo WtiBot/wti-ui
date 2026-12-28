@@ -42,10 +42,14 @@ final class WtiEmbedFocusTracker {
     }
 
     void reindexFresh(ParseResult parseResult) {
+        reindex(parseResult, Collections.<Long>emptyList());
+    }
+
+    private void reindex(ParseResult parseResult, List<Long> savedIds) {
         embedsById = new LinkedHashMap<Long, SyntaxNode>();
         idsByEmbed = new LinkedHashMap<SyntaxNode, Long>();
         if (parseResult != null) {
-            collectEmbeds(parseResult.root(), embedsById, idsByEmbed);
+            collectEmbeds(parseResult.root(), savedIds);
         }
     }
 
@@ -432,12 +436,14 @@ final class WtiEmbedFocusTracker {
 
     void restoreFromUndo(
             ParseResult parseResult,
+            List<Long> savedIds,
             List<Long> savedOpenIds,
             List<Long> savedFocusIds,
             long savedJustExitedId,
             JustExitedSide savedJustExitedSide) {
-        this.nextEmbedId = 1L;
-        reindexFresh(parseResult);
+        // This is the frame's exact source. Both indexers walk it in preorder, including closed
+        // descendants. Keep the allocator ahead of IDs issued even on abandoned redo branches.
+        reindex(parseResult, savedIds);
         this.openEmbedIds.clear();
         for (int i = 0; i < savedOpenIds.size(); i++) {
             final Long id = savedOpenIds.get(i);
@@ -456,20 +462,18 @@ final class WtiEmbedFocusTracker {
         this.justExitedSide = this.justExitedEmbedId > 0 ? savedJustExitedSide : null;
     }
 
-    private void collectEmbeds(
-            SyntaxNode node,
-            Map<Long, SyntaxNode> byId,
-            Map<SyntaxNode, Long> byNode) {
+    private void collectEmbeds(SyntaxNode node, List<Long> savedIds) {
         if (node.kind() == SyntaxKind.EMBED) {
-            final long id = nextEmbedId++;
-            byId.put(id, node);
-            byNode.put(node, id);
+            final int index = embedsById.size();
+            final long id = index < savedIds.size() ? savedIds.get(index) : nextEmbedId++;
+            embedsById.put(id, node);
+            idsByEmbed.put(node, id);
         }
         final List<SyntaxElement> children = node.children();
         for (int i = 0; i < children.size(); i++) {
             final SyntaxElement el = children.get(i);
             if (el instanceof SyntaxNode) {
-                collectEmbeds((SyntaxNode) el, byId, byNode);
+                collectEmbeds((SyntaxNode) el, savedIds);
             }
         }
     }

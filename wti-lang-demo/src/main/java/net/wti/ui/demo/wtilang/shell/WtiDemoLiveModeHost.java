@@ -245,10 +245,8 @@ final class WtiDemoLiveModeHost {
         if (stmt != null) {
             final WtiCitationRangeMath.InitialSlice slice =
                     WtiCitationRangeMath.resolveInitialSlice(stmt, target, "");
-            if (slice.isSourceChanged()) {
-                callbacks.onEventMessage(
-                        "Source changed since citation (pinned @" + slice.pinnedDigest
-                                + ", current @" + slice.currentDigest + ") \u2014 pin preserved");
+            if (!slice.hasUsableRange()) {
+                callbacks.onEventMessage(slice.getUnavailableReason() + " \u2014 pin preserved");
                 return true;
             }
             jumpToCitationSource(stmt, slice.start, slice.end);

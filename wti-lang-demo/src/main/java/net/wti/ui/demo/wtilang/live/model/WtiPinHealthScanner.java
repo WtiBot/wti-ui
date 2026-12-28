@@ -90,14 +90,14 @@ public final class WtiPinHealthScanner {
                 } else {
                     final WtiCitationRangeMath.InitialSlice slice =
                             WtiCitationRangeMath.resolveInitialSlice(resolved, target, "");
-                    if (slice.isSourceChanged()) {
+                    if (!slice.hasUsableRange()) {
                         out.add(new PinIssue(
                                 node.offset(),
                                 node.endOffset(),
                                 target,
                                 WtiDocPin.State.BROKEN,
-                                "Source changed since pin @" + slice.pinnedDigest,
-                                true));
+                                slice.getUnavailableReason(),
+                                slice.isSourceChanged()));
                     }
                 }
             }

@@ -545,7 +545,8 @@ public final class WtiLiveEditorSession {
         this.parseResult = WtiParser.parse(this.source);
         this.caretOffset = WtiParserContextHelper.clampToCodePointBoundary(this.source, this.caretOffset, true);
         this.selectionAnchor = this.caretOffset;
-        embedTracker.reset(this.parseResult);
+        embedTracker.clearOpenAndFocus();
+        embedTracker.reindexFresh(this.parseResult);
         linkController.clear();
         citationController.clear();
         statusMessage = "Reverted to saved version";
@@ -1224,7 +1225,8 @@ public final class WtiLiveEditorSession {
                 embedTracker.getJustExitedEmbedId(),
                 embedTracker.getJustExitedSide(),
                 kind,
-                embedTracker.activeEmbedId());
+                embedTracker.activeEmbedId(),
+                embedTracker.getIdsByEmbed().values());
     }
 
     private void restoreUndoFrame(WtiLiveUndoStack.UndoFrame frame) {
@@ -1235,6 +1237,7 @@ public final class WtiLiveEditorSession {
                 this.source, frame.getSelectionAnchor(), true);
         embedTracker.restoreFromUndo(
                 this.parseResult,
+                frame.getEmbedIdsInSourceOrder(),
                 frame.getOpenEmbedIds(),
                 frame.getFocusStackIds(),
                 frame.getJustExitedEmbedId(),

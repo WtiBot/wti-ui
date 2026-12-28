@@ -25,6 +25,8 @@ import com.badlogic.gdx.scenes.scene2d.utils.ClickListener
 import com.badlogic.gdx.utils.viewport.ScreenViewport
 import net.wti.ui.components.wti.view.WtiDocStyle
 import net.wti.ui.demo.wtilang.editor.FileWtiDocumentStore
+import net.wti.ui.demo.wtilang.live.model.WtiCitationProvider
+import net.wti.ui.demo.wtilang.live.model.WtiCitationStatement
 import net.wti.ui.demo.wtilang.live.model.WtiLinkSuggestion
 import net.wti.ui.demo.wtilang.live.model.WtiLinkTargetProvider
 import net.wti.ui.demo.wtilang.shell.WtiDemoShellTheme
@@ -218,6 +220,50 @@ class WtiPageLinkTargetsIntegrationSpec extends Specification {
         target.session.source == targetBefore.source.take(3) + '!' + targetBefore.source.drop(3)
         new String(files.load('origin'), UTF_8) == '[go](a-page) original'
         new String(files.load('a-page'), UTF_8) == 'Target body.\n' * 24
+    }
+
+    def "Jump to Cited Source selects only the proven occurrence on the target panel (#proof)"() {
+        given:
+        String raw = "  same\r\n😀 same"
+        String digest = WtiCitationStatement.shortSha256Hex(raw)
+        String pin = proof == 'changed' ? '0123456789ab' : digest
+        String link = "cite:panel:note@${pin}#c9-13"
+        String citation = "@alex: [Note](${link}) \"same\""
+        files.save(MANIFEST_DOC_ID, 'fixture',
+                '# wti-board-manifest v1\norigin\tfalse\tReview\nnote\tfalse\tNote\n'.getBytes(UTF_8))
+        files.save('origin', 'fixture', citation.getBytes(UTF_8))
+        files.save('note', 'fixture', raw.getBytes(UTF_8))
+        mountBoard(null)
+        def origin = workspace.views.first()
+        def target = workspace.views.last().session
+        def statement = new WtiCitationStatement('panel:note', 'alex', 'Alex', 'Note',
+                'cite:panel:note', raw.substring(2), 'note', '', proof == 'missing' ? '' : digest,
+                2, 'live-card-label')
+        origin.session.citationProvider = Stub(WtiCitationProvider) {
+            resolveByTarget(link) >> statement
+        }
+        target.selectRange(2, 6)
+        origin.session.setCaret(3, false)
+        origin.focusCaretBlock()
+        drainPosted()
+
+        when:
+        assert stage.keyDown(Input.Keys.MENU)
+        assert hasLabel(origin.contextMenu, 'Jump to Cited Source ↗')
+        assert stage.keyDown(Input.Keys.DOWN)
+        assert stage.keyDown(Input.Keys.ENTER)
+        drainPosted()
+
+        then:
+        [target.snapshot.selectionStart, target.snapshot.selectionEnd] == expected
+        origin.session.source == citation
+        target.source == raw
+
+        where:
+        proof      | expected
+        'missing'  | [2, 6]
+        'changed'  | [2, 6]
+        'matching' | [11, 15]
     }
 
     def "non-page or non-exact targets never offer local page activation (#link)"() {

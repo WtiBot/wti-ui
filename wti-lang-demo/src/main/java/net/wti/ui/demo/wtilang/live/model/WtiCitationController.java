@@ -325,7 +325,8 @@ final class WtiCitationController {
             WtiCitationStatement resolved = info.hasLink()
                     ? citationProvider.resolveByTarget(info.getLinkTarget())
                     : null;
-            if (resolved == null && info.hasQuote()) {
+            if (resolved == null && info.hasQuote()
+                    && WtiCitationStatement.parseRevisionDigest(info.getLinkTarget()).isEmpty()) {
                 final List<WtiCitationProvider.StatementMatch> candidates =
                         citationProvider.searchStatements(info.getAuthorHandle(), info.getQuoteText());
                 if (!candidates.isEmpty()) {
@@ -347,7 +348,8 @@ final class WtiCitationController {
             }
             final WtiCitationRangeMath.InitialSlice initial =
                     WtiCitationRangeMath.resolveInitialSlice(resolved, info.getLinkTarget(), info.getQuoteText());
-            if (initial.isSourceChanged()) {
+            if (!initial.hasUsableRange()) {
+                final String reason = initial.getUnavailableReason() + " \u2014 pin preserved";
                 return ActionPlan.noEditOpenResize(
                         info.getNodeStart(),
                         info.getNodeEnd(),
@@ -357,10 +359,8 @@ final class WtiCitationController {
                         0,
                         0,
                         false,
-                        "Source changed since citation (pinned @" + initial.pinnedDigest
-                                + ", current @" + initial.currentDigest
-                                + ") \u2014 exact saved revision unavailable; pin preserved",
-                        "Source changed \u2014 pin preserved");
+                        reason,
+                        reason);
             }
             final String label = info.getLinkLabel().isEmpty() ? resolved.getSourceLabel() : info.getLinkLabel();
             return ActionPlan.noEditOpenResize(

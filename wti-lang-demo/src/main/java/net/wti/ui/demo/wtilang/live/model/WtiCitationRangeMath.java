@@ -24,6 +24,7 @@ public final class WtiCitationRangeMath {
     public static final class InitialSlice {
         public enum VerificationStatus {
             VERIFIED,
+            MISSING_PROOF,
             SOURCE_CHANGED,
             REMATCHED_LEGACY
         }
@@ -66,6 +67,20 @@ public final class WtiCitationRangeMath {
 
         public boolean isVerified() {
             return status == VerificationStatus.VERIFIED;
+        }
+
+        /// Only unpinned legacy citations may use a rematched range.
+        public boolean hasUsableRange() {
+            return isVerified() || status == VerificationStatus.REMATCHED_LEGACY;
+        }
+
+        public String getUnavailableReason() {
+            if (isSourceChanged()) {
+                return "Source changed since citation (pinned @" + pinnedDigest
+                        + ", current @" + currentDigest + ")";
+            }
+            return status == VerificationStatus.MISSING_PROOF
+                    ? "Source digest unavailable for pin @" + pinnedDigest : "";
         }
     }
 
@@ -293,7 +308,11 @@ public final class WtiCitationRangeMath {
 
         // Strict digest verification: never clamp or retarget a stale pinned citation!
         if (!pinnedDigest.isEmpty()) {
-            if (stmt.hasSourceDigest() && !pinnedDigest.equals(stmt.getSourceDigest())) {
+            if (!stmt.hasSourceDigest()) {
+                return new InitialSlice(0, 0, false, InitialSlice.VerificationStatus.MISSING_PROOF,
+                        pinnedDigest, "");
+            }
+            if (!pinnedDigest.equals(stmt.getSourceDigest())) {
                 return InitialSlice.sourceChanged(pinnedDigest, stmt.getSourceDigest());
             }
             if (bounds != null && bounds[0] >= 0 && bounds[1] <= full.length() && bounds[1] > bounds[0]) {

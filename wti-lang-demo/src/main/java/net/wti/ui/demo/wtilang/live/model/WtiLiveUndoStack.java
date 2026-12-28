@@ -2,6 +2,7 @@ package net.wti.ui.demo.wtilang.live.model;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
@@ -24,6 +25,7 @@ public final class WtiLiveUndoStack {
         private final String source;
         private final int caretOffset;
         private final int selectionAnchor;
+        private final List<Long> embedIdsInSourceOrder;
         private final List<Long> openEmbedIds;
         private final List<Long> focusStackIds;
         private final long justExitedEmbedId;
@@ -41,9 +43,25 @@ public final class WtiLiveUndoStack {
                 WtiEditorBlockTree.JustExitedSide justExitedSide,
                 EditKind editKind,
                 long scopeEmbedId) {
+            this(source, caretOffset, selectionAnchor, openEmbedIds, focusStackIds, justExitedEmbedId,
+                    justExitedSide, editKind, scopeEmbedId, Collections.<Long>emptyList());
+        }
+
+        UndoFrame(
+                String source,
+                int caretOffset,
+                int selectionAnchor,
+                List<Long> openEmbedIds,
+                List<Long> focusStackIds,
+                long justExitedEmbedId,
+                WtiEditorBlockTree.JustExitedSide justExitedSide,
+                EditKind editKind,
+                long scopeEmbedId,
+                Collection<Long> embedIdsInSourceOrder) {
             this.source = source == null ? "" : source;
             this.caretOffset = caretOffset;
             this.selectionAnchor = selectionAnchor;
+            this.embedIdsInSourceOrder = Collections.unmodifiableList(new ArrayList<Long>(embedIdsInSourceOrder));
             this.openEmbedIds = openEmbedIds == null
                     ? Collections.<Long>emptyList()
                     : Collections.unmodifiableList(new ArrayList<Long>(openEmbedIds));
@@ -66,6 +84,10 @@ public final class WtiLiveUndoStack {
 
         public int getSelectionAnchor() {
             return selectionAnchor;
+        }
+
+        List<Long> getEmbedIdsInSourceOrder() {
+            return embedIdsInSourceOrder;
         }
 
         public List<Long> getOpenEmbedIds() {
