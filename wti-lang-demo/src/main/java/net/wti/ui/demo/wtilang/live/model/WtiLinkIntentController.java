@@ -257,7 +257,6 @@ final class WtiLinkIntentController {
             }
             if (existingEmbed && embedId > 0) {
                 final long targetEmbed = embedId;
-                clear();
                 return new ApplyPlan(true, targetEmbed, variant, false, null, -1, "");
             }
             final String label = rawLabel;
@@ -266,7 +265,6 @@ final class WtiLinkIntentController {
             final int start = Math.max(0, Math.min(nodeStart, source.length()));
             final int end = Math.max(start, Math.min(nodeEnd, source.length()));
             final int bodyCaret = start + replacement.length() - 1;
-            clear();
             return new ApplyPlan(
                     false,
                     -1L,
@@ -284,7 +282,6 @@ final class WtiLinkIntentController {
         final String msg = suggestion.isUnavailable()
                 ? "Target unavailable: " + suggestion.getAvailabilityReason()
                 : "Linked to " + target;
-        clear();
         return new ApplyPlan(false, -1L, null, false, new TextEdit(start, end, replacement), after, msg);
     }
 

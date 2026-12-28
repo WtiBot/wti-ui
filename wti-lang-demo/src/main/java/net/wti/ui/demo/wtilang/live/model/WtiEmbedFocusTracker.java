@@ -311,6 +311,24 @@ final class WtiEmbedFocusTracker {
         return false;
     }
 
+    boolean replacementWouldEditHiddenOrStructuralText(int start, int end) {
+        for (Map.Entry<Long, SyntaxNode> entry : embedsById.entrySet()) {
+            final SyntaxNode node = entry.getValue();
+            if (start < node.endOffset() && end > node.offset()) {
+                if (!openEmbedIds.contains(entry.getKey())
+                        || (!contains(WtiParserContextHelper.embedBodySpan(node), start, end)
+                            && !contains(WtiParserContextHelper.labelSpan(node), start, end))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean contains(TextSpan span, int start, int end) {
+        return span != null && start >= span.start() && end <= span.end();
+    }
+
     boolean expandEnclosingEmbedsForOffset(ParseResult parseResult, int offset) {
         if (parseResult == null || parseResult.source().isEmpty()) {
             return false;

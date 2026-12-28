@@ -218,7 +218,11 @@ public final class WtiDocumentTransform {
             String replacement,
             int caretOffset,
             boolean caseSensitive) {
-        final List<WtiTextSearcher.MatchSpan> matches = WtiTextSearcher.findAll(source, query, caseSensitive);
+        return replaceAllMatches(source, replacement, caretOffset, WtiTextSearcher.findAll(source, query, caseSensitive));
+    }
+
+    static EditPlan replaceAllMatches(
+            String source, String replacement, int caretOffset, List<WtiTextSearcher.MatchSpan> matches) {
         if (matches.isEmpty()) {
             return null;
         }
