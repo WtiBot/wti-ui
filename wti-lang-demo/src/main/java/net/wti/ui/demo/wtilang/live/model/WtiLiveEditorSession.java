@@ -42,6 +42,11 @@ public final class WtiLiveEditorSession {
         DOWN
     }
 
+    /// Find may advance when nothing was selected, but a refused edit must stay put.
+    public enum ReplaceResult {
+        REPLACED, NO_MATCH, REFUSED
+    }
+
     public static final class SaveResult {
 
         private final boolean saved;
@@ -444,20 +449,11 @@ public final class WtiLiveEditorSession {
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
         final TextEdit edit = new TextEdit(selStart, selEnd, text);
-        if (!guardClosedEmbedSplice(edit, selStart != selEnd)) {
+        if (!prepareInput(edit)) {
             return;
-        }
-        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
-            structureEpoch++;
         }
         linkController.clear();
-        if (!applyEdit(
-                edit,
-                selStart + text.length(),
-                WtiLiveUndoStack.EditKind.STRUCTURAL,
-                true)) {
-            return;
-        }
+        commitEdit(edit, selStart + text.length(), WtiLiveUndoStack.EditKind.STRUCTURAL, true);
         statusMessage = (embedTracker.activeEmbedId() > 0 && WtiDocumentTransform.hasMoreClosingBraces(text))
                 ? "Pasted " + text.length()
                         + " chars (unbalanced '}' \u2014 Ctrl+Z then Right-click -> Paste Escaping Braces if unintended)"
@@ -602,17 +598,22 @@ public final class WtiLiveEditorSession {
     }
 
     public boolean replaceSelectionIfMatches(String query, String replacement, boolean caseSensitive) {
+        return replaceCurrent(query, replacement, caseSensitive) == ReplaceResult.REPLACED;
+    }
+
+    /// Tells the find bar whether to refresh, search, or leave the refused match selected.
+    public ReplaceResult replaceCurrent(String query, String replacement, boolean caseSensitive) {
         if (!guardWritable()) {
-            return false;
+            return ReplaceResult.REFUSED;
         }
         final int s = Math.min(caretOffset, selectionAnchor);
         final int e = Math.max(caretOffset, selectionAnchor);
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.replaceSelectionIfMatches(
                 source, s, e, query, replacement, caseSensitive);
         if (plan == null) {
-            return false;
+            return ReplaceResult.NO_MATCH;
         }
-        return executePlan(plan);
+        return executePlan(plan) ? ReplaceResult.REPLACED : ReplaceResult.REFUSED;
     }
 
     public int replaceAllMatches(String query, String replacement, boolean caseSensitive) {
@@ -635,7 +636,7 @@ public final class WtiLiveEditorSession {
         }
         final WtiDocumentTransform.EditPlan plan =
                 WtiDocumentTransform.replaceAllMatches(source, replacement, caretOffset, matches);
-        if (!embedTracker.preservesClosedEmbeds(edits, false,
+        if (!embedTracker.preservesClosedEmbeds(edits, false, embedTracker.pendingClosure(caretOffset),
                 () -> WtiParser.parse(plan.getEdit().text()))) {
             statusMessage = "Replace All blocked: nearby edits would change a closed section. No changes made.";
             publish();
@@ -663,14 +664,11 @@ public final class WtiLiveEditorSession {
         }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
-        final TextEdit edit = new TextEdit(selStart, selEnd, String.valueOf(ch));
-        if (!guardClosedEmbedSplice(edit, selStart != selEnd)) {
+        // Brace navigation does not insert a literal brace. Validate only the actual splice.
+        if (selStart == selEnd && (ch == '{' || ch == '}')
+                && !guardClosedEmbedDeletion(selStart, selEnd, false)) {
             return;
         }
-        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
-            structureEpoch++;
-        }
-
         if (ch == '{' && selStart == selEnd) {
             final WtiParserContextHelper.EmbedOpenerMatch opener =
                     WtiParserContextHelper.findEmbedOpenerBeforeBrace(parseResult, source, caretOffset);
@@ -680,6 +678,7 @@ public final class WtiLiveEditorSession {
             }
             final long activeId = embedTracker.activeEmbedId();
             if (activeId > 0 && !WtiParserContextHelper.isBraceLiteralAt(parseResult, caretOffset, '{')) {
+                closePendingSection();
                 exitActiveEmbed(activeId, JustExitedSide.BEFORE_TOP);
                 return;
             }
@@ -687,16 +686,19 @@ public final class WtiLiveEditorSession {
         if (ch == '}' && selStart == selEnd) {
             final long activeId = embedTracker.activeEmbedId();
             if (activeId > 0 && !WtiParserContextHelper.isBraceLiteralAt(parseResult, caretOffset, '}')) {
+                closePendingSection();
                 exitActiveEmbed(activeId, JustExitedSide.AFTER_BOTTOM);
                 return;
             }
         }
 
-        final boolean prevIntentInline = linkController.isInlineTarget();
-        final int oldIntentLabelStart = linkController.getLabelStart();
-        if (!applyEdit(edit, selStart + 1, WtiLiveUndoStack.EditKind.TYPING_RUN, false)) {
+        final TextEdit edit = new TextEdit(selStart, selEnd, String.valueOf(ch));
+        if (!prepareInput(edit)) {
             return;
         }
+        final boolean prevIntentInline = linkController.isInlineTarget();
+        final int oldIntentLabelStart = linkController.getLabelStart();
+        commitEdit(edit, selStart + 1, WtiLiveUndoStack.EditKind.TYPING_RUN, false);
 
         final String linkStatus = linkController.updateAfterTypedChar(
                 ch, prevIntentInline, oldIntentLabelStart, parseResult, source, caretOffset);
@@ -748,14 +750,11 @@ public final class WtiLiveEditorSession {
         }
         final String newline = WtiParserContextHelper.detectPreferredLineEnding(source);
         final TextEdit edit = new TextEdit(selStart, selEnd, newline);
-        if (!guardClosedEmbedSplice(edit, selStart != selEnd)) {
+        if (!prepareInput(edit)) {
             return;
         }
-        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
-            structureEpoch++;
-        }
         linkController.clear();
-        applyEdit(
+        commitEdit(
                 edit,
                 selStart + newline.length(),
                 WtiLiveUndoStack.EditKind.TYPING_RUN,
@@ -1220,7 +1219,7 @@ public final class WtiLiveEditorSession {
 
     private void morphIntoSectionEditor(WtiParserContextHelper.EmbedOpenerMatch opener) {
         final TextEdit edit = new TextEdit(caretOffset, caretOffset, "{}");
-        if (!guardClosedEmbedSplice(edit, false)) {
+        if (!prepareInput(edit)) {
             return;
         }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
@@ -1289,11 +1288,29 @@ public final class WtiLiveEditorSession {
         undoStack.recordBeforeEdit(captureUndoFrame(kind), kind, embedTracker.activeEmbedId());
     }
 
+    /// Evaluate the final set of closed sections without consuming the user's re-entry point.
+    private boolean prepareInput(TextEdit edit) {
+        if (!guardClosedEmbedSplice(edit, edit.start() != edit.end())) {
+            return false;
+        }
+        closePendingSection();
+        return true;
+    }
+
+    private void closePendingSection() {
+        final long closingId = embedTracker.pendingClosure(caretOffset);
+        if (closingId > 0) {
+            embedTracker.collapse(closingId);
+            structureEpoch++;
+        }
+    }
+
     private boolean guardClosedEmbedSplice(TextEdit edit, boolean explicitSelection) {
         if (!guardClosedEmbedDeletion(edit.start(), edit.end(), explicitSelection)) {
             return false;
         }
         if (!embedTracker.preservesClosedEmbeds(Collections.singletonList(edit), explicitSelection,
+                embedTracker.pendingClosure(caretOffset),
                 () -> WtiParser.parse(edit.applyTo(source)))) {
             statusMessage = "Closed section: this nearby edit would change its structure. No changes made.";
             publish();
@@ -1306,6 +1323,12 @@ public final class WtiLiveEditorSession {
         if (!guardClosedEmbedSplice(edit, caretOffset != selectionAnchor)) {
             return false;
         }
+        commitEdit(edit, newCaret, editKind, structural);
+        return true;
+    }
+
+    /// Called only once the exact edit has been accepted and any pending closure applied.
+    private void commitEdit(TextEdit edit, int newCaret, WtiLiveUndoStack.EditKind editKind, boolean structural) {
         recordUndo(editKind);
         applySpliceAndReparse(edit, newCaret, structural);
         if (structural) {
@@ -1313,7 +1336,6 @@ public final class WtiLiveEditorSession {
         } else {
             publish();
         }
-        return true;
     }
 
     // Low-level commit for preflighted text edits and intentional structural commands.
