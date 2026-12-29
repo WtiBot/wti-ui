@@ -136,6 +136,8 @@ public final class WtiDatePicker extends Dialog {
         finished = false;
         draft = initialDate;
         refresh();
+        // Dialog can leave a reused actor partially or fully transparent after a fade.
+        getColor().a = 1f;
         super.show(stage, action);
         setPosition(Math.max(0, Math.round((stage.getWidth() - getWidth()) / 2)),
                 Math.max(0, Math.round((stage.getHeight() - getHeight()) / 2)));
