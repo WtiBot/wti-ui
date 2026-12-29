@@ -892,6 +892,12 @@ public final class WtiLiveEditorSession {
     }
 
     public boolean escape() {
+        return escape(false);
+    }
+
+    /// Dismiss pending intents first. Plain editor Escape closes the section,
+    /// while Exit Bottom leaves it expanded for keyboard re-entry.
+    public boolean escape(boolean collapseSection) {
         if (linkController.isActive()) {
             dismissLinkPopover();
             return true;
@@ -902,7 +908,11 @@ public final class WtiLiveEditorSession {
         }
         final long activeId = embedTracker.activeEmbedId();
         if (activeId > 0) {
-            exitActiveEmbed(activeId, JustExitedSide.AFTER_BOTTOM);
+            if (collapseSection) {
+                collapseEmbed(activeId);
+            } else {
+                exitActiveEmbed(activeId, JustExitedSide.AFTER_BOTTOM);
+            }
             return true;
         }
         return false;
