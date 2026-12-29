@@ -260,9 +260,16 @@ public final class WtiDocumentTransform {
         final String rep = replacement == null ? "" : replacement;
         final StringBuilder sb = new StringBuilder(source.length() + matches.size() * rep.length());
         int cursor = 0;
+        int mappedCaret = caretOffset;
         for (int i = 0; i < matches.size(); i++) {
             final WtiTextSearcher.MatchSpan m = matches.get(i);
             sb.append(source, cursor, m.getStart());
+            // A fixed offset can end up inside an unrelated closed section after an earlier match grows.
+            if (caretOffset >= m.getEnd()) {
+                mappedCaret += rep.length() - (m.getEnd() - m.getStart());
+            } else if (caretOffset > m.getStart()) {
+                mappedCaret = sb.length() + Math.min(caretOffset - m.getStart(), rep.length());
+            }
             sb.append(rep);
             cursor = m.getEnd();
         }
@@ -271,7 +278,7 @@ public final class WtiDocumentTransform {
         final String msg = "Replaced " + matches.size() + " match" + (matches.size() == 1 ? "" : "es");
         return new EditPlan(
                 new TextEdit(0, source.length(), updated),
-                Math.min(caretOffset, updated.length()),
+                WtiParserContextHelper.clampToCodePointBoundary(updated, mappedCaret, true),
                 WtiLiveUndoStack.EditKind.STRUCTURAL,
                 true,
                 msg);
