@@ -12,8 +12,11 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.InputEvent
+import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.Touchable
+import com.badlogic.gdx.scenes.scene2d.actions.Actions
 import com.badlogic.gdx.scenes.scene2d.ui.Label
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
 import com.badlogic.gdx.scenes.scene2d.ui.Table
@@ -257,6 +260,103 @@ class WtiDatePickerSpec extends Specification {
         then:
         text(picker, 'calendar-day-2024-03-15') == '[15]'
         committed.empty
+    }
+
+    def "ordinary fade-out and reopen twice restores opacity and does not leave an invisible modal"() {
+        given:
+        def scope = new KeyboardFocusScope(stage)
+        def picker = open('2024-02-15')
+        opener.setBounds(0, 0, stage.width, stage.height)
+        int backgroundPresses = 0
+        opener.addListener(new InputListener() {
+            @Override
+            boolean touchDown(InputEvent event, float x, float y, int pointer, int button) {
+                backgroundPresses++
+                true
+            }
+        })
+
+        when:
+        2.times { cycle ->
+            key(Keys.RIGHT)
+            picker.hide()
+            picker.hide()
+            advancePickerActions()
+
+            assert picker.stage == null
+            assert stage.keyboardFocus.is(opener) && stage.scrollFocus.is(opener)
+            assert stage.hit(400, 300, true).is(opener)
+            stage.touchDown(400, 300, 0, Input.Buttons.LEFT)
+            stage.touchUp(400, 300, 0, Input.Buttons.LEFT)
+            assert backgroundPresses == cycle + 1
+
+            picker.show(stage)
+            advancePickerActions()
+            assert picker.color.a == 1f
+            assert stage.keyboardFocus.is(picker) && stage.scrollFocus.is(picker)
+            assert text(picker, 'calendar-day-2024-02-15') == '[15]'
+            def hit = stage.hit(400, 300, true)
+            assert hit.is(picker) || hit.isDescendantOf(picker)
+            stage.touchDown(400, 300, 0, Input.Buttons.LEFT)
+            stage.touchUp(400, 300, 0, Input.Buttons.LEFT)
+            assert backgroundPresses == cycle + 1
+        }
+
+        then:
+        committed.empty
+        events == ['dismiss', 'dismiss']
+
+        when:
+        tap(picker.findActor('calendar-day-2024-02-20'), 1)
+        tap(picker.findActor('calendar-confirm'), 1)
+        key(Keys.ENTER)
+
+        then:
+        picker.stage == null
+        committed == [date('2024-02-20')]
+        events == ['dismiss', 'dismiss', 'dismiss', 'pick']
+        stage.keyboardFocus.is(opener) && stage.scrollFocus.is(opener)
+
+        cleanup:
+        scope?.dispose()
+    }
+
+    def "immediate dismissal can oppose an explicit opening animation without replaying it on reuse"() {
+        given:
+        def picker = open('2024-02-15')
+        picker.hide(null)
+
+        when:
+        picker.show(stage, Actions.sequence(Actions.alpha(0.2f), Actions.fadeIn(10f)))
+        stage.act(0.1f)
+
+        then:
+        picker.color.a == 0.2f
+        stage.keyboardFocus.is(picker) && stage.scrollFocus.is(picker)
+
+        when:
+        picker.hide(null)
+        picker.show(stage)
+        advancePickerActions()
+
+        then:
+        picker.color.a == 1f
+        text(picker, 'calendar-day-2024-02-15') == '[15]'
+        stage.keyboardFocus.is(picker) && stage.scrollFocus.is(picker)
+
+        when:
+        tap(picker.findActor('calendar-cancel'), 0)
+
+        then:
+        committed.empty
+        events == ['dismiss', 'dismiss', 'dismiss']
+        picker.stage == null
+        stage.keyboardFocus.is(opener) && stage.scrollFocus.is(opener)
+    }
+
+    private void advancePickerActions() {
+        // Scene2D advances one member of a sequence per frame.
+        12.times { stage.act(0.1f) }
     }
 
     private WtiDatePicker open(String initial, String earliest = null, String latest = null, Locale locale = Locale.US) {
