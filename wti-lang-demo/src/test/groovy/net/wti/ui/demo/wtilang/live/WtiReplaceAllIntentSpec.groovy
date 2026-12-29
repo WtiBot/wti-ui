@@ -78,14 +78,16 @@ class WtiReplaceAllIntentSpec extends Specification {
         if (connected) {
             replies.last().call(fresh)
         }
+        def displayed = session.snapshot.linkIntent.suggestions
         prior(proposal)
 
         then:
-        session.snapshot.linkIntent.suggestions == (connected ? [fresh] : [])
+        displayed*.targetText == (connected ? [fresh.targetText] : [])
+        session.snapshot.linkIntent.suggestions == displayed
 
         when:
         if (connected) {
-            session.applyLinkSuggestion(fresh)
+            session.applyLinkSuggestion(displayed.first())
         }
 
         then:
@@ -109,7 +111,7 @@ class WtiReplaceAllIntentSpec extends Specification {
         session.typeChar(']' as char)
         session.typeChar('(' as char)
         assert session.inlineTargetMode
-        assert session.snapshot.linkIntent.suggestions == [proposal]
+        assert session.snapshot.linkIntent.suggestions*.targetText == [proposal.targetText]
 
         when:
         assert session.replaceAllMatches('Ask', 'Please ask', true) == 1

@@ -120,6 +120,49 @@ class WtiPageLinkTargetsIntegrationSpec extends Specification {
         new WtiBoardManifestStore(files).loadManifest()*.docId == ['origin', 'z-page', 'b-page', 'a-page']
     }
 
+    def "a page row click belongs to the filter that rendered it even when another page takes its slot"() {
+        given:
+        files.save(MANIFEST_DOC_ID, 'fixture', (
+                '# wti-board-manifest v1\norigin\tfalse\tNotes\n' +
+                'guide\tfalse\tGuide\nindex\tfalse\tIndex\n').getBytes(UTF_8))
+        files.save('origin', 'fixture', '[go] now'.getBytes(UTF_8))
+        files.save('guide', 'fixture', 'Guide text'.getBytes(UTF_8))
+        files.save('index', 'fixture', 'Index text'.getBytes(UTF_8))
+        mountBoard(null)
+        def view = workspace.views.first()
+        workspace.setActiveView(view)
+        def session = view.session
+        session.setCaret(2, false)
+        assert session.engageLinkPopover(false)
+        def filter = { String query ->
+            session.updatePopoverQuery(query)
+            view.linkPopup.updateIntent(session.snapshot.linkIntent, new WtiFlowTextBlock.StageAnchor(20, 300, 20))
+            def list = view.linkPopup.children.find { it instanceof ScrollPane }.actor
+            def row = list.children.first()
+            assert hasLabel(row, 'Panel: ' + query)
+            row.listeners.find { it instanceof ClickListener }
+        }
+        def oldClick = filter('Guide')
+        def currentClick = filter('Index')
+
+        when:
+        oldClick.clicked(new InputEvent(), 0f, 0f)
+
+        then:
+        session.source == '[go] now'
+        !session.snapshot.canUndo()
+        session.popoverEngaged
+
+        when:
+        currentClick.clicked(new InputEvent(), 0f, 0f)
+
+        then:
+        session.source == '[go](index) now'
+        session.undo()
+        session.source == '[go] now'
+        !session.snapshot.canUndo()
+    }
+
     def "adding a panel creates a canonical target and title changes in reopened metadata cannot retarget the saved link"() {
         given:
         files.save(MANIFEST_DOC_ID, 'fixture',

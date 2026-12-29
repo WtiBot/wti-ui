@@ -5,6 +5,7 @@ import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession
 import spock.lang.Specification
 
 import static java.nio.charset.StandardCharsets.UTF_8
+import static net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession.ReplaceResult.REFUSED
 
 class WtiLiveClosedSectionSpliceSpec extends Specification {
     private final session = new WtiLiveEditorSession(null)
@@ -84,6 +85,82 @@ class WtiLiveClosedSectionSpliceSpec extends Specification {
         session.source.contains(embed)
         session.undo()
         session.source == original
+    }
+
+    def "#action preserves the whole closed section selection and its popover"() {
+        given:
+        session.pasteRaw('draft ')
+        session.pasteRaw('second ')
+        assert session.undo()
+        int start = session.source.indexOf(embed)
+        session.selectRange(start + embed.length(), start)
+        assert session.engageLinkPopover(false)
+        session.updatePopoverQuery('peek')
+        def before = session.snapshot
+
+        when:
+        def result = transform(session, embed)
+
+        then:
+        result == refused
+        session.source == before.source
+        session.snapshot.selectionAnchor == before.selectionAnchor
+        session.snapshot.caretOffset == before.caretOffset
+        session.snapshot.structureEpoch == before.structureEpoch
+        session.snapshot.statusMessage.startsWith('Closed section:')
+        session.popoverEngaged
+        session.snapshot.linkIntent.queryText == 'peek'
+        session.snapshot.canUndo() && session.snapshot.canRedo()
+        session.redo()
+        session.source == 'draft second ' + original
+
+        where:
+        action      | transform                                                                          | refused
+        'Replace'   | { s, text -> s.replaceCurrent(text, '', true) }                                    | REFUSED
+        'Wrap'      | { s, text -> s.wrapSelection('**', '**') }                                         | null
+        'Link wrap' | { s, text -> s.wrapSelectionAsLink() }                                             | null
+        'URL paste' | { s, text -> s.paste('https://example.org') }                                      | null
+        'Extract'   | { s, text -> s.extractSelectionToSection(WtiEmbedVariant.SEPARATE_LARGE, 'copy') } | -1L
+    }
+
+    def "Replace keeps a match selected when it spans prose on both sides of a closed section"() {
+        given:
+        String query = "before\r\n${embed}\r\nafter"
+        def match = session.findMatches(query, true).first()
+        session.jumpToMatch(match.start, match.end)
+
+        expect:
+        session.replaceCurrent(query, 'updated', true) == REFUSED
+        session.source == original
+        session.selectedText == query
+        !session.snapshot.dirty
+        !session.snapshot.canUndo()
+    }
+
+    def "#action removes a whole section selected with Shift and Right in one undo step"() {
+        given:
+        int start = original.indexOf(embed)
+        session.setCaret(start, false)
+        session.moveCaret(WtiLiveEditorSession.Direction.RIGHT, true)
+        assert session.selectedText == embed
+
+        when:
+        def clipboard = delete(session)
+
+        then:
+        clipboard == (action == 'Cut' ? embed : null)
+        session.source == original.replace(embed, '')
+        session.snapshot.caretOffset == start
+        session.undo()
+        session.source == original
+        session.selectedText == embed
+        !session.snapshot.canUndo()
+
+        where:
+        action      | delete
+        'Delete'    | { it.deleteForward() }
+        'Backspace' | { it.backspace() }
+        'Cut'       | { it.cutSelection() }
     }
 
     def "an explicitly selected whole closed section can still be replaced"() {

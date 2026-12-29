@@ -1,7 +1,9 @@
 package net.wti.ui.demo.wtilang.live
 
+import net.wti.ui.demo.wtilang.editor.InMemoryWtiDocumentStore
 import net.wti.ui.demo.wtilang.live.model.WtiLinkSuggestion
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession
+import net.wti.ui.demo.wtilang.live.model.WtiSaveReceipt
 import spock.lang.Specification
 
 import static java.nio.charset.StandardCharsets.UTF_8
@@ -113,6 +115,38 @@ class WtiLiveReadOnlyCardSpec extends Specification {
         session.undo()
         session.source == original
         !session.snapshot.canUndo()
+    }
+
+    def "store save reports the same read-only status as the snapshot and keeps the draft for later"() {
+        given:
+        def store = new InMemoryWtiDocumentStore()
+        store.save('card', 'initial', original.getBytes(UTF_8))
+        session.pasteRaw('draft ')
+        session.readOnly = true
+        def before = session.snapshot
+
+        when:
+        def result = session.save(store)
+
+        then:
+        result.readOnly
+        result.status == WtiSaveReceipt.Status.READ_ONLY
+        result.status == session.snapshot.lastSaveReceipt.status
+        result.message == session.snapshot.statusMessage
+        !result.saved && !result.conflict && !result.invalidSyntax
+        store.getRevision('card') == 'initial'
+        session.source == before.source
+        session.snapshot.caretOffset == before.caretOffset
+        session.snapshot.dirty && session.snapshot.canUndo()
+
+        when:
+        session.readOnly = false
+        def saved = session.save(store)
+
+        then:
+        saved.saved && !saved.readOnly
+        store.load('card') == before.source.getBytes(UTF_8)
+        !session.snapshot.dirty
     }
 
     def "a dirty locked card cannot save through its target or the legacy store"() {

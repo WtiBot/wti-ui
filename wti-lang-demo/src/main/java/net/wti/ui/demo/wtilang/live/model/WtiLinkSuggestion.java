@@ -21,6 +21,7 @@ public final class WtiLinkSuggestion {
     private final WtiEmbedVariant embedVariant;
     private final WtiLinkBinding binding;
     private final String availabilityReason;
+    private final Object queryOrigin;
 
     public WtiLinkSuggestion(
             Kind kind,
@@ -31,6 +32,12 @@ public final class WtiLinkSuggestion {
             WtiEmbedVariant embedVariant,
             WtiLinkBinding binding,
             String availabilityReason) {
+        this(kind, id, displayTitle, subtitle, targetText, embedVariant, binding, availabilityReason, null);
+    }
+
+    private WtiLinkSuggestion(
+            Kind kind, String id, String displayTitle, String subtitle, String targetText,
+            WtiEmbedVariant embedVariant, WtiLinkBinding binding, String availabilityReason, Object queryOrigin) {
         if (kind == null) {
             throw new IllegalArgumentException("kind must not be null");
         }
@@ -42,6 +49,17 @@ public final class WtiLinkSuggestion {
         this.embedVariant = embedVariant;
         this.binding = binding;
         this.availabilityReason = safe(availabilityReason);
+        this.queryOrigin = queryOrigin;
+    }
+
+    /// Providers can reuse a catalog entry. Give each displayed row its own query provenance.
+    WtiLinkSuggestion forQuery(Object origin) {
+        return new WtiLinkSuggestion(kind, id, displayTitle, subtitle, targetText,
+                embedVariant, binding, availabilityReason, origin);
+    }
+
+    boolean isFrom(Object origin) {
+        return queryOrigin == origin;
     }
 
     public static WtiLinkSuggestion forEmbedVariant(WtiEmbedVariant variant, String rawLabel) {

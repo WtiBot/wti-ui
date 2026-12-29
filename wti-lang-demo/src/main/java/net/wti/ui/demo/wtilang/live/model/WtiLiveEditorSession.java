@@ -49,48 +49,51 @@ public final class WtiLiveEditorSession {
 
     public static final class SaveResult {
 
-        private final boolean saved;
-        private final boolean conflict;
-        private final boolean invalidSyntax;
-        private final String message;
+        private final WtiSaveReceipt receipt;
 
-        private SaveResult(boolean saved, boolean conflict, boolean invalidSyntax, String message) {
-            this.saved = saved;
-            this.conflict = conflict;
-            this.invalidSyntax = invalidSyntax;
-            this.message = message;
+        private SaveResult(WtiSaveReceipt receipt) {
+            this.receipt = receipt;
         }
 
         public static SaveResult ok(String message) {
-            return new SaveResult(true, false, false, message);
+            return new SaveResult(new WtiSaveReceipt(WtiSaveReceipt.Status.SAVED, message, "", "", 0));
         }
 
         public static SaveResult conflict(String message) {
-            return new SaveResult(false, true, false, message);
+            return new SaveResult(WtiSaveReceipt.conflict(message, ""));
         }
 
         public static SaveResult invalid(String message) {
-            return new SaveResult(false, false, true, message);
+            return new SaveResult(WtiSaveReceipt.invalid(message));
         }
 
         public static SaveResult ioError(String message) {
-            return new SaveResult(false, false, false, message);
+            return new SaveResult(WtiSaveReceipt.ioError(message));
+        }
+
+        /// Exposes the same outcome as the session's save receipt, including READ_ONLY.
+        public WtiSaveReceipt.Status getStatus() {
+            return receipt.getStatus();
+        }
+
+        public boolean isReadOnly() {
+            return getStatus() == WtiSaveReceipt.Status.READ_ONLY;
         }
 
         public boolean isSaved() {
-            return saved;
+            return receipt.isSuccess();
         }
 
         public boolean isConflict() {
-            return conflict;
+            return getStatus() == WtiSaveReceipt.Status.CONFLICT;
         }
 
         public boolean isInvalidSyntax() {
-            return invalidSyntax;
+            return getStatus() == WtiSaveReceipt.Status.INVALID_SYNTAX;
         }
 
         public String getMessage() {
-            return message;
+            return receipt.getMessage();
         }
     }
 
@@ -126,6 +129,11 @@ public final class WtiLiveEditorSession {
             @Override
             public String getSource() {
                 return source;
+            }
+
+            @Override
+            public long getStructureEpoch() {
+                return structureEpoch;
             }
 
             @Override
@@ -412,15 +420,23 @@ public final class WtiLiveEditorSession {
 
     public String cutSelection() {
         final String selected = getSelectedText();
-        if (selected.isEmpty() || !guardWritable()
-                || !guardClosedEmbedSplice(TextEdit.delete(Math.min(caretOffset, selectionAnchor),
-                        Math.max(caretOffset, selectionAnchor)), true)) {
+        if (selected.isEmpty() || !guardWritable() || !deleteSelection()) {
             return "";
         }
-        backspace();
         statusMessage = "Cut " + selected.length() + " chars";
         publish();
         return selected;
+    }
+
+    /// Direct removal may include complete collapsed sections in either selection direction.
+    private boolean deleteSelection() {
+        final int start = Math.min(caretOffset, selectionAnchor);
+        final TextEdit edit = TextEdit.delete(start, Math.max(caretOffset, selectionAnchor));
+        if (!guardClosedEmbedSplice(edit, true)) {
+            return false;
+        }
+        commitEdit(edit, start, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
+        return true;
     }
 
     public void paste(String text) {
@@ -432,11 +448,11 @@ public final class WtiLiveEditorSession {
         final WtiDocumentTransform.EditPlan urlPlan =
                 WtiDocumentTransform.planPasteUrlOverSelection(source, selStart, selEnd, text);
         if (urlPlan != null) {
-            if (!guardClosedEmbedSplice(urlPlan.getEdit(), true)) {
+            if (!guardClosedEmbedSplice(urlPlan.getEdit(), false)) {
                 return;
             }
             linkController.clear();
-            executePlan(urlPlan);
+            commitPlan(urlPlan);
             return;
         }
         pasteRaw(text);
@@ -486,7 +502,7 @@ public final class WtiLiveEditorSession {
     private long extractToSection(int selStart, int selEnd, WtiEmbedVariant variant, String defaultLabel) {
         final WtiDocumentTransform.EditPlan plan =
                 WtiDocumentTransform.extractToSection(source, selStart, selEnd, variant, defaultLabel);
-        if (!guardClosedEmbedSplice(plan.getEdit(), selStart != selEnd)) {
+        if (!guardClosedEmbedSplice(plan.getEdit(), false)) {
             return -1L;
         }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
@@ -701,7 +717,10 @@ public final class WtiLiveEditorSession {
         }
         final boolean prevIntentInline = linkController.isInlineTarget();
         final int oldIntentLabelStart = linkController.getLabelStart();
-        commitEdit(edit, selStart + 1, WtiLiveUndoStack.EditKind.TYPING_RUN, false);
+        // Refresh inline results before listeners see the new text.
+        recordUndo(WtiLiveUndoStack.EditKind.TYPING_RUN);
+        applySpliceAndReparse(edit, selStart + 1, false);
+        linkController.clearIfStructureChanged();
 
         final String linkStatus = linkController.updateAfterTypedChar(
                 ch, prevIntentInline, oldIntentLabelStart, parseResult, source, caretOffset);
@@ -709,14 +728,10 @@ public final class WtiLiveEditorSession {
             if (!linkStatus.isEmpty()) {
                 statusMessage = linkStatus;
             }
-            publish();
-            return;
+        } else if (!linkController.isActive() && !citationController.isResizerActive()) {
+            citationController.refreshTrigger(parseResult, source, caretOffset);
         }
-        if (!linkController.isActive() && !citationController.isResizerActive()) {
-            if (citationController.refreshTrigger(parseResult, source, caretOffset)) {
-                publish();
-            }
-        }
+        publish();
     }
 
     public void insertNewline() {
@@ -768,12 +783,8 @@ public final class WtiLiveEditorSession {
         if (!guardWritable()) {
             return;
         }
-        final int selStart = Math.min(caretOffset, selectionAnchor);
-        final int selEnd = Math.max(caretOffset, selectionAnchor);
-        if (selStart != selEnd) {
-            if (guardClosedEmbedDeletion(selStart, selEnd, true)) {
-                applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
-            }
+        if (caretOffset != selectionAnchor) {
+            deleteSelection();
             return;
         }
         if (caretOffset == 0) {
@@ -795,9 +806,7 @@ public final class WtiLiveEditorSession {
                 structural)) {
             return;
         }
-        if (linkController.updateAfterBackspace(deletedChar, source, caretOffset)) {
-            publish();
-        } else if (!linkController.isActive() && citationController.refreshTrigger(parseResult, source, caretOffset)) {
+        if (!linkController.isActive() && citationController.refreshTrigger(parseResult, source, caretOffset)) {
             publish();
         }
     }
@@ -806,12 +815,8 @@ public final class WtiLiveEditorSession {
         if (!guardWritable()) {
             return;
         }
-        final int selStart = Math.min(caretOffset, selectionAnchor);
-        final int selEnd = Math.max(caretOffset, selectionAnchor);
-        if (selStart != selEnd) {
-            if (guardClosedEmbedDeletion(selStart, selEnd, true)) {
-                applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
-            }
+        if (caretOffset != selectionAnchor) {
+            deleteSelection();
             return;
         }
         if (caretOffset >= source.length()) {
@@ -929,11 +934,7 @@ public final class WtiLiveEditorSession {
 
     public boolean commitInlineSuggestion() {
         final WtiLinkSuggestion selected = linkController.selectedInlineSuggestion();
-        if (selected == null) {
-            return false;
-        }
-        applyLinkSuggestion(selected);
-        return true;
+        return selected != null && tryApplyLinkSuggestion(selected);
     }
 
     public boolean engageLinkPopover(boolean fromTab) {
@@ -982,21 +983,31 @@ public final class WtiLiveEditorSession {
         }
     }
 
+    /// Apply a row from the current link snapshot. Without a provider, accept a direct target.
     public void applyLinkSuggestion(WtiLinkSuggestion suggestion) {
+        tryApplyLinkSuggestion(suggestion);
+    }
+
+    /// A fresh query can still refer to a stale replacement range.
+    private boolean tryApplyLinkSuggestion(WtiLinkSuggestion suggestion) {
         if (!guardWritable()) {
-            return;
+            return false;
         }
-        final WtiLinkIntentController.ApplyPlan plan = linkController.planApplySuggestion(suggestion, source);
+        if (linkController.clearIfRangeChanged(parseResult)) {
+            publish();
+            return false;
+        }
+        final WtiLinkIntentController.ApplyPlan plan = linkController.planApplySuggestion(suggestion);
         if (plan == null) {
-            return;
+            return false;
         }
         if (plan.changeExistingEmbedVariant) {
             linkController.clear();
             changeEmbedVariant(plan.existingEmbedId, plan.variant);
-            return;
+            return true;
         }
         if (!guardClosedEmbedSplice(plan.edit, false)) {
-            return;
+            return false;
         }
         linkController.clear();
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
@@ -1006,6 +1017,7 @@ public final class WtiLiveEditorSession {
         }
         statusMessage = plan.statusMessage;
         bumpStructureAndPublish();
+        return true;
     }
 
     // ---- live @citation delegation ----
@@ -1163,19 +1175,7 @@ public final class WtiLiveEditorSession {
     }
 
     public SaveResult save(WtiDocumentStore store) {
-        final WtiSaveReceipt receipt = save(new LocalStoreWtiSaveTarget(store));
-        switch (receipt.getStatus()) {
-            case SAVED:
-            case SAVED_UNPUBLISHED:
-            case NOTHING_NEW:
-                return SaveResult.ok(receipt.getMessage());
-            case CONFLICT:
-                return SaveResult.conflict(receipt.getMessage());
-            case INVALID_SYNTAX:
-                return SaveResult.invalid(receipt.getMessage());
-            default:
-                return SaveResult.ioError(receipt.getMessage());
-        }
+        return new SaveResult(save(new LocalStoreWtiSaveTarget(store)));
     }
 
     // ---- internal editing / reparse / snapshot publication ----
@@ -1191,7 +1191,7 @@ public final class WtiLiveEditorSession {
 
     private boolean guardClosedEmbedDeletion(int start, int end, boolean explicitSelection) {
         if (embedTracker.deletionWouldCutClosedEmbed(start, end, explicitSelection)) {
-            statusMessage = "Closed section: open it to edit inside, or select the entire section to remove it.";
+            statusMessage = "Closed section: open it to edit inside, or select the entire section and press Delete.";
             publish();
             return false;
         }
@@ -1199,14 +1199,19 @@ public final class WtiLiveEditorSession {
     }
 
     private boolean executePlan(WtiDocumentTransform.EditPlan plan) {
-        if (plan == null || !applyEdit(plan.getEdit(), plan.getNewCaret(), plan.getEditKind(), plan.isStructural())) {
+        if (plan == null || !guardClosedEmbedSplice(plan.getEdit(), false)) {
             return false;
         }
+        commitPlan(plan);
+        return true;
+    }
+
+    private void commitPlan(WtiDocumentTransform.EditPlan plan) {
+        commitEdit(plan.getEdit(), plan.getNewCaret(), plan.getEditKind(), plan.isStructural());
         if (!plan.getStatusMessage().isEmpty()) {
             statusMessage = plan.getStatusMessage();
             publish();
         }
-        return true;
     }
 
     private boolean executeCitationPlan(WtiCitationController.ActionPlan plan) {
@@ -1297,7 +1302,7 @@ public final class WtiLiveEditorSession {
 
     /// Evaluate the final set of closed sections without consuming the user's re-entry point.
     private boolean prepareInput(TextEdit edit) {
-        if (!guardClosedEmbedSplice(edit, edit.start() != edit.end())) {
+        if (!guardClosedEmbedSplice(edit, true)) {
             return false;
         }
         closePendingSection();
@@ -1312,7 +1317,12 @@ public final class WtiLiveEditorSession {
         }
     }
 
-    private boolean guardClosedEmbedSplice(TextEdit edit, boolean explicitSelection) {
+    /// Only direct input or deletion of the exact selection may consume whole closed
+    /// sections. A transform can cover the same range without being a direct edit.
+    private boolean guardClosedEmbedSplice(TextEdit edit, boolean directInput) {
+        final boolean explicitSelection = directInput && caretOffset != selectionAnchor
+                && edit.start() == Math.min(caretOffset, selectionAnchor)
+                && edit.end() == Math.max(caretOffset, selectionAnchor);
         if (!guardClosedEmbedDeletion(edit.start(), edit.end(), explicitSelection)) {
             return false;
         }
@@ -1327,7 +1337,7 @@ public final class WtiLiveEditorSession {
     }
 
     private boolean applyEdit(TextEdit edit, int newCaret, WtiLiveUndoStack.EditKind editKind, boolean structural) {
-        if (!guardClosedEmbedSplice(edit, caretOffset != selectionAnchor)) {
+        if (!guardClosedEmbedSplice(edit, false)) {
             return false;
         }
         commitEdit(edit, newCaret, editKind, structural);
@@ -1338,6 +1348,9 @@ public final class WtiLiveEditorSession {
     private void commitEdit(TextEdit edit, int newCaret, WtiLiveUndoStack.EditKind editKind, boolean structural) {
         recordUndo(editKind);
         applySpliceAndReparse(edit, newCaret, structural);
+        if (editKind == WtiLiveUndoStack.EditKind.DELETE_RUN) {
+            linkController.updateAfterDeletion(edit, parseResult);
+        }
         if (structural) {
             bumpStructureAndPublish();
         } else {
@@ -1396,6 +1409,7 @@ public final class WtiLiveEditorSession {
     }
 
     private void publish() {
+        linkController.clearIfStructureChanged();
         version++;
         final LineIndex lineIndex = parseResult.lines();
         final int clampedCaret = Math.max(0, Math.min(caretOffset, source.length()));
