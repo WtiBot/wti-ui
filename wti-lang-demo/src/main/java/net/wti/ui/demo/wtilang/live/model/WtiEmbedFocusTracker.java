@@ -119,8 +119,10 @@ final class WtiEmbedFocusTracker {
             }
             final TextSpan body = WtiParserContextHelper.embedBodySpan(n);
             final Long id = idsByEmbed.get(n);
-            if (id != null && body != null && openEmbedIds.contains(id)
-                    && caretOffset >= body.start() && caretOffset <= body.end()) {
+            if (id == null || !openEmbedIds.contains(id)) {
+                break;
+            }
+            if (body != null && caretOffset >= body.start() && caretOffset <= body.end()) {
                 focusStackIds.add(id);
             }
         }
@@ -152,6 +154,20 @@ final class WtiEmbedFocusTracker {
 
     SyntaxNode getEmbed(long embedId) {
         return embedsById.get(embedId);
+    }
+
+    /// A closed section's own label remains actionable. Its descendants are hidden.
+    SyntaxNode getVisibleEmbed(long embedId) {
+        final SyntaxNode node = embedsById.get(embedId);
+        if (node == null) {
+            return null;
+        }
+        for (SyntaxNode parent = parentEmbed(node); parent != null; parent = parentEmbed(parent)) {
+            if (!openEmbedIds.contains(idsByEmbed.get(parent))) {
+                return null;
+            }
+        }
+        return node;
     }
 
     Long getIdForNode(SyntaxNode node) {
@@ -197,8 +213,9 @@ final class WtiEmbedFocusTracker {
 
     void collapse(long embedId) {
         openEmbedIds.remove(embedId);
-        focusStackIds.remove(embedId);
-        if (justExitedEmbedId == embedId) {
+        openEmbedIds.removeIf(id -> getVisibleEmbed(id) == null);
+        focusStackIds.retainAll(openEmbedIds);
+        if (!openEmbedIds.contains(justExitedEmbedId)) {
             clearJustExited();
         }
     }

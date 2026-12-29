@@ -109,6 +109,8 @@ final class WtiLinkIntentController {
     }
 
     void clear() {
+        // A reopened editor may have no provider to issue a fresh query.
+        latestQueryRevision++;
         mode = null;
         nodeStart = -1;
         nodeEnd = -1;

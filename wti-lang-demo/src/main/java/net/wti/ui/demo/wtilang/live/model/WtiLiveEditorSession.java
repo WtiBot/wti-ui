@@ -521,7 +521,7 @@ public final class WtiLiveEditorSession {
             return false;
         }
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.renameEmbedLabel(
-                source, embedTracker.getEmbed(embedId), caretOffset, newRawLabel);
+                source, embedTracker.getVisibleEmbed(embedId), caretOffset, newRawLabel);
         if (plan == null) {
             return false;
         }
@@ -546,7 +546,7 @@ public final class WtiLiveEditorSession {
             return;
         }
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.changeEmbedVariant(
-                source, embedTracker.getEmbed(embedId), caretOffset, newVariant);
+                source, embedTracker.getVisibleEmbed(embedId), caretOffset, newVariant);
         if (plan == null) {
             return;
         }
@@ -644,6 +644,9 @@ public final class WtiLiveEditorSession {
         }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         applySpliceAndReparse(plan.getEdit(), plan.getNewCaret(), true);
+        // Both pickers store offsets in the pre-replacement source. Refusals keep them intact.
+        linkController.clear();
+        citationController.clear();
         statusMessage = plan.getStatusMessage();
         bumpStructureAndPublish();
         return matches.size();
@@ -845,7 +848,7 @@ public final class WtiLiveEditorSession {
     }
 
     public void openAndEnterEmbed(long embedId) {
-        final SyntaxNode embedNode = embedTracker.getEmbed(embedId);
+        final SyntaxNode embedNode = embedTracker.getVisibleEmbed(embedId);
         final TextSpan body = WtiParserContextHelper.embedBodySpan(embedNode);
         if (embedNode == null || body == null) {
             return;
@@ -861,12 +864,16 @@ public final class WtiLiveEditorSession {
     }
 
     public void collapseEmbed(long embedId) {
-        final SyntaxNode embedNode = embedTracker.getEmbed(embedId);
-        embedTracker.collapse(embedId);
-        if (embedNode != null) {
-            caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, embedNode.endOffset(), true);
-            selectionAnchor = caretOffset;
+        final SyntaxNode embedNode = embedTracker.getVisibleEmbed(embedId);
+        if (embedNode == null) {
+            return;
         }
+        embedTracker.collapse(embedId);
+        caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, embedNode.endOffset(), true);
+        selectionAnchor = caretOffset;
+        embedTracker.syncFocusStackWithCaret(parseResult, caretOffset);
+        linkController.clear();
+        citationController.clear();
         statusMessage = "Section collapsed";
         bumpStructureAndPublish();
     }
