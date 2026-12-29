@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 /// Authoritative lossless source buffer and editing session over the vendored r2 parser
 /// ({@code de.mocra.cy.lang.*}, zero LibGDX dependencies).
@@ -97,6 +98,273 @@ public final class WtiLiveEditorSession {
         }
     }
 
+    /// Outcome of settling a bound asynchronous {@link SaveSubmission} acknowledgment.
+    public enum SaveAckStatus {
+        /// Acknowledged revision matched the current buffer; the session is now clean at that revision.
+        APPLIED,
+        /// Acknowledged an older submitted revision while newer unsaved edits exist;
+        /// the saved baseline advanced to the acknowledged revision while preserving the newer draft as dirty.
+        STALE_CONTENT,
+        /// Save failed (conflict, syntax, read-only, or I/O error); draft remains dirty.
+        FAILED,
+        /// Ignored because the token belongs to another editor, a stale binding/document,
+        /// a superseded submission, or was already settled.
+        STALE_BINDING
+    }
+
+    /// Explicit result returned when a host acknowledges or fails a {@link SaveSubmission}.
+    public static final class SaveAckResult {
+
+        private final SaveAckStatus status;
+        private final WtiSaveReceipt receipt;
+        private final String message;
+
+        private SaveAckResult(SaveAckStatus status, WtiSaveReceipt receipt, String message) {
+            this.status = status;
+            this.receipt = receipt;
+            this.message = message == null ? "" : message;
+        }
+
+        static SaveAckResult applied(WtiSaveReceipt receipt) {
+            return new SaveAckResult(SaveAckStatus.APPLIED, receipt, receipt.getMessage());
+        }
+
+        static SaveAckResult staleContent(WtiSaveReceipt receipt, String message) {
+            return new SaveAckResult(SaveAckStatus.STALE_CONTENT, receipt, message);
+        }
+
+        static SaveAckResult failed(WtiSaveReceipt receipt) {
+            return new SaveAckResult(SaveAckStatus.FAILED, receipt, receipt.getMessage());
+        }
+
+        static SaveAckResult staleBinding(String message) {
+            return new SaveAckResult(SaveAckStatus.STALE_BINDING, null, message);
+        }
+
+        public SaveAckStatus getStatus() {
+            return status;
+        }
+
+        public WtiSaveReceipt getReceipt() {
+            return receipt;
+        }
+
+        public String getMessage() {
+            return message;
+        }
+
+        public boolean isAppliedClean() {
+            return status == SaveAckStatus.APPLIED;
+        }
+
+        public boolean isFailed() {
+            return status == SaveAckStatus.FAILED;
+        }
+
+        public boolean isStale() {
+            return status == SaveAckStatus.STALE_CONTENT || status == SaveAckStatus.STALE_BINDING;
+        }
+
+        public boolean isIgnored() {
+            return status == SaveAckStatus.STALE_BINDING;
+        }
+    }
+
+    /// Save submission and single-use acknowledgment token bound to one editor instance,
+    /// binding epoch, document ID, and exact submitted source snapshot.
+    public static final class SaveSubmission {
+
+        private final WtiLiveEditorSession session;
+        private final long bindingEpoch;
+        private final Object hostBinding;
+        private final long submissionSeq;
+        private final String documentId;
+        private final String expectedRevision;
+        private final String source;
+        private final byte[] utf8Bytes;
+        private final byte[] lastKnownDiskBytes;
+        private final boolean submitted;
+        private final WtiSaveReceipt immediateReceipt;
+        private boolean settled;
+
+        private SaveSubmission(
+                WtiLiveEditorSession session,
+                long bindingEpoch,
+                Object hostBinding,
+                long submissionSeq,
+                String documentId,
+                String expectedRevision,
+                String source,
+                byte[] utf8Bytes,
+                byte[] lastKnownDiskBytes,
+                boolean submitted,
+                WtiSaveReceipt immediateReceipt,
+                boolean settled) {
+            this.session = session;
+            this.bindingEpoch = bindingEpoch;
+            this.hostBinding = hostBinding;
+            this.submissionSeq = submissionSeq;
+            this.documentId = documentId == null ? "" : documentId;
+            this.expectedRevision = expectedRevision == null ? "" : expectedRevision;
+            this.source = source == null ? "" : source;
+            this.utf8Bytes = utf8Bytes == null ? new byte[0] : Arrays.copyOf(utf8Bytes, utf8Bytes.length);
+            this.lastKnownDiskBytes = lastKnownDiskBytes == null
+                    ? null
+                    : Arrays.copyOf(lastKnownDiskBytes, lastKnownDiskBytes.length);
+            this.submitted = submitted;
+            this.immediateReceipt = immediateReceipt;
+            this.settled = settled;
+        }
+
+        static SaveSubmission rejected(
+                WtiLiveEditorSession session,
+                long bindingEpoch,
+                Object hostBinding,
+                String documentId,
+                WtiSaveReceipt receipt) {
+            return new SaveSubmission(
+                    session,
+                    bindingEpoch,
+                    hostBinding,
+                    0L,
+                    documentId,
+                    "",
+                    "",
+                    new byte[0],
+                    null,
+                    false,
+                    receipt,
+                    true);
+        }
+
+        static SaveSubmission completedSync(
+                WtiLiveEditorSession session,
+                long bindingEpoch,
+                Object hostBinding,
+                long submissionSeq,
+                String documentId,
+                String expectedRevision,
+                String source,
+                byte[] utf8Bytes,
+                byte[] lastKnownDiskBytes,
+                WtiSaveReceipt receipt) {
+            return new SaveSubmission(
+                    session,
+                    bindingEpoch,
+                    hostBinding,
+                    submissionSeq,
+                    documentId,
+                    expectedRevision,
+                    source,
+                    utf8Bytes,
+                    lastKnownDiskBytes,
+                    true,
+                    receipt,
+                    true);
+        }
+
+        static SaveSubmission pending(
+                WtiLiveEditorSession session,
+                long bindingEpoch,
+                Object hostBinding,
+                long submissionSeq,
+                String documentId,
+                String expectedRevision,
+                String source,
+                byte[] utf8Bytes,
+                byte[] lastKnownDiskBytes) {
+            return new SaveSubmission(
+                    session,
+                    bindingEpoch,
+                    hostBinding,
+                    submissionSeq,
+                    documentId,
+                    expectedRevision,
+                    source,
+                    utf8Bytes,
+                    lastKnownDiskBytes,
+                    true,
+                    null,
+                    false);
+        }
+
+        boolean belongsTo(WtiLiveEditorSession candidate) {
+            return this.session == candidate;
+        }
+
+        public long getBindingEpoch() {
+            return bindingEpoch;
+        }
+
+        public Object getHostBinding() {
+            return hostBinding;
+        }
+
+        public long getSubmissionSequence() {
+            return submissionSeq;
+        }
+
+        public String getDocumentId() {
+            return documentId;
+        }
+
+        public String getExpectedRevision() {
+            return expectedRevision;
+        }
+
+        public String getSource() {
+            return source;
+        }
+
+        public byte[] getUtf8Bytes() {
+            return Arrays.copyOf(utf8Bytes, utf8Bytes.length);
+        }
+
+        public byte[] getLastKnownDiskBytes() {
+            return lastKnownDiskBytes == null
+                    ? null
+                    : Arrays.copyOf(lastKnownDiskBytes, lastKnownDiskBytes.length);
+        }
+
+        public boolean isSubmitted() {
+            return submitted;
+        }
+
+        public boolean isPending() {
+            return submitted
+                    && !settled
+                    && session != null
+                    && session.isSubmissionActive(this);
+        }
+
+        public boolean isSettled() {
+            return settled;
+        }
+
+        public WtiSaveReceipt getImmediateReceipt() {
+            return immediateReceipt;
+        }
+
+        /// Settles this submission on its originating session (must be called on the UI/session thread).
+        public SaveAckResult acknowledge(WtiSaveReceipt receipt) {
+            return acknowledge(receipt, null);
+        }
+
+        /// Settles this submission on its originating session with an explicit host-owned CAS
+        /// revision (must be called on the UI/session thread).
+        public SaveAckResult acknowledge(WtiSaveReceipt receipt, String acknowledgedRevision) {
+            if (session == null) {
+                return SaveAckResult.staleBinding("Save submission is not bound to a session.");
+            }
+            return session.acknowledgeSave(this, receipt, acknowledgedRevision);
+        }
+
+        /// Convenience failure acknowledgment on the originating session (must be called on the UI/session thread).
+        public SaveAckResult fail(String message) {
+            return acknowledge(WtiSaveReceipt.ioError(message));
+        }
+    }
+
     public interface Listener {
         void onSnapshotChanged(DocumentSnapshot snapshot);
     }
@@ -107,14 +375,25 @@ public final class WtiLiveEditorSession {
     private final WtiLinkIntentController linkController;
     private final WtiCitationController citationController = new WtiCitationController();
     private final List<Listener> listeners = new ArrayList<Listener>();
+    private final List<SaveSubmission> pendingSubmissions = new ArrayList<SaveSubmission>();
 
     private WtiSaveTarget defaultSaveTarget;
+    private Object hostBinding;
+    private boolean bindingAwaitingLoad;
+    private long bindingEpoch = 1L;
+    private long nextSubmissionSeq = 0L;
+    private long latestSubmissionSeq = 0L;
+    private long highestAckedSubmissionSeq = 0L;
+    private long latestFailedSubmissionSeq = 0L;
     private String documentId = "";
     private String source = "";
     private String savedSource = "";
     private byte[] lastKnownDiskBytes;
+    private String hostRevision = "";
     private WtiSaveReceipt lastSaveReceipt;
-    private boolean readOnly;
+    private boolean localReadOnly;
+    private boolean hostReadOnly;
+    private String hostReadOnlyReason = "";
     private ParseResult parseResult;
 
     private int caretOffset;
@@ -164,18 +443,126 @@ public final class WtiLiveEditorSession {
     }
 
     public void setDefaultSaveTarget(WtiSaveTarget saveTarget) {
+        if (this.defaultSaveTarget == saveTarget) {
+            return;
+        }
         this.defaultSaveTarget = saveTarget;
+        advanceBindingEpoch();
+    }
+
+    /// Binds this session to a host identity key on the UI/session thread.
+    ///
+    /// Changing the binding invalidates any previously submitted in-flight asynchronous saves
+    /// and suppresses edits and save submissions until a matching document load completes,
+    /// preventing stale bytes from being submitted under the new host binding. Prefer
+    /// {@link #loadHostDocument} so host binding, document bytes, baseline, and service CAS
+    /// revision transition atomically.
+    public void setHostBinding(Object hostBinding) {
+        if (Objects.equals(this.hostBinding, hostBinding)) {
+            return;
+        }
+        this.hostBinding = hostBinding;
+        this.bindingAwaitingLoad = true;
+        this.hostRevision = "";
+        this.lastSaveReceipt = null;
+        linkController.clear();
+        citationController.clear();
+        advanceBindingEpoch();
+        this.statusMessage = bindingAwaitingLoadMessage();
+        publish();
+    }
+
+    public Object getHostBinding() {
+        return hostBinding;
+    }
+
+    /// Returns {@code true} after {@link #setHostBinding(Object)} changed bindings and before
+    /// a matching {@link #loadDocument} or {@link #loadHostDocument} completes.
+    public boolean isBindingAwaitingLoad() {
+        return bindingAwaitingLoad;
+    }
+
+    /// Returns the host-owned service CAS revision for the currently loaded document,
+    /// or {@code ""} when no host revision has been provided. Never derived from {@link #getVersion()}.
+    public String getHostRevision() {
+        return hostRevision;
+    }
+
+    public long getBindingEpoch() {
+        return bindingEpoch;
+    }
+
+    public boolean hasPendingSave() {
+        return !pendingSubmissions.isEmpty();
+    }
+
+    public boolean isDirty() {
+        return !source.equals(savedSource);
+    }
+
+    public WtiSaveReceipt getLastSaveReceipt() {
+        return lastSaveReceipt;
+    }
+
+    public long getVersion() {
+        return version;
     }
 
     public boolean isReadOnly() {
-        return readOnly;
+        return hostReadOnly || localReadOnly;
+    }
+
+    public boolean isHostReadOnly() {
+        return hostReadOnly;
+    }
+
+    public String getHostReadOnlyReason() {
+        return hostReadOnlyReason;
+    }
+
+    /// Sets or clears a host-mandated read-only lock. While enabled, local
+    /// {@link #toggleReadOnly()} and {@link #setReadOnly(boolean)} calls cannot unlock the session.
+    public void setHostReadOnly(boolean hostReadOnly) {
+        setHostReadOnly(hostReadOnly, "");
+    }
+
+    public void setHostReadOnly(boolean hostReadOnly, String reason) {
+        final String effectiveReason = hostReadOnly && reason != null ? reason.trim() : "";
+        final boolean wasReadOnly = isReadOnly();
+        if (this.hostReadOnly == hostReadOnly && this.hostReadOnlyReason.equals(effectiveReason)) {
+            return;
+        }
+        this.hostReadOnly = hostReadOnly;
+        this.hostReadOnlyReason = effectiveReason;
+        if (this.hostReadOnly) {
+            linkController.clear();
+            citationController.clear();
+        }
+        final boolean nowReadOnly = isReadOnly();
+        if (this.hostReadOnly) {
+            statusMessage = hostReadOnlyMessage();
+        } else if (bindingAwaitingLoad) {
+            statusMessage = bindingAwaitingLoadMessage();
+        } else if (wasReadOnly && !nowReadOnly) {
+            statusMessage = "Editing enabled";
+        } else if (nowReadOnly) {
+            statusMessage = "Read-only (Ctrl+Shift+R to edit)";
+        }
+        publish();
     }
 
     public void setReadOnly(boolean readOnly) {
-        if (this.readOnly == readOnly) {
+        if (hostReadOnly) {
+            if (!readOnly) {
+                statusMessage = hostReadOnlyMessage();
+                publish();
+            }
             return;
         }
-        this.readOnly = readOnly;
+        if (this.localReadOnly == readOnly) {
+            return;
+        }
+        this.localReadOnly = readOnly;
         if (readOnly) {
             linkController.clear();
             citationController.clear();
@@ -185,7 +572,7 @@ public final class WtiLiveEditorSession {
     }
 
     public void toggleReadOnly() {
-        setReadOnly(!readOnly);
+        setReadOnly(!isReadOnly());
     }
 
     public List<String> collectSectionLabels() {
@@ -245,10 +632,44 @@ public final class WtiLiveEditorSession {
     // ---- document load / selection / cursor ----
 
     public void loadDocument(String documentId, String newSource, byte[] diskBytes) {
+        loadDocumentInternal(documentId, newSource, diskBytes, null);
+    }
+
+    /// Loads a document together with its host-owned service CAS revision on the UI/session thread.
+    public void loadDocument(String documentId, String newSource, byte[] diskBytes, String hostRevision) {
+        loadDocumentInternal(documentId, newSource, diskBytes, hostRevision);
+    }
+
+    /// Atomically binds a host identity and loads its matching document on the UI/session thread,
+    /// invalidating any prior in-flight saves with no intermediate awaiting-load window.
+    public void loadHostDocument(Object hostBinding, String documentId, String newSource, byte[] diskBytes) {
+        loadHostDocument(hostBinding, documentId, newSource, diskBytes, null);
+    }
+
+    /// Atomically binds a host identity and loads its matching document, disk baseline, and
+    /// host-owned service CAS revision on the UI/session thread.
+    public void loadHostDocument(
+            Object hostBinding,
+            String documentId,
+            String newSource,
+            byte[] diskBytes,
+            String hostRevision) {
+        this.hostBinding = hostBinding;
+        loadDocumentInternal(documentId, newSource, diskBytes, hostRevision);
+    }
+
+    private void loadDocumentInternal(
+            String documentId,
+            String newSource,
+            byte[] diskBytes,
+            String hostRevision) {
+        advanceBindingEpoch();
+        this.bindingAwaitingLoad = false;
         this.documentId = documentId == null ? "untitled" : documentId;
         this.source = newSource == null ? "" : newSource;
         this.savedSource = this.source;
         this.lastKnownDiskBytes = diskBytes == null ? null : Arrays.copyOf(diskBytes, diskBytes.length);
+        this.hostRevision = hostRevision == null ? "" : hostRevision;
         this.lastSaveReceipt = null;
         this.parseResult = WtiParser.parse(this.source);
         this.undoStack.clear();
@@ -1134,25 +1555,307 @@ public final class WtiLiveEditorSession {
     }
 
     public WtiSaveReceipt save(WtiSaveTarget target) {
-        if (readOnly) {
-            final WtiSaveReceipt refused = WtiSaveReceipt.readOnly();
+        final WtiSaveReceipt blocked = checkSaveAllowed();
+        if (blocked != null) {
+            this.lastSaveReceipt = blocked;
+            statusMessage = blocked.getMessage();
+            publish();
+            return blocked;
+        }
+        return persist(target, resolveSyncExpectedRevision(null), !this.hostRevision.isEmpty());
+    }
+
+    /** Internal board bootstrap: materialize only a clean seed with no existing disk baseline. */
+    public WtiSaveReceipt materializeCleanSeed(WtiSaveTarget target) {
+        if (hostReadOnly) {
+            final WtiSaveReceipt refused = readOnlySaveReceipt();
             this.lastSaveReceipt = refused;
             statusMessage = refused.getMessage();
             publish();
             return refused;
         }
-        return persist(target);
-    }
-
-    /** Internal board bootstrap: materialize only a clean seed with no existing disk baseline. */
-    public WtiSaveReceipt materializeCleanSeed(WtiSaveTarget target) {
+        if (bindingAwaitingLoad) {
+            final WtiSaveReceipt refused = bindingAwaitingLoadSaveReceipt();
+            this.lastSaveReceipt = refused;
+            statusMessage = refused.getMessage();
+            publish();
+            return refused;
+        }
         if (target == null || lastKnownDiskBytes != null || !source.equals(savedSource)) {
             return WtiSaveReceipt.conflict("No clean unsaved seed to materialize.", "");
         }
-        return persist(target);
+        if (target.isAsynchronous()) {
+            return WtiSaveReceipt.ioError(
+                    "Cannot materialize clean seed synchronously against an asynchronous save target.");
+        }
+        return persist(target, resolveSyncExpectedRevision(null), !this.hostRevision.isEmpty());
     }
 
-    private WtiSaveReceipt persist(WtiSaveTarget target) {
+    /// Preflights and allocates a bound save submission + acknowledgment token on the UI/session
+    /// thread for a host driving asynchronous persistence directly.
+    ///
+    /// Binds the session's current host-owned CAS revision (never {@link #getVersion()}) to the
+    /// submission and leaves the session dirty until explicitly acknowledged.
+    public SaveSubmission beginSaveSubmission() {
+        return beginSaveSubmission(null);
+    }
+
+    /// Preflights and allocates a bound save submission + acknowledgment token on the UI/session
+    /// thread with an explicit host-owned CAS revision (or the session's loaded/acknowledged
+    /// host revision when {@code expectedRevision} is {@code null}).
+    public SaveSubmission beginSaveSubmission(String expectedRevision) {
+        final WtiSaveReceipt blocked = checkSaveAllowed();
+        if (blocked != null) {
+            this.lastSaveReceipt = blocked;
+            this.statusMessage = blocked.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, blocked);
+        }
+        final WtiSaveReceipt syntaxError = validateSyntaxForSave();
+        if (syntaxError != null) {
+            this.lastSaveReceipt = syntaxError;
+            this.statusMessage = syntaxError.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, syntaxError);
+        }
+        final long expectedEpoch = this.bindingEpoch;
+        final Object expectedHostBinding = this.hostBinding;
+        final String expectedDocId = this.documentId;
+        final WtiSaveTarget expectedDefaultTarget = this.defaultSaveTarget;
+        final long previousLatestSubmissionSeq = this.latestSubmissionSeq;
+        final String boundRevision = expectedRevision != null ? expectedRevision : this.hostRevision;
+        final String pendingStatus = pendingSaveStatusMessage(expectedDocId);
+        final SaveSubmission submission = allocatePendingSubmission(boundRevision, pendingStatus);
+        final WtiSaveReceipt abortReceipt = checkPendingSubmissionBeforeDispatch(
+                submission,
+                expectedEpoch,
+                expectedHostBinding,
+                expectedDocId,
+                expectedDefaultTarget,
+                null,
+                null);
+        if (abortReceipt != null) {
+            return abortPendingSubmissionBeforeDispatch(
+                    submission,
+                    expectedEpoch,
+                    expectedHostBinding,
+                    expectedDocId,
+                    previousLatestSubmissionSeq,
+                    pendingStatus,
+                    abortReceipt);
+        }
+        return submission;
+    }
+
+    /// Submits a save against the configured default save target, supporting both synchronous
+    /// standalone targets and asynchronous host targets.
+    public SaveSubmission submitSave() {
+        return submitSave(null, null);
+    }
+
+    /// Submits a save against {@code target} (or {@link #defaultSaveTarget} when null).
+    ///
+    /// Synchronous targets settle immediately. Asynchronous targets receive a bound
+    /// {@link SaveSubmission} carrying the host-owned CAS revision and leave the session
+    /// dirty until explicitly acknowledged on the UI/session thread.
+    public SaveSubmission submitSave(WtiSaveTarget target) {
+        return submitSave(target, null);
+    }
+
+    /// Submits a save against {@code target} (or {@link #defaultSaveTarget} when null) with an
+    /// explicit host-owned CAS revision override when non-null.
+    public SaveSubmission submitSave(WtiSaveTarget target, String expectedRevision) {
+        final WtiSaveReceipt blocked = checkSaveAllowed();
+        if (blocked != null) {
+            this.lastSaveReceipt = blocked;
+            this.statusMessage = blocked.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, blocked);
+        }
+        final WtiSaveTarget active = target != null ? target : defaultSaveTarget;
+        if (active == null) {
+            final WtiSaveReceipt err = WtiSaveReceipt.ioError("No save target configured");
+            this.lastSaveReceipt = err;
+            this.statusMessage = err.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, err);
+        }
+        if (!active.isAsynchronous()) {
+            final String submittedDocId = this.documentId;
+            final String submittedSource = this.source;
+            final String expectedRev = resolveSyncExpectedRevision(expectedRevision);
+            final boolean hostOwnedRevision = expectedRevision != null || !this.hostRevision.isEmpty();
+            final byte[] submittedBytes = submittedSource.getBytes(StandardCharsets.UTF_8);
+            final byte[] baselineDiskBytes = this.lastKnownDiskBytes == null
+                    ? null
+                    : Arrays.copyOf(this.lastKnownDiskBytes, this.lastKnownDiskBytes.length);
+            final WtiSaveReceipt receipt = persist(active, expectedRev, hostOwnedRevision);
+            if (receipt.getStatus() == WtiSaveReceipt.Status.INVALID_SYNTAX) {
+                return SaveSubmission.rejected(this, bindingEpoch, hostBinding, submittedDocId, receipt);
+            }
+            return SaveSubmission.completedSync(
+                    this,
+                    bindingEpoch,
+                    hostBinding,
+                    this.latestSubmissionSeq,
+                    submittedDocId,
+                    expectedRev,
+                    submittedSource,
+                    submittedBytes,
+                    baselineDiskBytes,
+                    receipt);
+        }
+        final WtiSaveReceipt syntaxError = validateSyntaxForSave();
+        if (syntaxError != null) {
+            this.lastSaveReceipt = syntaxError;
+            this.statusMessage = syntaxError.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, syntaxError);
+        }
+        final long expectedEpoch = this.bindingEpoch;
+        final Object expectedHostBinding = this.hostBinding;
+        final String expectedDocId = this.documentId;
+        final WtiSaveTarget expectedDefaultTarget = this.defaultSaveTarget;
+        final long previousLatestSubmissionSeq = this.latestSubmissionSeq;
+        final String boundRevision = expectedRevision != null ? expectedRevision : this.hostRevision;
+        final String pendingStatus = pendingSaveStatusMessage(expectedDocId);
+        final SaveSubmission submission = allocatePendingSubmission(boundRevision, pendingStatus);
+        final WtiSaveReceipt abortReceipt = checkPendingSubmissionBeforeDispatch(
+                submission,
+                expectedEpoch,
+                expectedHostBinding,
+                expectedDocId,
+                expectedDefaultTarget,
+                target,
+                active);
+        if (abortReceipt != null) {
+            return abortPendingSubmissionBeforeDispatch(
+                    submission,
+                    expectedEpoch,
+                    expectedHostBinding,
+                    expectedDocId,
+                    previousLatestSubmissionSeq,
+                    pendingStatus,
+                    abortReceipt);
+        }
+        try {
+            active.submitAsync(submission);
+        } catch (RuntimeException ex) {
+            final String detail = ex.getMessage();
+            final String message = (detail == null || detail.isEmpty())
+                    ? "Save submission failed"
+                    : "Save submission failed: " + detail;
+            if (!submission.isSettled()) {
+                acknowledgeSave(submission, WtiSaveReceipt.ioError(message), null);
+            }
+        }
+        return submission;
+    }
+
+    /// Settles a bound asynchronous {@link SaveSubmission} on the UI/session thread.
+    ///
+    /// Ignores tokens belonging to another editor, stale binding/document, or superseded/settled
+    /// submissions without mutating state. Keeps dirty on failure, preserves any visible latest
+    /// failure when an older request's success arrives later, and advances only the proven
+    /// persisted baseline without marking a newer draft clean or overwriting it.
+    public SaveAckResult acknowledgeSave(SaveSubmission submission, WtiSaveReceipt receipt) {
+        return acknowledgeSave(submission, receipt, null);
+    }
+
+    /// Settles a bound asynchronous {@link SaveSubmission} on the UI/session thread with an
+    /// explicit host-owned CAS revision ({@code acknowledgedRevision}) when distinct from
+    /// {@link WtiSaveReceipt#getShortRevisionId()}.
+    public SaveAckResult acknowledgeSave(
+            SaveSubmission submission,
+            WtiSaveReceipt receipt,
+            String acknowledgedRevision) {
+        if (submission == null || !submission.belongsTo(this)) {
+            return SaveAckResult.staleBinding("Ignored save acknowledgment for another editor.");
+        }
+        if (!submission.submitted) {
+            return SaveAckResult.staleBinding("Ignored acknowledgment for an unsubmitted save.");
+        }
+        if (submission.settled) {
+            return SaveAckResult.staleBinding("Ignored duplicate save acknowledgment.");
+        }
+        if (submission.bindingEpoch != this.bindingEpoch || !submission.documentId.equals(this.documentId)) {
+            submission.settled = true;
+            return SaveAckResult.staleBinding(
+                    "Ignored stale save acknowledgment for another binding or document.");
+        }
+        if (submission.submissionSeq <= this.highestAckedSubmissionSeq) {
+            submission.settled = true;
+            this.pendingSubmissions.remove(submission);
+            return SaveAckResult.staleBinding("Ignored superseded save acknowledgment.");
+        }
+
+        final WtiSaveReceipt effectiveReceipt = receipt != null
+                ? receipt
+                : WtiSaveReceipt.ioError("Save failed: missing host acknowledgment receipt.");
+
+        if (!effectiveReceipt.isSuccess()) {
+            submission.settled = true;
+            this.pendingSubmissions.remove(submission);
+            if (submission.submissionSeq < this.latestSubmissionSeq) {
+                return SaveAckResult.staleBinding(
+                        "Ignored failure for save submission superseded by a newer submission.");
+            }
+            this.latestFailedSubmissionSeq = submission.submissionSeq;
+            this.lastSaveReceipt = effectiveReceipt;
+            this.statusMessage = effectiveReceipt.getMessage();
+            publish();
+            return SaveAckResult.failed(effectiveReceipt);
+        }
+
+        submission.settled = true;
+        this.pendingSubmissions.remove(submission);
+        this.highestAckedSubmissionSeq = submission.submissionSeq;
+        pruneSupersededPendingSubmissions();
+        this.savedSource = submission.source;
+        this.lastKnownDiskBytes = Arrays.copyOf(submission.utf8Bytes, submission.utf8Bytes.length);
+        if (acknowledgedRevision != null) {
+            this.hostRevision = acknowledgedRevision;
+        } else {
+            final String receiptRevision = effectiveReceipt.getShortRevisionId();
+            if (receiptRevision != null && !receiptRevision.isEmpty()) {
+                this.hostRevision = receiptRevision;
+            }
+        }
+
+        // If a newer submission already failed and remains the visible outcome, advance the
+        // proven persisted baseline above without erasing the visible latest failure receipt/status.
+        final boolean newerFailureVisible = this.latestFailedSubmissionSeq > submission.submissionSeq
+                && this.lastSaveReceipt != null
+                && !this.lastSaveReceipt.isSuccess();
+        if (newerFailureVisible) {
+            if (this.source.equals(submission.source)) {
+                this.undoStack.markSavePoint();
+            }
+            publish();
+            return SaveAckResult.staleContent(
+                    effectiveReceipt,
+                    buildOlderRevisionAckStatus(effectiveReceipt, true));
+        }
+
+        if (this.source.equals(submission.source)) {
+            this.undoStack.markSavePoint();
+            this.lastSaveReceipt = effectiveReceipt;
+            this.statusMessage = effectiveReceipt.getMessage();
+            publish();
+            return SaveAckResult.applied(effectiveReceipt);
+        }
+
+        this.lastSaveReceipt = null;
+        this.statusMessage = buildOlderRevisionAckStatus(effectiveReceipt, false);
+        publish();
+        return SaveAckResult.staleContent(effectiveReceipt, this.statusMessage);
+    }
+
+    public SaveAckResult failSave(SaveSubmission submission, String message) {
+        return acknowledgeSave(submission, WtiSaveReceipt.ioError(message), null);
+    }
+
+    private WtiSaveReceipt persist(WtiSaveTarget target, String expectedRev, boolean hostOwnedRevision) {
         final WtiSaveTarget active = target != null ? target : defaultSaveTarget;
         if (active == null) {
             final WtiSaveReceipt err = WtiSaveReceipt.ioError("No save target configured");
@@ -1161,27 +1864,287 @@ public final class WtiLiveEditorSession {
             publish();
             return err;
         }
+        if (active.isAsynchronous()) {
+            final WtiSaveReceipt err = WtiSaveReceipt.ioError(
+                    "Asynchronous save target requires submitSave(...) with explicit host acknowledgment.");
+            this.lastSaveReceipt = err;
+            statusMessage = err.getMessage();
+            publish();
+            return err;
+        }
+        final WtiSaveReceipt syntaxError = validateSyntaxForSave();
+        if (syntaxError != null) {
+            this.lastSaveReceipt = syntaxError;
+            statusMessage = syntaxError.getMessage();
+            publish();
+            return syntaxError;
+        }
+        final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
+        final WtiSaveReceipt receipt = active.save(documentId, expectedRev, bytes, lastKnownDiskBytes);
+        final WtiSaveReceipt effectiveReceipt = receipt != null
+                ? receipt
+                : WtiSaveReceipt.ioError("Save target returned no receipt");
+        this.lastSaveReceipt = effectiveReceipt;
+        final long seq = ++this.nextSubmissionSeq;
+        this.latestSubmissionSeq = seq;
+        if (effectiveReceipt.isSuccess()) {
+            this.highestAckedSubmissionSeq = seq;
+            this.latestFailedSubmissionSeq = 0L;
+            this.pendingSubmissions.clear();
+            this.savedSource = source;
+            this.lastKnownDiskBytes = Arrays.copyOf(bytes, bytes.length);
+            if (hostOwnedRevision) {
+                final String receiptRev = effectiveReceipt.getShortRevisionId();
+                if (receiptRev != null && !receiptRev.isEmpty()) {
+                    this.hostRevision = receiptRev;
+                }
+            }
+            this.undoStack.markSavePoint();
+        } else {
+            this.latestFailedSubmissionSeq = seq;
+        }
+        this.statusMessage = effectiveReceipt.getMessage();
+        publish();
+        return effectiveReceipt;
+    }
+
+    private SaveSubmission allocatePendingSubmission(String expectedRevision, String pendingStatus) {
+        final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
+        final long seq = ++this.nextSubmissionSeq;
+        this.latestSubmissionSeq = seq;
+        final SaveSubmission submission = SaveSubmission.pending(
+                this,
+                this.bindingEpoch,
+                this.hostBinding,
+                seq,
+                this.documentId,
+                expectedRevision,
+                this.source,
+                bytes,
+                this.lastKnownDiskBytes);
+        this.pendingSubmissions.add(submission);
+        this.lastSaveReceipt = null;
+        this.statusMessage = pendingStatus;
+        publish();
+        return submission;
+    }
+
+    /// Rechecks captured token ownership, binding epoch/pending identity, effective read-only
+    /// state, and dispatch context immediately after {@link #allocatePendingSubmission} publishes
+    /// synchronously to listeners and before any async save target is invoked.
+    private WtiSaveReceipt checkPendingSubmissionBeforeDispatch(
+            SaveSubmission submission,
+            long expectedEpoch,
+            Object expectedHostBinding,
+            String expectedDocId,
+            WtiSaveTarget expectedDefaultTarget,
+            WtiSaveTarget explicitTarget,
+            WtiSaveTarget activeTarget) {
+        final boolean tokenValid = submission != null
+                && submission.belongsTo(this)
+                && submission.submitted
+                && !submission.settled
+                && submission.bindingEpoch == expectedEpoch
+                && Objects.equals(submission.hostBinding, expectedHostBinding)
+                && submission.documentId.equals(expectedDocId);
+        final boolean sameBindingAndDoc = this.bindingEpoch == expectedEpoch
+                && Objects.equals(this.hostBinding, expectedHostBinding)
+                && this.documentId.equals(expectedDocId);
+        final boolean sameTargetContext = this.defaultSaveTarget == expectedDefaultTarget
+                && (activeTarget == null
+                        || ((explicitTarget != null || this.defaultSaveTarget == activeTarget)
+                                && activeTarget.isAsynchronous()));
+        final boolean stillPendingLatest = tokenValid
+                && sameBindingAndDoc
+                && isSubmissionActive(submission)
+                && containsPendingSubmissionIdentity(submission)
+                && submission.submissionSeq == this.latestSubmissionSeq;
+
+        if (!sameBindingAndDoc || !sameTargetContext) {
+            if (this.bindingAwaitingLoad) {
+                return bindingAwaitingLoadSaveReceipt();
+            }
+            return WtiSaveReceipt.conflict(
+                    "Save not dispatched: session binding, document, or save target changed before dispatch.",
+                    "");
+        }
+        final WtiSaveReceipt blocked = checkSaveAllowed();
+        if (blocked != null) {
+            return blocked;
+        }
+        if (!stillPendingLatest) {
+            return WtiSaveReceipt.conflict(
+                    "Save not dispatched: pending save token was invalidated or superseded before dispatch.",
+                    "");
+        }
+        return null;
+    }
+
+    /// Cleans up a pending submission that was invalidated during synchronous listener publication
+    /// before dispatch, leaving any already-dispatched in-flight writes and any newly bound
+    /// document state intact.
+    private SaveSubmission abortPendingSubmissionBeforeDispatch(
+            SaveSubmission submission,
+            long expectedEpoch,
+            Object expectedHostBinding,
+            String expectedDocId,
+            long previousLatestSubmissionSeq,
+            String pendingStatus,
+            WtiSaveReceipt abortReceipt) {
+        if (submission != null) {
+            submission.settled = true;
+            removePendingSubmissionIdentity(submission);
+        }
+        final boolean sameEpoch = this.bindingEpoch == expectedEpoch;
+        final boolean sameBindingAndDoc = sameEpoch
+                && Objects.equals(this.hostBinding, expectedHostBinding)
+                && this.documentId.equals(expectedDocId);
+        if (sameEpoch && submission != null && this.latestSubmissionSeq == submission.submissionSeq) {
+            this.latestSubmissionSeq = previousLatestSubmissionSeq;
+        }
+        if (sameBindingAndDoc && abortReceipt.getStatus() == WtiSaveReceipt.Status.READ_ONLY) {
+            // Read-only lock changed before dispatch on the same binding/document: surface the
+            // refusal receipt without invalidating any earlier already-dispatched writes.
+            this.lastSaveReceipt = abortReceipt;
+            this.statusMessage = abortReceipt.getMessage();
+            publish();
+        } else if (Objects.equals(this.hostBinding, expectedHostBinding)
+                && this.documentId.equals(expectedDocId)
+                && !this.bindingAwaitingLoad
+                && this.pendingSubmissions.isEmpty()
+                && pendingStatus.equals(this.statusMessage)) {
+            // Only the target/dispatch context changed without a document load or active sibling
+            // save: clear the stale "Saving ..." banner without poisoning a new target's receipt.
+            this.statusMessage = abortReceipt.getMessage();
+            publish();
+        }
+        return SaveSubmission.rejected(
+                this,
+                expectedEpoch,
+                expectedHostBinding,
+                expectedDocId,
+                abortReceipt);
+    }
+
+    private boolean containsPendingSubmissionIdentity(SaveSubmission submission) {
+        for (int i = 0; i < pendingSubmissions.size(); i++) {
+            if (pendingSubmissions.get(i) == submission) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void removePendingSubmissionIdentity(SaveSubmission submission) {
+        for (int i = pendingSubmissions.size() - 1; i >= 0; i--) {
+            if (pendingSubmissions.get(i) == submission) {
+                pendingSubmissions.remove(i);
+            }
+        }
+    }
+
+    private static String pendingSaveStatusMessage(String docId) {
+        return "Saving " + docId + "...";
+    }
+
+    private String resolveSyncExpectedRevision(String explicitExpectedRevision) {
+        if (explicitExpectedRevision != null) {
+            return explicitExpectedRevision;
+        }
+        if (!this.hostRevision.isEmpty()) {
+            return this.hostRevision;
+        }
+        return "v" + this.version;
+    }
+
+    private WtiSaveReceipt checkSaveAllowed() {
+        if (hostReadOnly) {
+            return readOnlySaveReceipt();
+        }
+        if (bindingAwaitingLoad) {
+            return bindingAwaitingLoadSaveReceipt();
+        }
+        if (localReadOnly) {
+            return readOnlySaveReceipt();
+        }
+        return null;
+    }
+
+    private WtiSaveReceipt validateSyntaxForSave() {
         final WtiDocResult check = strictSource.parse("save-check", source);
         if (!check.isSuccess()) {
             final String msg = "Save blocked: " + check.getFailure().getMessage()
                     + " at " + check.getFailure().getLine() + ":" + check.getFailure().getColumn();
-            final WtiSaveReceipt invalid = WtiSaveReceipt.invalid(msg);
-            this.lastSaveReceipt = invalid;
-            statusMessage = msg;
-            publish();
-            return invalid;
+            return WtiSaveReceipt.invalid(msg);
         }
-        final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
-        final WtiSaveReceipt receipt = active.save(documentId, "v" + version, bytes, lastKnownDiskBytes);
-        this.lastSaveReceipt = receipt;
-        if (receipt.isSuccess()) {
-            this.savedSource = source;
-            this.lastKnownDiskBytes = Arrays.copyOf(bytes, bytes.length);
-            this.undoStack.markSavePoint();
+        return null;
+    }
+
+    private void advanceBindingEpoch() {
+        this.bindingEpoch++;
+        this.latestSubmissionSeq = 0L;
+        this.highestAckedSubmissionSeq = 0L;
+        this.latestFailedSubmissionSeq = 0L;
+        this.pendingSubmissions.clear();
+    }
+
+    private boolean isSubmissionActive(SaveSubmission submission) {
+        return submission != null
+                && submission.belongsTo(this)
+                && submission.submitted
+                && !submission.settled
+                && submission.bindingEpoch == this.bindingEpoch
+                && Objects.equals(submission.hostBinding, this.hostBinding)
+                && submission.documentId.equals(this.documentId)
+                && submission.submissionSeq > this.highestAckedSubmissionSeq;
+    }
+
+    private void pruneSupersededPendingSubmissions() {
+        for (int i = pendingSubmissions.size() - 1; i >= 0; i--) {
+            final SaveSubmission pending = pendingSubmissions.get(i);
+            if (pending.submissionSeq <= this.highestAckedSubmissionSeq) {
+                pendingSubmissions.remove(i);
+            }
         }
-        this.statusMessage = receipt.getMessage();
-        publish();
-        return receipt;
+    }
+
+    private static String buildOlderRevisionAckStatus(WtiSaveReceipt receipt, boolean preservingNewerFailure) {
+        final String rev = receipt.getShortRevisionId();
+        final String suffix = preservingNewerFailure
+                ? "; latest save failure preserved"
+                : "; newer edits remain unsaved";
+        if (rev != null && !rev.isEmpty()) {
+            return "Saved earlier revision (" + rev + ")" + suffix;
+        }
+        return "Saved earlier revision" + suffix;
+    }
+
+    private static String bindingAwaitingLoadMessage() {
+        return "Host binding changed \u2014 load matching document before editing or saving";
+    }
+
+    private static WtiSaveReceipt bindingAwaitingLoadSaveReceipt() {
+        return WtiSaveReceipt.conflict(
+                "Save blocked: host binding changed; load matching document before saving.",
+                "");
+    }
+
+    private String hostReadOnlyMessage() {
+        return hostReadOnlyReason.isEmpty()
+                ? "Read-only (locked by host)"
+                : "Read-only (locked by host: " + hostReadOnlyReason + ")";
+    }
+
+    private WtiSaveReceipt readOnlySaveReceipt() {
+        if (hostReadOnly) {
+            return new WtiSaveReceipt(
+                    WtiSaveReceipt.Status.READ_ONLY,
+                    hostReadOnlyMessage(),
+                    "",
+                    "",
+                    0);
+        }
+        return WtiSaveReceipt.readOnly();
     }
 
     public SaveResult save(WtiDocumentStore store) {
@@ -1191,7 +2154,17 @@ public final class WtiLiveEditorSession {
     // ---- internal editing / reparse / snapshot publication ----
 
     private boolean guardWritable() {
-        if (readOnly) {
+        if (hostReadOnly) {
+            statusMessage = hostReadOnlyMessage();
+            publish();
+            return false;
+        }
+        if (bindingAwaitingLoad) {
+            statusMessage = bindingAwaitingLoadMessage();
+            publish();
+            return false;
+        }
+        if (localReadOnly) {
             statusMessage = "Read-only card \u2014 press Ctrl+Shift+R or click Lock to edit";
             publish();
             return false;
@@ -1262,7 +2235,7 @@ public final class WtiLiveEditorSession {
             publish();
             return;
         }
-        if (!readOnly) {
+        if (!isReadOnly()) {
             recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         }
         linkController.clear();
@@ -1457,7 +2430,7 @@ public final class WtiLiveEditorSession {
                 line,
                 col,
                 dirty,
-                readOnly,
+                isReadOnly(),
                 behindSave,
                 lastSaveReceipt,
                 undoStack.canUndo(),

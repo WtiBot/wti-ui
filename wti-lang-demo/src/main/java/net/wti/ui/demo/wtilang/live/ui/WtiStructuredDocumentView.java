@@ -302,6 +302,34 @@ public final class WtiStructuredDocumentView extends Table {
         this.session.setDefaultSaveTarget(saveTarget);
     }
 
+    public void setHostBinding(Object hostBinding) {
+        this.session.setHostBinding(hostBinding);
+    }
+
+    public Object getHostBinding() {
+        return this.session.getHostBinding();
+    }
+
+    public String getHostRevision() {
+        return this.session.getHostRevision();
+    }
+
+    public boolean isBindingAwaitingLoad() {
+        return this.session.isBindingAwaitingLoad();
+    }
+
+    public void setHostReadOnly(boolean hostReadOnly) {
+        this.session.setHostReadOnly(hostReadOnly);
+    }
+
+    public void setHostReadOnly(boolean hostReadOnly, String reason) {
+        this.session.setHostReadOnly(hostReadOnly, reason);
+    }
+
+    public boolean isHostReadOnly() {
+        return this.session.isHostReadOnly();
+    }
+
     public void setEnclosingScrollPane(ScrollPane scrollPane) {
         overlays.setEnclosingScrollPane(scrollPane);
     }
@@ -351,10 +379,38 @@ public final class WtiStructuredDocumentView extends Table {
     }
 
     public void loadDocument(String documentId, String sourceText, byte[] diskBytes) {
+        resetViewTrackingForLoad();
+        session.loadDocument(documentId, sourceText, diskBytes);
+    }
+
+    /// Loads a document and its host-owned service CAS revision on the UI thread.
+    public void loadDocument(String documentId, String sourceText, byte[] diskBytes, String hostRevision) {
+        resetViewTrackingForLoad();
+        session.loadDocument(documentId, sourceText, diskBytes, hostRevision);
+    }
+
+    /// Atomically binds a host identity and loads its matching document on the UI thread.
+    public void loadHostDocument(Object hostBinding, String documentId, String sourceText, byte[] diskBytes) {
+        resetViewTrackingForLoad();
+        session.loadHostDocument(hostBinding, documentId, sourceText, diskBytes);
+    }
+
+    /// Atomically binds a host identity and loads its matching document, disk baseline, and
+    /// host-owned service CAS revision on the UI thread.
+    public void loadHostDocument(
+            Object hostBinding,
+            String documentId,
+            String sourceText,
+            byte[] diskBytes,
+            String hostRevision) {
+        resetViewTrackingForLoad();
+        session.loadHostDocument(hostBinding, documentId, sourceText, diskBytes, hostRevision);
+    }
+
+    private void resetViewTrackingForLoad() {
         lastStructureEpoch = -1L;
         lastRevealedCaretOffset = -1;
         lastPublishedSource = null;
-        session.loadDocument(documentId, sourceText, diskBytes);
     }
 
     public void focusCaretBlock() {
@@ -388,7 +444,11 @@ public final class WtiStructuredDocumentView extends Table {
 
     public void saveDocument() {
         if (saveTarget != null) {
-            session.save(saveTarget);
+            if (saveTarget.isAsynchronous()) {
+                session.submitSave(saveTarget);
+            } else {
+                session.save(saveTarget);
+            }
         } else {
             session.save(documentStore);
         }
