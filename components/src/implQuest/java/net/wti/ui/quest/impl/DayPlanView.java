@@ -157,6 +157,9 @@ public class DayPlanView extends BaseViewTable implements QuestDayView {
     }
 
     private List<LiveQuest> selectNoDeadlines(final List<LiveQuest> noDeadline, final int start, final int end) {
+        if (noDeadline == null || noDeadline.isEmpty()) {
+            return Collections.emptyList();
+        }
         final List<LiveQuest> selected = noDeadline.stream()
                 .filter(lq -> {
                     if (lq.skipped()) {
