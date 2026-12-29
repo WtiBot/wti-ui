@@ -301,6 +301,8 @@ final class ChecklistGoalView extends Table {
         shape.add(Integer.toString(entry.getNestingLevel()));
         shape.add(entry.getLiveKey());
         shape.add(entry.getDescription());
+        if (entry.getCurrentDefinitionText() != null) shape.add(ChecklistDescription.displayText(entry));
+        else shape.add(null);
     }
 
     private Map<String, ChecklistNoteRow> retainMatchingRows(final ChecklistSnapshot previous) {
@@ -616,7 +618,7 @@ final class ChecklistGoalView extends Table {
 
     /** Returns null for a blank description, else a tappable line that says "More" when text is hidden. */
     ChecklistDescription description(final ChecklistSnapshot.Entry entry) {
-        final String text = entry.getDescription();
+        final String text = ChecklistDescription.displayText(entry);
         if (text == null || text.trim().isEmpty()) {
             return null;
         }

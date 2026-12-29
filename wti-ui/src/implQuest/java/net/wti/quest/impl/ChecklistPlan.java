@@ -83,12 +83,15 @@ final class ChecklistPlan {
         final LiveQuest live = item.live;
         final QuestStatus status = live == null ? null : live.getStatus();
         final boolean active = status == null || status == QuestStatus.ACTIVE;
+        final ChecklistSnapshot.DefinitionText currentText = live != null && active && !live.skipped()
+                ? new ChecklistSnapshot.DefinitionText(item.definition.getTitle(), item.definition.getDescription())
+                : null;
         return new ChecklistSnapshot.Entry(QuestProgressKeys.encoded(models, item.definition.getKey()),
                 item.key == null ? null : QuestProgressKeys.encoded(models, item.key),
                 live == null ? item.definition.getTitle() : live.getTitle(),
                 live == null ? item.definition.getDescription() : live.getDescription(), item.quantity,
                 status, live != null, live != null && active && eligible, item.memberId,
                 Math.max(0, item.depth - 1), !eligible,
-                live == null ? null : live.getFinishedAtMillis());
+                live == null ? null : live.getFinishedAtMillis(), currentText);
     }
 }

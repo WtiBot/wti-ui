@@ -3,6 +3,7 @@ package net.wti.quest.api;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /// Immutable rendering values for one definition and its members in preorder.
 /// Encoded keys retain full namespace, ancestry and key type; no mutable models escape.
@@ -21,6 +22,33 @@ public final class ChecklistSnapshot {
     public List<Entry> getChildren() { return children; }
     public boolean canStart() { return canStart; }
 
+    /// Current source text when it differs from an active occurrence's authored snapshot.
+    /// It is display-only: tools, drafts, and completions keep using the occurrence text.
+    public static final class DefinitionText {
+        private final String title, description;
+
+        public DefinitionText(final String title, final String description) {
+            this.title = title;
+            this.description = description;
+        }
+
+        public String getTitle() { return title; }
+        public String getDescription() { return description; }
+
+        public boolean differsFrom(final String recordedTitle, final String recordedDescription) {
+            return !Objects.equals(title, recordedTitle) || descriptionDiffersFrom(recordedDescription);
+        }
+
+        public boolean descriptionDiffersFrom(final String recordedDescription) {
+            return !Objects.equals(description, recordedDescription)
+                    && !(blank(description) && blank(recordedDescription));
+        }
+
+        private static boolean blank(final String value) {
+            return value == null || value.trim().isEmpty();
+        }
+    }
+
     /// One immutable row. A null live key means no owner/day was supplied.
     public static final class Entry {
         private final String definitionKey, liveKey, title, description, memberId;
@@ -30,6 +58,7 @@ public final class ChecklistSnapshot {
         private final int nestingLevel;
         private final boolean waitingForChildren;
         private final Long finishedAtMillis;
+        private final DefinitionText currentDefinitionText;
 
         public Entry(final String definitionKey, final String liveKey, final String title,
                      final String description, final int quantity, final QuestStatus status,
@@ -59,7 +88,17 @@ public final class ChecklistSnapshot {
         public Entry(final String definitionKey, final String liveKey, final String title,
                      final String description, final int quantity, final QuestStatus status,
                      final boolean started, final boolean canComplete, final String memberId,
+
                      final int nestingLevel, final boolean waitingForChildren, final Long finishedAtMillis) {
+            this(definitionKey, liveKey, title, description, quantity, status, started, canComplete,
+                    memberId, nestingLevel, waitingForChildren, finishedAtMillis, null);
+        }
+
+        public Entry(final String definitionKey, final String liveKey, final String title,
+                     final String description, final int quantity, final QuestStatus status,
+                     final boolean started, final boolean canComplete, final String memberId,
+                     final int nestingLevel, final boolean waitingForChildren, final Long finishedAtMillis,
+                     final DefinitionText currentDefinitionText) {
             this.definitionKey = definitionKey;
             this.liveKey = liveKey;
             this.title = title;
@@ -72,8 +111,15 @@ public final class ChecklistSnapshot {
             this.nestingLevel = nestingLevel;
             this.waitingForChildren = waitingForChildren;
             // The model codec writes an absent boxed number as zero.
+
             this.finishedAtMillis = finishedAtMillis == null || finishedAtMillis <= 0 ? null : finishedAtMillis;
+            this.currentDefinitionText = started && liveKey != null
+                    && (status == null || status == QuestStatus.ACTIVE)
+                    && currentDefinitionText != null && currentDefinitionText.differsFrom(title, description)
+                    ? currentDefinitionText : null;
         }
+
+        public DefinitionText getCurrentDefinitionText() { return currentDefinitionText; }
 
         public String getMemberId() { return memberId; }
         /// Additional indentation below a direct member. Never used as an identity.

@@ -102,6 +102,45 @@ class ChecklistProjectionServiceSpec extends Specification {
         thrown(UnsupportedOperationException)
     }
 
+
+    def 'a revised definition is shown alongside an active occurrence without replacing its editable or historical text'() {
+        given:
+        root.description = 'Authored instructions'
+        models.put(root)
+        def initial = result { service.start(day, root.key, it) }.value
+        def writes = models.writes.size()
+        root.title = 'Revised packing list'
+        root.description = 'Current instructions\nSecond line'
+        models.put(root)
+        def live = models.records[initial.root.liveKey]
+        live.description = 'Edited for this run'
+
+        when:
+        def active = result { service.load(day, root.key, it) }.value
+        def unchanged = active.children.first()
+        def browsed = result { service.loadDefinition(root.key, it) }.value
+
+        then:
+        active.root.liveKey == initial.root.liveKey
+        active.root.title == 'packing'
+        active.root.description == 'Edited for this run'
+        active.root.currentDefinitionText.title == 'Revised packing list'
+        active.root.currentDefinitionText.description == 'Current instructions\nSecond line'
+        unchanged.currentDefinitionText == null
+        browsed.root.title == 'Revised packing list'
+        browsed.root.currentDefinitionText == null
+        models.writes.size() == writes
+
+        when:
+        live.status = QuestStatus.FINISHED
+        def done = result { service.load(day, root.key, it) }.value
+
+        then:
+        done.root.description == 'Edited for this run'
+        done.root.currentDefinitionText == null
+        models.writes.size() == writes
+    }
+
     def 'load is read only and explicit start fills once with complete nested ownership'() {
         expect:
         result { service.load(day, root.key, it) }.value.canStart()

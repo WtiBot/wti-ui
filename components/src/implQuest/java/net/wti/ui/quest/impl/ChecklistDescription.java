@@ -10,6 +10,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.Value;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
+import net.wti.quest.api.ChecklistSnapshot;
 
 import java.util.Set;
 
@@ -24,6 +25,24 @@ final class ChecklistDescription extends Table {
     private final float firstLineWidth;
     /// Opens or closes the whole quest. Null when the row has nothing else to open.
     private Runnable whole;
+
+    /// Keep the recorded/editable occurrence in its usual details, and label the differing source.
+    static String displayText(final ChecklistSnapshot.Entry entry) {
+        final ChecklistSnapshot.DefinitionText current = entry.getCurrentDefinitionText();
+        final String original = entry.getDescription();
+        if (current == null) return original;
+        final String recorded = original == null || original.trim().isEmpty() ? "No description for this run" : original;
+        final StringBuilder text = new StringBuilder(recorded).append("\n\nCurrent quest definition (read only)");
+        if (current.getTitle() != null && !current.getTitle().equals(entry.getTitle())) {
+            text.append("\n").append(current.getTitle());
+        }
+        final String description = current.getDescription();
+        if (current.descriptionDiffersFrom(original)) {
+            if (description == null || description.trim().isEmpty()) text.append("\nNo description");
+            else text.append("\n").append(description);
+        }
+        return text.toString();
+    }
 
     /// `expanded` is owned by the goal view, so the choice survives a rebuild of this actor.
     ChecklistDescription(final Skin skin, final String definition, final String full, final String key,
