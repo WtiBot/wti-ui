@@ -3,6 +3,8 @@ package net.wti.quest.model.impl;
 import net.wti.quest.api.ChildRef;
 import net.wti.quest.api.QuestDefinition;
 import net.wti.quest.api.RecurrenceRule;
+import net.wti.quest.api.RecurrenceRules;
+import net.wti.time.api.DurationUnit;
 import net.wti.time.api.ModelDuration;
 import net.wti.time.api.TimeAnchor;
 import xapi.model.api.ModelKey;
@@ -83,13 +85,29 @@ public final class QuestDefinitionSeeder {
             if (rule == null) {
                 continue;
             }
+            final ModelKey ruleKey = rule.getKey();
+            final boolean weekly = rule.getCadence() != null && rule.getCadence().getUnit() == DurationUnit.WEEK;
+            if (weekly) {
+                // Validate the original complete lineage before rebasing; never repair an unrelated anchor.
+                RecurrenceRules.week(rule);
+                if (!sameKey(rule.getParentDefinitionKey(), sourceKey)) {
+                    throw new IllegalArgumentException("Weekly recurrence does not belong to its seed definition");
+                }
+            }
             if (sameKey(rule.getParentDefinitionKey(), sourceKey)) {
                 rule.setParentDefinitionKey(destinationKey);
             }
-            final ModelKey ruleKey = rule.getKey();
             if (ruleKey != null && sameKey(ruleKey.getParent(), sourceKey)) {
-                rule.setKey(qualifiedKey(ruleKey, destinationKey.getNamespace()).setParent(destinationKey));
+                final ModelKey rebased = qualifiedKey(ruleKey, destinationKey.getNamespace()).setParent(destinationKey);
+                final TimeAnchor anchor = rule.getAnchor();
+                final ModelKey anchorKey = anchor == null ? null : anchor.getKey();
+                // Only WEEK rebases its calendar identity. Preserve authored DAILY keys verbatim.
+                if (weekly && anchorKey != null && sameKey(anchorKey.getParent(), ruleKey)) {
+                    anchor.setKey(qualifiedKey(anchorKey, destinationKey.getNamespace()).setParent(rebased));
+                }
+                rule.setKey(rebased);
             }
+            if (weekly) RecurrenceRules.week(rule);
         }
     }
 

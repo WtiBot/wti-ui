@@ -1,7 +1,12 @@
 package net.wti.quest.model.jre
 
 import net.wti.quest.api.QuestDefinition
+import net.wti.quest.api.RecurrenceRule
+import net.wti.quest.api.RecurrenceRules
+import net.wti.quest.model.impl.QuestDefinitionSeeder
 import net.wti.time.api.DurationUnit
+import net.wti.time.api.ModelDuration
+import net.wti.time.api.TimeAnchor
 import net.wti.time.api.TimeAnchorKind
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -10,6 +15,7 @@ import xapi.jre.model.ModelServiceJre
 import xapi.util.api.SuccessHandler
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 class QuestDefinitionRecurrenceImportSpec extends Specification {
@@ -174,6 +180,143 @@ class QuestDefinitionRecurrenceImportSpec extends Specification {
         rulesAttrs(rule('daily', DAY_START.replace('minute = 0', '')))       | 'minute must be an integer'
         rulesAttrs(rule('daily').replace('ruleId', 'autoMaterialize = true ruleId')) |
                 'unknown or duplicate RecurrenceRule attribute'
+    }
+
+    def "a typed DAILY anchor retains its authored key and bytes when its rule changes namespace"() {
+        given:
+        def models = new ModelServiceJre()
+        models.setRootDir(new File(directory, 'models'))
+        QuestModelModule.create(models)
+        def source = models.create(QuestDefinition)
+        source.key = models.newKey('authored', 'qdef', 'keyed-day')
+        def daily = models.create(RecurrenceRule)
+        daily.key = source.key.getChild('qrule', 'daily')
+        daily.ruleId = 'daily'
+        daily.parentDefinitionKey = source.key
+        daily.active = true
+        daily.autoMaterialize = false
+        daily.cadence = ModelDuration.duration(1, DurationUnit.DAY)
+        daily.anchor = models.create(TimeAnchor)
+        daily.anchor.key = daily.key.getChild('tanc', 'morning')
+        daily.anchor.kind = TimeAnchorKind.DAILY
+        daily.anchor.hour = 7
+        daily.anchor.minute = 45
+        source.rules = [daily] as RecurrenceRule[]
+        def authoredKey = models.keyToString(daily.anchor.key)
+        def authoredBytes = models.serialize(TimeAnchor, daily.anchor).toSource().getBytes('UTF-8')
+        def importDaily = {
+            def result = new CompletableFuture<Integer>()
+            new QuestDefinitionSeeder(models).seedMissing(NAMESPACE, [source], SuccessHandler.handler(
+                    { result.complete(it) }, { result.completeExceptionally(it) }))
+            result.get(10, TimeUnit.SECONDS)
+        }
+
+        when:
+        def created = importDaily()
+        def stored = reopen('keyed-day').rules[0]
+        def beforeRetry = persisted('keyed-day').bytes
+
+        then:
+        created == 1
+        stored.key.namespace == NAMESPACE
+        stored.parentDefinitionKey.namespace == NAMESPACE
+        models.keyToString(stored.anchor.key) == authoredKey
+        models.serialize(TimeAnchor, stored.anchor).toSource().getBytes('UTF-8') == authoredBytes
+        models.keyToString(daily.anchor.key) == authoredKey
+        importDaily() == 0
+        persisted('keyed-day').bytes == beforeRetry
+    }
+
+    def "the picker WEEK element and an unchanged DAY share a qdef and reopen through canonical model keys"() {
+        given:
+        def element = RecurrenceRules.exportWeekly('school', 2, 31, '2027-01-04', 465, 'America/Regina')
+        input(definition('mixed', [rule('daily', DAY_START), element]))
+
+        when:
+        def saved = seed()
+        def before = persisted('mixed').bytes.toList()
+        def model = reopen('mixed')
+        def week = RecurrenceRules.week(model.rules[1])
+
+        then:
+        saved == 1
+        model.rules*.ruleId == ['daily', 'school']
+        RecurrenceRules.exportRule(model.rules[0]) == rule('daily', DAY_START)
+        [week.intervalWeeks, week.weekdayMask, week.anchorMonday, week.minuteOfDay, week.zoneId] ==
+                [2, 31, '2027-01-04', 465, 'America/Regina']
+        RecurrenceRules.exportRule(model.rules[1]) == element
+        model.rules[1].key.parent.id == 'mixed'
+        model.rules[1].anchor.key.parent.id == 'school'
+        model.rules[1].anchor.key.namespace == NAMESPACE
+        model.rules[1].anchor.key.parent.parent.namespace == NAMESPACE
+        !model.rules[1].autoMaterialize
+        seed() == 0
+        persisted('mixed').bytes.toList() == before
+    }
+
+    @Unroll
+    def "rejects incomplete or mixed weekly grammar before storing any qdef: #wrong"() {
+        given:
+        def element = RecurrenceRules.exportWeekly('school', 2, 31, '2027-01-04', 465, 'America/Regina')
+        input(definition('valid-first', [rule('daily')]) + definition('invalid', [element.replace(from, to)]))
+
+        when:
+        seed()
+
+        then:
+        def failure = thrown(IllegalStateException)
+        failure.cause instanceof IllegalArgumentException
+        failure.cause.message.contains('recurrence.xapi')
+        !persisted('valid-first').exists()
+        !persisted('invalid').exists()
+
+        where:
+        from                           | to                                | wrong
+        'weekdayMask = 31'             | ''                                | 'missing weekday mask'
+        'weekdayMask = 31'             | 'weekdayMask = 128'               | 'invalid weekday mask'
+        '2027-01-04'                   | '2027-01-05'                      | 'non-Monday anchor'
+        'America/Regina'               | 'No/SuchZone'                     | 'invalid zone'
+        'amount = 2'                   | 'amount = 2147483648'             | 'overflowed interval'
+        'amount = 2'                   | 'amount = 0'                      | 'zero interval'
+        'kind = "WEEKLY"'              | 'kind = "DAILY"'                  | 'mixed anchor'
+        'amount = 2 unit = "WEEK"'      | 'amount = 1 unit = "DAY"'         | 'weekly fields on DAY'
+        'weekdayMask = 31'             | 'weekdayMask = 31 weekdayMask=1'  | 'duplicate calendar field'
+    }
+
+    @Unroll
+    def "a typed seed refuses a weekly anchor with #caseName without altering or storing the source"() {
+        given:
+        def models = new ModelServiceJre()
+        models.setRootDir(new File(directory, 'models'))
+        QuestModelModule.create(models)
+        def owner = models.newKey('authored', 'qdef', 'typed')
+        def definition = models.create(QuestDefinition)
+        definition.key = owner
+        def weekly = RecurrenceRules.weekly(owner, 'school', 2, 31, '2027-01-04', 465, 'America/Regina')
+        def other = RecurrenceRules.weekly(models.newKey('different', 'qdef', 'other'),
+                'school', 2, 31, '2027-01-04', 465, 'America/Regina')
+        weekly.anchor.key.parent = orphan ? null : other.key
+        definition.rules = [weekly] as net.wti.quest.api.RecurrenceRule[]
+        def beforeRule = models.keyToString(weekly.key)
+        def beforeAnchor = models.keyToString(weekly.anchor.key)
+        def result = new CompletableFuture<Integer>()
+
+        when:
+        new QuestDefinitionSeeder(models).seedMissing(NAMESPACE, [definition], SuccessHandler.handler(
+                { result.complete(it) }, { result.completeExceptionally(it) }))
+        result.get(10, TimeUnit.SECONDS)
+
+        then:
+        def failure = thrown(ExecutionException)
+        failure.cause instanceof IllegalArgumentException
+        !persisted('typed').exists()
+        models.keyToString(weekly.key) == beforeRule
+        models.keyToString(weekly.anchor.key) == beforeAnchor
+
+        where:
+        orphan | caseName
+        true   | 'no parent'
+        false  | 'a different parent'
     }
 
     private static String rulesAttrs(String rules) {
