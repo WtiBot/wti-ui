@@ -120,50 +120,116 @@ class WtiPageLinkTargetsIntegrationSpec extends Specification {
         new WtiBoardManifestStore(files).loadManifest()*.docId == ['origin', 'z-page', 'b-page', 'a-page']
     }
 
-    def "adding a panel creates a canonical target and title changes in reopened metadata cannot retarget the saved link"() {
+    def "a page row click belongs to the filter that rendered it even when another page takes its slot"() {
+        given:
+        files.save(MANIFEST_DOC_ID, 'fixture', (
+                '# wti-board-manifest v1\norigin\tfalse\tNotes\n' +
+                'guide\tfalse\tGuide\nindex\tfalse\tIndex\n').getBytes(UTF_8))
+        files.save('origin', 'fixture', '[go] now'.getBytes(UTF_8))
+        files.save('guide', 'fixture', 'Guide text'.getBytes(UTF_8))
+        files.save('index', 'fixture', 'Index text'.getBytes(UTF_8))
+        mountBoard(null)
+        def view = workspace.views.first()
+        workspace.setActiveView(view)
+        def session = view.session
+        session.setCaret(2, false)
+        assert session.engageLinkPopover(false)
+        def filter = { String query ->
+            session.updatePopoverQuery(query)
+            view.linkPopup.updateIntent(session.snapshot.linkIntent, new WtiFlowTextBlock.StageAnchor(20, 300, 20))
+            def list = view.linkPopup.children.find { it instanceof ScrollPane }.actor
+            def row = list.children.first()
+            assert hasLabel(row, 'Panel: ' + query)
+            row.listeners.find { it instanceof ClickListener }
+        }
+        def oldClick = filter('Guide')
+        def currentClick = filter('Index')
+
+        when:
+        oldClick.clicked(new InputEvent(), 0f, 0f)
+
+        then:
+        session.source == '[go] now'
+        !session.snapshot.canUndo()
+        session.popoverEngaged
+
+        when:
+        currentClick.clicked(new InputEvent(), 0f, 0f)
+
+        then:
+        session.source == '[go](index) now'
+        session.undo()
+        session.source == '[go] now'
+        !session.snapshot.canUndo()
+    }
+
+    def "New Page creates a canonical target and title changes in reopened metadata cannot retarget the saved link"() {
         given:
         files.save(MANIFEST_DOC_ID, 'fixture',
                 '# wti-board-manifest v1\norigin\tfalse\tWrite here\n'.getBytes(UTF_8))
         files.save('origin', 'fixture', '[go]'.getBytes(UTF_8))
         def board = mountBoard(null)
-        def add = findButton(board, '+ Panel')
+        def add = findButton(board, '+ New Page')
         assert add != null
+        String pageTitle = 'Field Guide'
+        String pageBody = 'Target body.\n'
 
         when:
         add.listeners.findAll { it instanceof ClickListener }.last().clicked(new InputEvent(target: add, listenerActor: add), 0f, 0f)
+        assert board.isNewPageBarVisible()
+        assert stage.keyboardFocus.is(board.newPageTitleField)
+        board.newPageTitleField.setText(pageTitle)
+        assert stage.keyDown(Input.Keys.ENTER)
+        drainPosted()
+        assert !board.isNewPageBarVisible()
         assert board.panelCount == 2
+        String pageId = board.selectedPageId
+        def addedPage = board.findPanelById(pageId)
+        assert addedPage != null
+        addedPage.session.pasteRaw(pageBody)
         def original = workspace.views.find { it.session.documentId == 'origin' }
         workspace.setActiveView(original)
         original.session.setCaret(2, false)
         assert original.session.engageLinkPopover(false)
-        def target = original.session.snapshot.linkIntent.suggestions.find { it.id == 'panel:board-extra-1' }
+        def target = original.session.snapshot.linkIntent.suggestions.find { it.id == 'panel:' + pageId }
         assert target != null
         original.session.applyLinkSuggestion(target)
         assert !board.saveAllPanels().hasFailures()
         byte[] boardBytes = files.load(MANIFEST_DOC_ID)
-        byte[] createdBytes = files.load('board-extra-1')
+        byte[] createdBytes = files.load(pageId)
         String metadata = new String(boardBytes, UTF_8)
+        String expectedLink = '[go](' + pageId + ')'
+        def rows = metadata.readLines().findAll { it && !it.startsWith('#') }
+                .collect { it.split('\t', -1) as List }
 
         then:
-        target.binding.idValue == 'board-extra-1'
-        new String(files.load('origin'), UTF_8) == '[go](board-extra-1)'
-        metadata.readLines().drop(1).collect { it.split('\t')[0] } == ['origin', 'board-extra-1']
-        createdBytes != null
+        pageId == 'page-field-guide'
+        addedPage.panelTitle == pageTitle
+        target.binding.idValue == pageId
+        target.displayTitle == 'Panel: ' + pageTitle
+        files.load('origin') == expectedLink.getBytes(UTF_8)
+        rows == [['origin', 'false', 'Write here'], [pageId, 'false', pageTitle]]
+        createdBytes == pageBody.getBytes(UTF_8)
 
-        when: 'the same v1 metadata is loaded by a fresh board instance with a revised title'
+        when: 'a fresh board and file-store instance load the same v1 metadata with only the title revised'
+        String originalRow = pageId + '\tfalse\t' + pageTitle + '\n'
+        String renamedRow = pageId + '\tfalse\tRenamed\n'
         files.save(MANIFEST_DOC_ID, 'retitle fixture',
-                metadata.replaceFirst(/(?m)^board-extra-1\tfalse\t[^\n]+$/, 'board-extra-1\tfalse\tRenamed').getBytes(UTF_8))
+                metadata.replace(originalRow, renamedRow).getBytes(UTF_8))
+        files = new FileWtiDocumentStore(directory)
         mountBoard(null)
         workspace.setActiveView(workspace.views[0])
-        def reopened = query('Renamed').find { it.id == 'panel:board-extra-1' }
+        def reopened = query('Renamed').find { it.id == 'panel:' + pageId }
 
         then:
         reopened != null
         reopened.binding.idValue == target.binding.idValue
-        workspace.views*.session*.documentId == ['origin', 'board-extra-1']
+        workspace.views*.session*.documentId == ['origin', pageId]
         workspace.views.last().panelTitle == 'Renamed'
-        workspace.views.first().session.source == '[go](board-extra-1)'
+        workspace.views.first().session.source == expectedLink
+        files.load('origin') == expectedLink.getBytes(UTF_8)
         workspace.views.last().session.source.getBytes(UTF_8) == createdBytes
+        files.load(pageId) == createdBytes
     }
 
     def "Menu then Enter opens the exact mounted page without replacing drafts or stealing focus back"() {

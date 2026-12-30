@@ -8,6 +8,7 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.ui.Label
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.SelectBox
@@ -16,6 +17,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.TextButton
 import com.badlogic.gdx.scenes.scene2d.utils.BaseDrawable
 import net.wti.ui.components.wti.view.WtiDocStyle
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree
+import net.wti.ui.demo.wtilang.live.model.WtiEmbedVariant
 import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession
 import net.wti.ui.demo.wtilang.shell.WtiDemoShellTheme
 import spock.lang.Specification
@@ -222,18 +224,32 @@ class WtiStructuredFlowLayoutSpec extends Specification {
 
     private boolean widthFits(WtiStructuredDocumentView editor, WtiSectionEditorBox box, float width) {
         settle(width)
-        def buttons = buttonsWithin(box).findAll { ['page', 'peek', 'below', 'note', 'x'].contains(it.text.toString()) }
-        assert buttons.size() == 5
-        def rightEdges = buttons.collect { it.localToStageCoordinates(new Vector2(it.width, 0)).x }
+        List<WtiEmbedModeChip> modeChips = actorsWithin(box, WtiEmbedModeChip)
+        assert modeChips.size() == 4 : "expected 4 mode controls, found ${modeChips.size()}"
+        assert (modeChips.collect { it.variant } as Set) == (WtiEmbedVariant.values() as Set)
+        List<TextButton> closeButtons = actorsWithin(box, TextButton).findAll {
+            !(it instanceof WtiEmbedModeChip) && it.text.toString() == 'x'
+        }
+        assert closeButtons.size() == 1 : "expected 1 close button, found ${closeButtons.size()}"
+        List<Actor> controls = []
+        controls.addAll(modeChips)
+        controls.addAll(closeButtons)
+        assert controls.size() == 5
+        assert controls.every { it.width > 0f && it.height > 0f }
+        def rightEdges = controls.collect { it.localToStageCoordinates(new Vector2(it.width, 0)).x }
         assert rightEdges.every { it <= width } :
                 "pane=$width, viewWidth=${editor.width}, min=${editor.minWidth}, boxWidth=${box.width}, boxMin=${box.minWidth}, rightEdges=$rightEdges"
         return true
     }
 
-    private static List<TextButton> buttonsWithin(com.badlogic.gdx.scenes.scene2d.Group container) {
+    private static <T extends Actor> List<T> actorsWithin(Group container, Class<T> type) {
         return container.children.collectMany { child ->
-            if (child instanceof TextButton) return [child]
-            if (child instanceof com.badlogic.gdx.scenes.scene2d.Group) return buttonsWithin(child)
+            if (type.isInstance(child)) {
+                return [type.cast(child)]
+            }
+            if (child instanceof Group) {
+                return actorsWithin(child, type)
+            }
             return []
         }
     }

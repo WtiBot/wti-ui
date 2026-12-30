@@ -156,6 +156,11 @@ final class WtiEditorToolbar extends Table {
         add(diagLabel).right().padLeft(4f);
     }
 
+    /// A transient notice only. The next snapshot restores ordinary document status.
+    void showSaveBlocked(boolean awaitingLoad) {
+        statusLabel.setText(awaitingLoad ? "Load the document before saving" : "Read-only document");
+    }
+
     void applySnapshot(DocumentSnapshot snapshot) {
         readOnlyBadgeLabel.setVisible(snapshot.isReadOnly());
         final WtiSaveReceipt receipt = snapshot.getLastSaveReceipt();

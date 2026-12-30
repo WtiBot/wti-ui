@@ -425,7 +425,8 @@ class ScopedWtiEditorUiSpec extends Specification {
         }
     }
 
-    private static WtiDemoShellTheme headlessTheme() {
+    /// Shared by headless Scene2D editor specifications.
+    static WtiDemoShellTheme headlessTheme() {
         def data = new BitmapFont.BitmapFontData() {
             @Override
             BitmapFont.Glyph getGlyph(char ch) {

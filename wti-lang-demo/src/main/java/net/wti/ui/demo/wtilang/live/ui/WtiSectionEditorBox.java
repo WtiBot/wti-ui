@@ -1,5 +1,6 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
@@ -9,6 +10,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.ui.TextField;
+import com.badlogic.gdx.scenes.scene2d.ui.TooltipManager;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
 import com.badlogic.gdx.utils.Align;
@@ -20,10 +22,11 @@ import net.wti.ui.demo.wtilang.live.model.WtiLiveEditorSession;
 
 /// Framed, depth-indented, elastic-height Section Editor box for one open embed.
 ///
-/// Features James's radio-button-ish 4-way inline variant selector (`page`/`peek`/`below`/`note`),
-/// distinct border tints for focused / lingering `JUST_EXITED` / malformed states, and Gemi's
-/// progressive wrapped visual-line close-rule tiers (1 / 2-5 / >5 lines) scoped strictly to
-/// this box's own body (PR #43 no-ancestor-promotion invariant) with tier-bucket hysteresis.
+/// Features the 4-way inline mode selector ({@code []->}, {@code []<-}, {@code ()->}, {@code ()<-})
+/// with small native paragraph-line pictograms and plain-language hover tooltips, distinct border
+/// tints for focused / lingering {@code JUST_EXITED} / malformed states, and Gemi's progressive
+/// wrapped visual-line close-rule tiers (1 / 2-5 / >5 lines) scoped strictly to this box's own
+/// body (PR #43 no-ancestor-promotion invariant) with tier-bucket hysteresis.
 public final class WtiSectionEditorBox extends Table {
 
     private static final int TIER_SINGLE = 0;
@@ -41,7 +44,8 @@ public final class WtiSectionEditorBox extends Table {
     private final Label titleLabel;
     private final TextField renameField;
     private final Label exitHintLabel;
-    private final TextButton[] variantButtons;
+    private final TooltipManager modeTooltipManager;
+    private final WtiEmbedModeChip[] variantButtons;
     private final Table topRuleSlot;
     private final Table bottomRuleSlot;
 
@@ -115,20 +119,21 @@ public final class WtiSectionEditorBox extends Table {
         this.exitHintLabel.setAlignment(Align.right);
 
         final WtiEmbedVariant[] variants = WtiEmbedVariant.values();
-        this.variantButtons = new TextButton[variants.length];
+        this.modeTooltipManager = Gdx.app != null ? WtiEmbedModeChip.createTooltipManager() : null;
+        this.variantButtons = new WtiEmbedModeChip[variants.length];
         final Table radioStrip = new Table();
         for (int i = 0; i < variants.length; i++) {
             final WtiEmbedVariant v = variants[i];
-            final TextButton btn = new TextButton(v.getBadge(), theme.getInactiveChipStyle());
-            btn.pad(1f, 5f, 1f, 5f);
+            final WtiEmbedModeChip btn = new WtiEmbedModeChip(v, theme, modeTooltipManager);
             btn.addListener(new ClickListener() {
                 @Override
                 public void clicked(InputEvent event, float x, float y) {
                     session.changeEmbedVariant(WtiSectionEditorBox.this.embedId, v);
+                    btn.syncCheckedState();
                 }
             });
             variantButtons[i] = btn;
-            radioStrip.add(btn).padRight(2f);
+            radioStrip.add(btn).padRight(i < variants.length - 1 ? 3f : 0f);
         }
 
         final TextButton closeButton = new TextButton("x", theme.getCloseChipStyle());
@@ -158,6 +163,14 @@ public final class WtiSectionEditorBox extends Table {
 
         borderFrame.add(innerSurface).growX();
         add(borderFrame).growX().padTop(4f).padBottom(4f).padLeft(14f);
+    }
+
+    @Override
+    protected void setStage(Stage stage) {
+        if (stage == null && modeTooltipManager != null) {
+            WtiEmbedModeChip.hideTooltips(modeTooltipManager);
+        }
+        super.setStage(stage);
     }
 
     public long getEmbedId() {
@@ -231,7 +244,7 @@ public final class WtiSectionEditorBox extends Table {
         final WtiEmbedVariant[] variants = WtiEmbedVariant.values();
         for (int i = 0; i < variants.length; i++) {
             final boolean selected = variants[i] == entry.getVariant();
-            variantButtons[i].setStyle(selected ? theme.getActiveChipStyle() : theme.getInactiveChipStyle());
+            variantButtons[i].setSelected(selected);
         }
 
         if (entry.isJustExited()) {
