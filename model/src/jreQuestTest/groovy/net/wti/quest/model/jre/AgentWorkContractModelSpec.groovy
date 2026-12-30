@@ -56,6 +56,23 @@ class AgentWorkContractModelSpec extends Specification {
         manifest.propertyNames.collect { manifest.getMethodData(it).type } == [ModelKey, Integer, String, String[]]
     }
 
+    def 'quest manifests retain registration order in memory and after serialization'() {
+        given:
+        def expected = ['list', 'qchild', 'dur', 'tanc', 'qrule', 'qreq', 'qdef', 'lv',
+                        'qsnap', 'dn', 'day', 'qsched', 'qassign', 'qcontract']
+
+        when:
+        def module = QuestModelModule.create(models)
+        def linked = module.manifests.collect { it.type }
+        def decoded = ModelSerializerDefault.deserializeModule(ModelSerializerDefault.serialize(module))
+
+        then:
+        verifyAll {
+            linked == expected
+            decoded.manifests.collect { it.type } == expected
+        }
+    }
+
     def 'owner and both definition fields remain distinct in file and transaction keys'() {
         given:
         def store = new FileModelTransactionStore(home)
