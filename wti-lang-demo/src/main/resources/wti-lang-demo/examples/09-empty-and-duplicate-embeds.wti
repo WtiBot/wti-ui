@@ -1,0 +1,13 @@
+++Empty and duplicate embeds++
+
+Empty inline embed: (empty note)<-{
+}
+
+Empty separate embed: [empty page]->{
+}
+
+Two equal embeds stay distinct by AST address: (same)<-{
+  Same body text.
+} and (same)<-{
+  Same body text.
+}

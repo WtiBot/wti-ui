@@ -1,0 +1,18 @@
+++Unsupported nodes++
+
+Reference marker: @someone in prose.
+
+Qualified reference: @alice: "quoted note" in prose.
+
+Command on its own section:
+
+/center
+Text after the center command.
+
+Single quoted text: "quoted sample" here.
+
+Triple quoted text: """triple quoted sample""" here.
+
+Fold marker on a non first row:
+...
+Text after the fold marker.

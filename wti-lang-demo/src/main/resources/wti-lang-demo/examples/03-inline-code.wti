@@ -1,0 +1,8 @@
+++Inline code++
+
+Single backticks produce inline code spans like `hello()` and `int count = 42`.
+
+Escaped backticks stay inside the span: `say \`hi\``.
+
+Legacy Wti.jjt has no fenced triple backtick or two backtick code block rule.
+That newer syntax belongs to the r2 parser work referenced as WTI #10.
