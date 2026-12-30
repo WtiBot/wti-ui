@@ -36,6 +36,7 @@ public final class WtiEditorContextMenu extends Table {
     private List<WtiContextMenuBuilder.MenuItem> items = new ArrayList<WtiContextMenuBuilder.MenuItem>();
     private final List<Table> rowActors = new ArrayList<Table>();
     private int selectedIndex = -1;
+    private boolean hostOwnsFocus;
 
     public WtiEditorContextMenu(
             WtiLiveEditorSession session,
@@ -251,6 +252,11 @@ public final class WtiEditorContextMenu extends Table {
         return -1;
     }
 
+    /// Called by the current action when its host takes responsibility for focus.
+    void preserveHostFocus() {
+        hostOwnsFocus = true;
+    }
+
     private void activateSelected() {
         if (selectedIndex < 0 || selectedIndex >= items.size()) {
             hideMenu(true);
@@ -261,11 +267,23 @@ public final class WtiEditorContextMenu extends Table {
         if (item.navigate != null && item.navigate.getAsBoolean()) {
             return; // Successful navigation already focused a different page.
         }
-        if (item.enabled && item.action != null) {
-            item.action.run();
-        }
-        if (returnFocusToEditor != null) {
-            returnFocusToEditor.run();
+        // Scope the choice to this invocation, including nested actions and exceptions.
+        final boolean previous = hostOwnsFocus;
+        hostOwnsFocus = false;
+        try {
+            if (item.enabled && item.action != null) {
+                item.action.run();
+            }
+            if (!hostOwnsFocus && returnFocusToEditor != null) {
+                returnFocusToEditor.run();
+            }
+        } finally {
+            final boolean hosted = hostOwnsFocus;
+            hostOwnsFocus = previous;
+            final Stage stage = getStage();
+            if (hosted && !isVisible() && stage != null && stage.getKeyboardFocus() == this) {
+                stage.setKeyboardFocus(null);
+            }
         }
     }
 

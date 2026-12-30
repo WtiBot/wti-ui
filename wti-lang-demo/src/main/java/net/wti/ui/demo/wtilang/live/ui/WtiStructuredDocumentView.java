@@ -159,6 +159,8 @@ public final class WtiStructuredDocumentView extends Table {
                 new Runnable() {
                     @Override
                     public void run() {
+                        // The host can replace or clear its listener during dispatch.
+                        if (saveIntentListener != null) getContextMenu().preserveHostFocus();
                         saveDocument();
                     }
                 },
@@ -458,7 +460,9 @@ public final class WtiStructuredDocumentView extends Table {
     public void saveDocument() {
         final SaveIntentListener listener = saveIntentListener;
         if (listener != null) {
-            if (!session.isReadOnly() && !session.isBindingAwaitingLoad()) {
+            if (session.isReadOnly() || session.isBindingAwaitingLoad()) {
+                toolbarContent.showSaveBlocked(session.isBindingAwaitingLoad());
+            } else {
                 listener.onSaveRequested(this);
             }
             return;
