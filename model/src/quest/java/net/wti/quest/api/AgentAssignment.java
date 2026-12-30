@@ -16,7 +16,7 @@ import java.util.Base64;
         modelType = AgentAssignment.MODEL_AGENT_ASSIGNMENT,
         persistence = @Persistent(strategy = PersistenceStrategy.Remote),
         propertyOrder = {"sourceDefinitionKey", "seatId", "attemptId", "status",
-                "lastActivityAt", "evidenceRef", "replyState"}
+                "lastActivityAt", "evidenceRef", "replyState", "contractRev", "definitionRevision"}
 )
 public interface AgentAssignment extends Model {
 
@@ -57,7 +57,9 @@ public interface AgentAssignment extends Model {
                 || !expected.getId().equals(key.getId())
                 || !expected.getId().equals(newKey(owner, row.getSourceDefinitionKey(),
                         row.getSeatId(), row.getAttemptId()).getId())
-                || row.getStatus() == null || row.getStatus().trim().isEmpty() || row.getLastActivityAt() == null) {
+                || row.getStatus() == null || row.getStatus().trim().isEmpty() || row.getLastActivityAt() == null
+                || (row.getContractRev() != null && row.getContractRev() < 0)
+                || (row.getDefinitionRevision() != null && !row.getDefinitionRevision().matches("[0-9a-f]{40}"))) {
             throw new IllegalArgumentException("Invalid assignment identity");
         }
     }
@@ -84,4 +86,15 @@ public interface AgentAssignment extends Model {
 
     String getReplyState();
     AgentAssignment setReplyState(String replyState);
+
+    /// A positive value pins the contract `outcomeRev` at creation. Later contract edits
+    /// do not alter existing attempts. Null and zero both mean unpinned because the
+    /// numeric codec reloads a missing revision as zero.
+    Integer getContractRev();
+    AgentAssignment setContractRev(Integer contractRev);
+
+    /// Full lowercase Git commit SHA for the definition that supplies the criterion keys,
+    /// or null when the definition revision is unpinned.
+    String getDefinitionRevision();
+    AgentAssignment setDefinitionRevision(String revision);
 }
