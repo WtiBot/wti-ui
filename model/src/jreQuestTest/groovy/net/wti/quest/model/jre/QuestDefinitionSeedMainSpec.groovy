@@ -89,7 +89,7 @@ class QuestDefinitionSeedMainSpec extends Specification {
         decoded.getManifest('qdef').getMethodData('children').typeParams as List == [ChildRef]
         decoded.getManifest('lv').propertyNames as List == models.findManifest(LiveQuest).propertyNames as List
         decoded.getManifest('dn').propertyNames as List == models.findManifest(QuestCompleted).propertyNames as List
-        ['qdef', 'qchild', 'lv', 'dn', 'qrule', 'qreq', 'qsnap', 'dur', 'tanc', 'list', 'day'].every {
+        ['qdef', 'qchild', 'lv', 'dn', 'qrule', 'qreq', 'qsnap', 'dur', 'tanc', 'list', 'day', 'qsched'].every {
             decoded.getManifest(it) != null
         }
         module.manifests.every { manifest ->
@@ -253,6 +253,35 @@ class QuestDefinitionSeedMainSpec extends Specification {
         thrown(IOException)
         artifact.getText('UTF-8') == 'previous policy must survive'
         !new File(directory, 'models').exists()
+    }
+
+    def "a canonical pre-schedule policy prevents an external rerun from mutating the store or artifact"() {
+        given:
+        def args = arguments()
+        assert QuestDefinitionSeedMain.run(args, new ModelServiceJre()) == 5
+        def artifact = new File(directory, 'wire/lifequest-quests.rpc').toPath()
+        def existing = new File(directory, 'models/definition-owner/qdef/packing-list').toPath()
+        def missing = new File(directory, 'models/definition-owner/qdef/pack-water').toPath()
+        def savedRecord = Files.readAllBytes(existing)
+        Files.delete(missing) // A successful rerun would recreate it.
+        def current = QuestModelModule.create(new ModelServiceJre())
+        assert current.getManifest('qsched') != null
+        def legacy = new xapi.model.api.ModelModule(moduleName: current.moduleName)
+        current.manifests.each { if (it.type != 'qsched') legacy.addManifest(it) }
+        def previous = ModelSerializerDefault.serialize(legacy).getBytes(StandardCharsets.UTF_8)
+        assert ModelSerializerDefault.deserializeModule(new String(previous, StandardCharsets.UTF_8))
+                .getManifest('qsched') == null
+        Files.write(artifact, previous)
+
+        when:
+        QuestDefinitionSeedMain.run(args, new ModelServiceJre())
+
+        then:
+        def refused = thrown(IOException)
+        refused.message.startsWith('Refusing to replace a different existing ModelModule artifact')
+        Arrays.equals(Files.readAllBytes(artifact), previous)
+        Arrays.equals(Files.readAllBytes(existing), savedRecord)
+        !Files.exists(missing)
     }
 
     def "a dangling manifest entry is rejected before seed writes"() {
