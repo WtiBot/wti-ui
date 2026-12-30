@@ -4,6 +4,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input.Keys;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.EventListener;
 import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
@@ -24,13 +25,19 @@ import java.util.List;
  * enabled controls; Enter/Space activates a button once on release. Modal windows own traversal
  * while open. No domain action runs on focus, traversal or pointer-down. */
 public final class KeyboardFocusScope implements Disposable {
+    /// Capture listeners that gate synthetic keyboard clicks on a control or its descendants.
+    public interface ActivationGuard extends EventListener {
+        boolean allowsActivation();
+    }
+
     private final Stage stage;
     private final FocusStyles styles = new FocusStyles();
     private final IntSet heldKeys = new IntSet(3);
     private Actor armed;
     private int armedKey;
     private boolean shiftLeft, shiftRight, disposed;
-    private final InputListener input = new InputListener() {
+    private final NavigationInput input = new NavigationInput();
+    private final class NavigationInput extends InputListener {
         @Override public boolean keyDown(final InputEvent event, final int key) {
             if (key == Keys.SHIFT_LEFT) shiftLeft = true;
             if (key == Keys.SHIFT_RIGHT) shiftRight = true;
@@ -47,7 +54,7 @@ public final class KeyboardFocusScope implements Disposable {
                         && ((SelectBox<?>) focus).getList().isTouchable()) return false; // Native popup commits with Enter/Escape.
                 if ((focus instanceof Button || focus instanceof SelectBox)
                         && enabled(focus) && inside(focus, activeRoot())) {
-                    if (fresh && armed == null) { armed = focus; armedKey = key; }
+                    if (fresh && armed == null && allowed(focus)) { armed = focus; armedKey = key; }
                     event.stop(); return true;
                 }
             }
@@ -80,7 +87,12 @@ public final class KeyboardFocusScope implements Disposable {
             }
             return false;
         }
-    };
+        private void cancelWithin(final Actor actor) {
+            if (armed != null && (armed == actor || armed.isDescendantOf(actor))) {
+                armed = null;
+            }
+        }
+    }
     private final FocusListener focus = new FocusListener() {
         @Override public void keyboardFocusChanged(final FocusEvent event, final Actor actor, final boolean focused) {
             if (focused) { styles.show(actor); reveal(actor); }
@@ -94,8 +106,31 @@ public final class KeyboardFocusScope implements Disposable {
         stage.getRoot().addCaptureListener(focus);
     }
 
+    /// Cancel this actor's armed activation without forgetting that the key is still physically down.
+    public static void cancelActivationWithin(final Actor actor) {
+        final Stage stage = actor.getStage();
+        if (stage != null) {
+            for (final EventListener listener : stage.getRoot().getCaptureListeners()) {
+                if (listener instanceof NavigationInput) {
+                    ((NavigationInput) listener).cancelWithin(actor);
+                }
+            }
+        }
+    }
+
     private boolean valid(final Actor target) {
-        return !disposed && stage.getKeyboardFocus() == target && enabled(target) && inside(target, activeRoot());
+        return !disposed && stage.getKeyboardFocus() == target && enabled(target)
+                && inside(target, activeRoot()) && allowed(target);
+    }
+
+    // ButtonActivation invokes button listeners directly, bypassing ordinary ancestor capture.
+    private static boolean allowed(final Actor target) {
+        for (Actor actor = target; actor != null; actor = actor.getParent()) {
+            for (EventListener listener : actor.getCaptureListeners()) {
+                if (listener instanceof ActivationGuard && !((ActivationGuard) listener).allowsActivation()) return false;
+            }
+        }
+        return true;
     }
 
     private Group activeRoot() {
