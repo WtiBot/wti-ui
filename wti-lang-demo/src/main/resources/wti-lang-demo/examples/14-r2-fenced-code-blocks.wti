@@ -1,0 +1,21 @@
+++R2 structured document (fenced code & nested embeds)++
+
+Qualified citation preserved in r2: @alice: "quoted note" stays intact.
+
+(before comma)<-{
+  Leading embed followed by a comma stays on one line in r2.
+}, trailing text
+
+``java
+public String greet(String name) {
+    return "Hello, " + name;
+}
+``
+
+Open (review note)<-{
+  First editable line inside the r2 nested region.
+
+  Open (inner detail)<-{
+    Nested child body stays intact when editing the outer region.
+  } inside the outer note.
+} and untouched trailing text continues here.

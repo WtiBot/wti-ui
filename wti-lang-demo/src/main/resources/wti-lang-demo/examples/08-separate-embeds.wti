@@ -1,0 +1,13 @@
+++Separate embeds++
+
+Open a separate page embed: [main page]->{
+  Separate embeds notify the host listener instead of opening inline.
+
+  Inside it, open a child page: [child page]->{
+    Closing the parent page can close child pages in the host shell.
+  }
+}
+
+Open a separate peek embed: [quick peek]<-{
+  Small separate embeds represent peek or side-card views via the host listener.
+}

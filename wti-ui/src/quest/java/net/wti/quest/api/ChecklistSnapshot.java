@@ -49,7 +49,7 @@ public final class ChecklistSnapshot {
         }
     }
 
-    /// One immutable row. A null live key means no owner/day was supplied.
+    /// One immutable row. A null live key means no owner/day or no writable membership; acknowledged status can still be shown.
     public static final class Entry {
         private final String definitionKey, liveKey, title, description, memberId;
         private final int quantity;
