@@ -182,7 +182,10 @@ final class WtiFlowTextInputHandler extends InputListener {
             return session.engageLinkPopover(true);
         }
         if (keycode == Input.Keys.ESCAPE) {
-            return session.escape();
+            final boolean plainEscape = !ctrl && !alt && !shift;
+            // Collapse is session layout-only (no source or undo writes), so plain Escape
+            // behaves the same in editable and read-only modes.
+            return session.escape(plainEscape);
         }
         return handleNavigationAndEditingKeys(keycode, ctrl, shift);
     }

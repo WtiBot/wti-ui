@@ -219,6 +219,10 @@ public final class WtiLinkEditorPopup extends Table {
             row.addListener(new ClickListener() {
                 @Override
                 public void clicked(InputEvent event, float x, float y) {
+                    // A previous row's index may now identify a different query's choice.
+                    if (index >= items.size() || items.get(index) != s) {
+                        return;
+                    }
                     selectedIndex = index;
                     commitSelected();
                 }

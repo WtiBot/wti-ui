@@ -22,8 +22,10 @@ import net.wti.ui.demo.wtilang.r2.WtiR2DocSource;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 /// Authoritative lossless source buffer and editing session over the vendored r2 parser
 /// ({@code de.mocra.cy.lang.*}, zero LibGDX dependencies).
@@ -41,50 +43,325 @@ public final class WtiLiveEditorSession {
         DOWN
     }
 
+    /// Find may advance when nothing was selected, but a refused edit must stay put.
+    public enum ReplaceResult {
+        REPLACED, NO_MATCH, REFUSED
+    }
+
     public static final class SaveResult {
 
-        private final boolean saved;
-        private final boolean conflict;
-        private final boolean invalidSyntax;
-        private final String message;
+        private final WtiSaveReceipt receipt;
 
-        private SaveResult(boolean saved, boolean conflict, boolean invalidSyntax, String message) {
-            this.saved = saved;
-            this.conflict = conflict;
-            this.invalidSyntax = invalidSyntax;
-            this.message = message;
+        private SaveResult(WtiSaveReceipt receipt) {
+            this.receipt = receipt;
         }
 
         public static SaveResult ok(String message) {
-            return new SaveResult(true, false, false, message);
+            return new SaveResult(new WtiSaveReceipt(WtiSaveReceipt.Status.SAVED, message, "", "", 0));
         }
 
         public static SaveResult conflict(String message) {
-            return new SaveResult(false, true, false, message);
+            return new SaveResult(WtiSaveReceipt.conflict(message, ""));
         }
 
         public static SaveResult invalid(String message) {
-            return new SaveResult(false, false, true, message);
+            return new SaveResult(WtiSaveReceipt.invalid(message));
         }
 
         public static SaveResult ioError(String message) {
-            return new SaveResult(false, false, false, message);
+            return new SaveResult(WtiSaveReceipt.ioError(message));
+        }
+
+        /// Exposes the same outcome as the session's save receipt, including READ_ONLY.
+        public WtiSaveReceipt.Status getStatus() {
+            return receipt.getStatus();
+        }
+
+        public boolean isReadOnly() {
+            return getStatus() == WtiSaveReceipt.Status.READ_ONLY;
         }
 
         public boolean isSaved() {
-            return saved;
+            return receipt.isSuccess();
         }
 
         public boolean isConflict() {
-            return conflict;
+            return getStatus() == WtiSaveReceipt.Status.CONFLICT;
         }
 
         public boolean isInvalidSyntax() {
-            return invalidSyntax;
+            return getStatus() == WtiSaveReceipt.Status.INVALID_SYNTAX;
+        }
+
+        public String getMessage() {
+            return receipt.getMessage();
+        }
+    }
+
+    /// Outcome of settling a bound asynchronous {@link SaveSubmission} acknowledgment.
+    public enum SaveAckStatus {
+        /// Acknowledged revision matched the current buffer; the session is now clean at that revision.
+        APPLIED,
+        /// Acknowledged an older submitted revision while newer unsaved edits exist;
+        /// the saved baseline advanced to the acknowledged revision while preserving the newer draft as dirty.
+        STALE_CONTENT,
+        /// Save failed (conflict, syntax, read-only, or I/O error); draft remains dirty.
+        FAILED,
+        /// Ignored because the token belongs to another editor, a stale binding/document,
+        /// a superseded submission, or was already settled.
+        STALE_BINDING
+    }
+
+    /// Explicit result returned when a host acknowledges or fails a {@link SaveSubmission}.
+    public static final class SaveAckResult {
+
+        private final SaveAckStatus status;
+        private final WtiSaveReceipt receipt;
+        private final String message;
+
+        private SaveAckResult(SaveAckStatus status, WtiSaveReceipt receipt, String message) {
+            this.status = status;
+            this.receipt = receipt;
+            this.message = message == null ? "" : message;
+        }
+
+        static SaveAckResult applied(WtiSaveReceipt receipt) {
+            return new SaveAckResult(SaveAckStatus.APPLIED, receipt, receipt.getMessage());
+        }
+
+        static SaveAckResult staleContent(WtiSaveReceipt receipt, String message) {
+            return new SaveAckResult(SaveAckStatus.STALE_CONTENT, receipt, message);
+        }
+
+        static SaveAckResult failed(WtiSaveReceipt receipt) {
+            return new SaveAckResult(SaveAckStatus.FAILED, receipt, receipt.getMessage());
+        }
+
+        static SaveAckResult staleBinding(String message) {
+            return new SaveAckResult(SaveAckStatus.STALE_BINDING, null, message);
+        }
+
+        public SaveAckStatus getStatus() {
+            return status;
+        }
+
+        public WtiSaveReceipt getReceipt() {
+            return receipt;
         }
 
         public String getMessage() {
             return message;
+        }
+
+        public boolean isAppliedClean() {
+            return status == SaveAckStatus.APPLIED;
+        }
+
+        public boolean isFailed() {
+            return status == SaveAckStatus.FAILED;
+        }
+
+        public boolean isStale() {
+            return status == SaveAckStatus.STALE_CONTENT || status == SaveAckStatus.STALE_BINDING;
+        }
+
+        public boolean isIgnored() {
+            return status == SaveAckStatus.STALE_BINDING;
+        }
+    }
+
+    /// Save submission and single-use acknowledgment token bound to one editor instance,
+    /// binding epoch, document ID, and exact submitted source snapshot.
+    public static final class SaveSubmission {
+
+        private final WtiLiveEditorSession session;
+        private final long bindingEpoch;
+        private final Object hostBinding;
+        private final long submissionSeq;
+        private final String documentId;
+        private final String expectedRevision;
+        private final String source;
+        private final byte[] utf8Bytes;
+        private final byte[] lastKnownDiskBytes;
+        private final boolean submitted;
+        private final WtiSaveReceipt immediateReceipt;
+        private boolean settled;
+
+        private SaveSubmission(
+                WtiLiveEditorSession session,
+                long bindingEpoch,
+                Object hostBinding,
+                long submissionSeq,
+                String documentId,
+                String expectedRevision,
+                String source,
+                byte[] utf8Bytes,
+                byte[] lastKnownDiskBytes,
+                boolean submitted,
+                WtiSaveReceipt immediateReceipt,
+                boolean settled) {
+            this.session = session;
+            this.bindingEpoch = bindingEpoch;
+            this.hostBinding = hostBinding;
+            this.submissionSeq = submissionSeq;
+            this.documentId = documentId == null ? "" : documentId;
+            this.expectedRevision = expectedRevision == null ? "" : expectedRevision;
+            this.source = source == null ? "" : source;
+            this.utf8Bytes = utf8Bytes == null ? new byte[0] : Arrays.copyOf(utf8Bytes, utf8Bytes.length);
+            this.lastKnownDiskBytes = lastKnownDiskBytes == null
+                    ? null
+                    : Arrays.copyOf(lastKnownDiskBytes, lastKnownDiskBytes.length);
+            this.submitted = submitted;
+            this.immediateReceipt = immediateReceipt;
+            this.settled = settled;
+        }
+
+        static SaveSubmission rejected(
+                WtiLiveEditorSession session,
+                long bindingEpoch,
+                Object hostBinding,
+                String documentId,
+                WtiSaveReceipt receipt) {
+            return new SaveSubmission(
+                    session,
+                    bindingEpoch,
+                    hostBinding,
+                    0L,
+                    documentId,
+                    "",
+                    "",
+                    new byte[0],
+                    null,
+                    false,
+                    receipt,
+                    true);
+        }
+
+        static SaveSubmission completedSync(
+                WtiLiveEditorSession session,
+                long bindingEpoch,
+                Object hostBinding,
+                long submissionSeq,
+                String documentId,
+                String expectedRevision,
+                String source,
+                byte[] utf8Bytes,
+                byte[] lastKnownDiskBytes,
+                WtiSaveReceipt receipt) {
+            return new SaveSubmission(
+                    session,
+                    bindingEpoch,
+                    hostBinding,
+                    submissionSeq,
+                    documentId,
+                    expectedRevision,
+                    source,
+                    utf8Bytes,
+                    lastKnownDiskBytes,
+                    true,
+                    receipt,
+                    true);
+        }
+
+        static SaveSubmission pending(
+                WtiLiveEditorSession session,
+                long bindingEpoch,
+                Object hostBinding,
+                long submissionSeq,
+                String documentId,
+                String expectedRevision,
+                String source,
+                byte[] utf8Bytes,
+                byte[] lastKnownDiskBytes) {
+            return new SaveSubmission(
+                    session,
+                    bindingEpoch,
+                    hostBinding,
+                    submissionSeq,
+                    documentId,
+                    expectedRevision,
+                    source,
+                    utf8Bytes,
+                    lastKnownDiskBytes,
+                    true,
+                    null,
+                    false);
+        }
+
+        boolean belongsTo(WtiLiveEditorSession candidate) {
+            return this.session == candidate;
+        }
+
+        public long getBindingEpoch() {
+            return bindingEpoch;
+        }
+
+        public Object getHostBinding() {
+            return hostBinding;
+        }
+
+        public long getSubmissionSequence() {
+            return submissionSeq;
+        }
+
+        public String getDocumentId() {
+            return documentId;
+        }
+
+        public String getExpectedRevision() {
+            return expectedRevision;
+        }
+
+        public String getSource() {
+            return source;
+        }
+
+        public byte[] getUtf8Bytes() {
+            return Arrays.copyOf(utf8Bytes, utf8Bytes.length);
+        }
+
+        public byte[] getLastKnownDiskBytes() {
+            return lastKnownDiskBytes == null
+                    ? null
+                    : Arrays.copyOf(lastKnownDiskBytes, lastKnownDiskBytes.length);
+        }
+
+        public boolean isSubmitted() {
+            return submitted;
+        }
+
+        public boolean isPending() {
+            return submitted
+                    && !settled
+                    && session != null
+                    && session.isSubmissionActive(this);
+        }
+
+        public boolean isSettled() {
+            return settled;
+        }
+
+        public WtiSaveReceipt getImmediateReceipt() {
+            return immediateReceipt;
+        }
+
+        /// Settles this submission on its originating session (must be called on the UI/session thread).
+        public SaveAckResult acknowledge(WtiSaveReceipt receipt) {
+            return acknowledge(receipt, null);
+        }
+
+        /// Settles this submission on its originating session with an explicit host-owned CAS
+        /// revision (must be called on the UI/session thread).
+        public SaveAckResult acknowledge(WtiSaveReceipt receipt, String acknowledgedRevision) {
+            if (session == null) {
+                return SaveAckResult.staleBinding("Save submission is not bound to a session.");
+            }
+            return session.acknowledgeSave(this, receipt, acknowledgedRevision);
+        }
+
+        /// Convenience failure acknowledgment on the originating session (must be called on the UI/session thread).
+        public SaveAckResult fail(String message) {
+            return acknowledge(WtiSaveReceipt.ioError(message));
         }
     }
 
@@ -98,14 +375,25 @@ public final class WtiLiveEditorSession {
     private final WtiLinkIntentController linkController;
     private final WtiCitationController citationController = new WtiCitationController();
     private final List<Listener> listeners = new ArrayList<Listener>();
+    private final List<SaveSubmission> pendingSubmissions = new ArrayList<SaveSubmission>();
 
     private WtiSaveTarget defaultSaveTarget;
+    private Object hostBinding;
+    private boolean bindingAwaitingLoad;
+    private long bindingEpoch = 1L;
+    private long nextSubmissionSeq = 0L;
+    private long latestSubmissionSeq = 0L;
+    private long highestAckedSubmissionSeq = 0L;
+    private long latestFailedSubmissionSeq = 0L;
     private String documentId = "";
     private String source = "";
     private String savedSource = "";
     private byte[] lastKnownDiskBytes;
+    private String hostRevision = "";
     private WtiSaveReceipt lastSaveReceipt;
-    private boolean readOnly;
+    private boolean localReadOnly;
+    private boolean hostReadOnly;
+    private String hostReadOnlyReason = "";
     private ParseResult parseResult;
 
     private int caretOffset;
@@ -120,6 +408,11 @@ public final class WtiLiveEditorSession {
             @Override
             public String getSource() {
                 return source;
+            }
+
+            @Override
+            public long getStructureEpoch() {
+                return structureEpoch;
             }
 
             @Override
@@ -150,18 +443,126 @@ public final class WtiLiveEditorSession {
     }
 
     public void setDefaultSaveTarget(WtiSaveTarget saveTarget) {
+        if (this.defaultSaveTarget == saveTarget) {
+            return;
+        }
         this.defaultSaveTarget = saveTarget;
+        advanceBindingEpoch();
+    }
+
+    /// Binds this session to a host identity key on the UI/session thread.
+    ///
+    /// Changing the binding invalidates any previously submitted in-flight asynchronous saves
+    /// and suppresses edits and save submissions until a matching document load completes,
+    /// preventing stale bytes from being submitted under the new host binding. Prefer
+    /// {@link #loadHostDocument} so host binding, document bytes, baseline, and service CAS
+    /// revision transition atomically.
+    public void setHostBinding(Object hostBinding) {
+        if (Objects.equals(this.hostBinding, hostBinding)) {
+            return;
+        }
+        this.hostBinding = hostBinding;
+        this.bindingAwaitingLoad = true;
+        this.hostRevision = "";
+        this.lastSaveReceipt = null;
+        linkController.clear();
+        citationController.clear();
+        advanceBindingEpoch();
+        this.statusMessage = bindingAwaitingLoadMessage();
+        publish();
+    }
+
+    public Object getHostBinding() {
+        return hostBinding;
+    }
+
+    /// Returns {@code true} after {@link #setHostBinding(Object)} changed bindings and before
+    /// a matching {@link #loadDocument} or {@link #loadHostDocument} completes.
+    public boolean isBindingAwaitingLoad() {
+        return bindingAwaitingLoad;
+    }
+
+    /// Returns the host-owned service CAS revision for the currently loaded document,
+    /// or {@code ""} when no host revision has been provided. Never derived from {@link #getVersion()}.
+    public String getHostRevision() {
+        return hostRevision;
+    }
+
+    public long getBindingEpoch() {
+        return bindingEpoch;
+    }
+
+    public boolean hasPendingSave() {
+        return !pendingSubmissions.isEmpty();
+    }
+
+    public boolean isDirty() {
+        return !source.equals(savedSource);
+    }
+
+    public WtiSaveReceipt getLastSaveReceipt() {
+        return lastSaveReceipt;
+    }
+
+    public long getVersion() {
+        return version;
     }
 
     public boolean isReadOnly() {
-        return readOnly;
+        return hostReadOnly || localReadOnly;
+    }
+
+    public boolean isHostReadOnly() {
+        return hostReadOnly;
+    }
+
+    public String getHostReadOnlyReason() {
+        return hostReadOnlyReason;
+    }
+
+    /// Sets or clears a host-mandated read-only lock. While enabled, local
+    /// {@link #toggleReadOnly()} and {@link #setReadOnly(boolean)} calls cannot unlock the session.
+    public void setHostReadOnly(boolean hostReadOnly) {
+        setHostReadOnly(hostReadOnly, "");
+    }
+
+    public void setHostReadOnly(boolean hostReadOnly, String reason) {
+        final String effectiveReason = hostReadOnly && reason != null ? reason.trim() : "";
+        final boolean wasReadOnly = isReadOnly();
+        if (this.hostReadOnly == hostReadOnly && this.hostReadOnlyReason.equals(effectiveReason)) {
+            return;
+        }
+        this.hostReadOnly = hostReadOnly;
+        this.hostReadOnlyReason = effectiveReason;
+        if (this.hostReadOnly) {
+            linkController.clear();
+            citationController.clear();
+        }
+        final boolean nowReadOnly = isReadOnly();
+        if (this.hostReadOnly) {
+            statusMessage = hostReadOnlyMessage();
+        } else if (bindingAwaitingLoad) {
+            statusMessage = bindingAwaitingLoadMessage();
+        } else if (wasReadOnly && !nowReadOnly) {
+            statusMessage = "Editing enabled";
+        } else if (nowReadOnly) {
+            statusMessage = "Read-only (Ctrl+Shift+R to edit)";
+        }
+        publish();
     }
 
     public void setReadOnly(boolean readOnly) {
-        if (this.readOnly == readOnly) {
+        if (hostReadOnly) {
+            if (!readOnly) {
+                statusMessage = hostReadOnlyMessage();
+                publish();
+            }
             return;
         }
-        this.readOnly = readOnly;
+        if (this.localReadOnly == readOnly) {
+            return;
+        }
+        this.localReadOnly = readOnly;
         if (readOnly) {
             linkController.clear();
             citationController.clear();
@@ -171,7 +572,7 @@ public final class WtiLiveEditorSession {
     }
 
     public void toggleReadOnly() {
-        setReadOnly(!readOnly);
+        setReadOnly(!isReadOnly());
     }
 
     public List<String> collectSectionLabels() {
@@ -231,10 +632,44 @@ public final class WtiLiveEditorSession {
     // ---- document load / selection / cursor ----
 
     public void loadDocument(String documentId, String newSource, byte[] diskBytes) {
+        loadDocumentInternal(documentId, newSource, diskBytes, null);
+    }
+
+    /// Loads a document together with its host-owned service CAS revision on the UI/session thread.
+    public void loadDocument(String documentId, String newSource, byte[] diskBytes, String hostRevision) {
+        loadDocumentInternal(documentId, newSource, diskBytes, hostRevision);
+    }
+
+    /// Atomically binds a host identity and loads its matching document on the UI/session thread,
+    /// invalidating any prior in-flight saves with no intermediate awaiting-load window.
+    public void loadHostDocument(Object hostBinding, String documentId, String newSource, byte[] diskBytes) {
+        loadHostDocument(hostBinding, documentId, newSource, diskBytes, null);
+    }
+
+    /// Atomically binds a host identity and loads its matching document, disk baseline, and
+    /// host-owned service CAS revision on the UI/session thread.
+    public void loadHostDocument(
+            Object hostBinding,
+            String documentId,
+            String newSource,
+            byte[] diskBytes,
+            String hostRevision) {
+        this.hostBinding = hostBinding;
+        loadDocumentInternal(documentId, newSource, diskBytes, hostRevision);
+    }
+
+    private void loadDocumentInternal(
+            String documentId,
+            String newSource,
+            byte[] diskBytes,
+            String hostRevision) {
+        advanceBindingEpoch();
+        this.bindingAwaitingLoad = false;
         this.documentId = documentId == null ? "untitled" : documentId;
         this.source = newSource == null ? "" : newSource;
         this.savedSource = this.source;
         this.lastKnownDiskBytes = diskBytes == null ? null : Arrays.copyOf(diskBytes, diskBytes.length);
+        this.hostRevision = hostRevision == null ? "" : hostRevision;
         this.lastSaveReceipt = null;
         this.parseResult = WtiParser.parse(this.source);
         this.undoStack.clear();
@@ -358,7 +793,9 @@ public final class WtiLiveEditorSession {
         }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
-        executePlan(WtiDocumentTransform.wrapAsLink(source, selStart, selEnd));
+        if (!executePlan(WtiDocumentTransform.wrapAsLink(source, selStart, selEnd))) {
+            return;
+        }
         if (selStart != selEnd) {
             final SyntaxNode link = WtiParserContextHelper.findLinkEndingAt(parseResult, caretOffset);
             if (link != null) {
@@ -404,15 +841,23 @@ public final class WtiLiveEditorSession {
 
     public String cutSelection() {
         final String selected = getSelectedText();
-        if (selected.isEmpty() || !guardWritable()
-                || !guardClosedEmbedDeletion(Math.min(caretOffset, selectionAnchor),
-                        Math.max(caretOffset, selectionAnchor), true)) {
+        if (selected.isEmpty() || !guardWritable() || !deleteSelection()) {
             return "";
         }
-        backspace();
         statusMessage = "Cut " + selected.length() + " chars";
         publish();
         return selected;
+    }
+
+    /// Direct removal may include complete collapsed sections in either selection direction.
+    private boolean deleteSelection() {
+        final int start = Math.min(caretOffset, selectionAnchor);
+        final TextEdit edit = TextEdit.delete(start, Math.max(caretOffset, selectionAnchor));
+        if (!guardClosedEmbedSplice(edit, true)) {
+            return false;
+        }
+        commitEdit(edit, start, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
+        return true;
     }
 
     public void paste(String text) {
@@ -424,8 +869,11 @@ public final class WtiLiveEditorSession {
         final WtiDocumentTransform.EditPlan urlPlan =
                 WtiDocumentTransform.planPasteUrlOverSelection(source, selStart, selEnd, text);
         if (urlPlan != null) {
+            if (!guardClosedEmbedSplice(urlPlan.getEdit(), false)) {
+                return;
+            }
             linkController.clear();
-            executePlan(urlPlan);
+            commitPlan(urlPlan);
             return;
         }
         pasteRaw(text);
@@ -435,17 +883,14 @@ public final class WtiLiveEditorSession {
         if (text == null || text.isEmpty() || !guardWritable()) {
             return;
         }
-        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
-            structureEpoch++;
-        }
-        linkController.clear();
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
-        applyEdit(
-                new TextEdit(selStart, selEnd, text),
-                selStart + text.length(),
-                WtiLiveUndoStack.EditKind.STRUCTURAL,
-                true);
+        final TextEdit edit = new TextEdit(selStart, selEnd, text);
+        if (!prepareInput(edit)) {
+            return;
+        }
+        linkController.clear();
+        commitEdit(edit, selStart + text.length(), WtiLiveUndoStack.EditKind.STRUCTURAL, true);
         statusMessage = (embedTracker.activeEmbedId() > 0 && WtiDocumentTransform.hasMoreClosingBraces(text))
                 ? "Pasted " + text.length()
                         + " chars (unbalanced '}' \u2014 Ctrl+Z then Right-click -> Paste Escaping Braces if unintended)"
@@ -454,10 +899,14 @@ public final class WtiLiveEditorSession {
     }
 
     public void pasteEscapingBraces(String text) {
-        if (text == null || text.isEmpty()) {
+        if (text == null || text.isEmpty() || !guardWritable()) {
             return;
         }
+        final String previous = source;
         paste(text.replace("{", "\\{").replace("}", "\\}"));
+        if (source.equals(previous)) {
+            return;
+        }
         statusMessage = "Pasted " + text.length() + " chars (braces escaped)";
         publish();
     }
@@ -468,8 +917,15 @@ public final class WtiLiveEditorSession {
         }
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
+        return extractToSection(selStart, selEnd, variant, defaultLabel);
+    }
+
+    private long extractToSection(int selStart, int selEnd, WtiEmbedVariant variant, String defaultLabel) {
         final WtiDocumentTransform.EditPlan plan =
                 WtiDocumentTransform.extractToSection(source, selStart, selEnd, variant, defaultLabel);
+        if (!guardClosedEmbedSplice(plan.getEdit(), false)) {
+            return -1L;
+        }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         linkController.clear();
         embedTracker.clearJustExited();
@@ -482,10 +938,11 @@ public final class WtiLiveEditorSession {
     }
 
     public void insertSectionAtCaret(WtiEmbedVariant variant, String defaultLabel) {
+        if (!guardWritable()) {
+            return;
+        }
         final int pos = Math.min(caretOffset, selectionAnchor);
-        selectionAnchor = pos;
-        caretOffset = pos;
-        extractSelectionToSection(variant, defaultLabel);
+        extractToSection(pos, pos, variant, defaultLabel);
     }
 
     public boolean renameEmbedLabel(long embedId, String newRawLabel) {
@@ -501,7 +958,7 @@ public final class WtiLiveEditorSession {
             return false;
         }
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.renameEmbedLabel(
-                source, embedTracker.getEmbed(embedId), caretOffset, newRawLabel);
+                source, embedTracker.getVisibleEmbed(embedId), caretOffset, newRawLabel);
         if (plan == null) {
             return false;
         }
@@ -526,7 +983,7 @@ public final class WtiLiveEditorSession {
             return;
         }
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.changeEmbedVariant(
-                source, embedTracker.getEmbed(embedId), caretOffset, newVariant);
+                source, embedTracker.getVisibleEmbed(embedId), caretOffset, newVariant);
         if (plan == null) {
             return;
         }
@@ -578,34 +1035,58 @@ public final class WtiLiveEditorSession {
     }
 
     public boolean replaceSelectionIfMatches(String query, String replacement, boolean caseSensitive) {
+        return replaceCurrent(query, replacement, caseSensitive) == ReplaceResult.REPLACED;
+    }
+
+    /// Tells the find bar whether to refresh, search, or leave the refused match selected.
+    public ReplaceResult replaceCurrent(String query, String replacement, boolean caseSensitive) {
         if (!guardWritable()) {
-            return false;
+            return ReplaceResult.REFUSED;
         }
         final int s = Math.min(caretOffset, selectionAnchor);
         final int e = Math.max(caretOffset, selectionAnchor);
         final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.replaceSelectionIfMatches(
                 source, s, e, query, replacement, caseSensitive);
         if (plan == null) {
-            return false;
+            return ReplaceResult.NO_MATCH;
         }
-        executePlan(plan);
-        return true;
+        return executePlan(plan) ? ReplaceResult.REPLACED : ReplaceResult.REFUSED;
     }
 
     public int replaceAllMatches(String query, String replacement, boolean caseSensitive) {
         if (!guardWritable()) {
             return 0;
         }
-        final WtiDocumentTransform.EditPlan plan = WtiDocumentTransform.replaceAllMatches(
-                source, query, replacement, caretOffset, caseSensitive);
-        if (plan == null) {
+        final List<WtiTextSearcher.MatchSpan> matches = findMatches(query, caseSensitive);
+        if (matches.isEmpty()) {
+            return 0;
+        }
+        // Validate each original span, not the whole-document splice used to apply the batch.
+        final List<TextEdit> edits = new ArrayList<>(matches.size());
+        for (WtiTextSearcher.MatchSpan match : matches) {
+            if (embedTracker.replacementWouldEditHiddenOrStructuralText(match.getStart(), match.getEnd())) {
+                statusMessage = "Replace All blocked: a match touches a closed section or section syntax. No changes made.";
+                publish();
+                return 0;
+            }
+            edits.add(new TextEdit(match.getStart(), match.getEnd(), replacement == null ? "" : replacement));
+        }
+        final WtiDocumentTransform.EditPlan plan =
+                WtiDocumentTransform.replaceAllMatches(source, replacement, caretOffset, matches);
+        if (!embedTracker.preservesClosedEmbeds(edits, false, embedTracker.pendingClosure(caretOffset),
+                () -> WtiParser.parse(plan.getEdit().text()))) {
+            statusMessage = "Replace All blocked: nearby edits would change a closed section. No changes made.";
+            publish();
             return 0;
         }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         applySpliceAndReparse(plan.getEdit(), plan.getNewCaret(), true);
+        // Both pickers store offsets in the pre-replacement source. Refusals keep them intact.
+        linkController.clear();
+        citationController.clear();
         statusMessage = plan.getStatusMessage();
         bumpStructureAndPublish();
-        return parseCountFromStatus(plan.getStatusMessage());
+        return matches.size();
     }
 
     // ---- typing / keyboard-first authoring ----
@@ -621,12 +1102,13 @@ public final class WtiLiveEditorSession {
         if (ch < 32 || ch == 127) {
             return;
         }
-        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
-            structureEpoch++;
-        }
-
         final int selStart = Math.min(caretOffset, selectionAnchor);
         final int selEnd = Math.max(caretOffset, selectionAnchor);
+        // Brace navigation does not insert a literal brace. Validate only the actual splice.
+        if (selStart == selEnd && (ch == '{' || ch == '}')
+                && !guardClosedEmbedDeletion(selStart, selEnd, false)) {
+            return;
+        }
         if (ch == '{' && selStart == selEnd) {
             final WtiParserContextHelper.EmbedOpenerMatch opener =
                     WtiParserContextHelper.findEmbedOpenerBeforeBrace(parseResult, source, caretOffset);
@@ -636,6 +1118,7 @@ public final class WtiLiveEditorSession {
             }
             final long activeId = embedTracker.activeEmbedId();
             if (activeId > 0 && !WtiParserContextHelper.isBraceLiteralAt(parseResult, caretOffset, '{')) {
+                closePendingSection();
                 exitActiveEmbed(activeId, JustExitedSide.BEFORE_TOP);
                 return;
             }
@@ -643,18 +1126,22 @@ public final class WtiLiveEditorSession {
         if (ch == '}' && selStart == selEnd) {
             final long activeId = embedTracker.activeEmbedId();
             if (activeId > 0 && !WtiParserContextHelper.isBraceLiteralAt(parseResult, caretOffset, '}')) {
+                closePendingSection();
                 exitActiveEmbed(activeId, JustExitedSide.AFTER_BOTTOM);
                 return;
             }
         }
 
+        final TextEdit edit = new TextEdit(selStart, selEnd, String.valueOf(ch));
+        if (!prepareInput(edit)) {
+            return;
+        }
         final boolean prevIntentInline = linkController.isInlineTarget();
         final int oldIntentLabelStart = linkController.getLabelStart();
-        applyEdit(
-                new TextEdit(selStart, selEnd, String.valueOf(ch)),
-                selStart + 1,
-                WtiLiveUndoStack.EditKind.TYPING_RUN,
-                false);
+        // Refresh inline results before listeners see the new text.
+        recordUndo(WtiLiveUndoStack.EditKind.TYPING_RUN);
+        applySpliceAndReparse(edit, selStart + 1, false);
+        linkController.clearIfStructureChanged();
 
         final String linkStatus = linkController.updateAfterTypedChar(
                 ch, prevIntentInline, oldIntentLabelStart, parseResult, source, caretOffset);
@@ -662,14 +1149,10 @@ public final class WtiLiveEditorSession {
             if (!linkStatus.isEmpty()) {
                 statusMessage = linkStatus;
             }
-            publish();
-            return;
+        } else if (!linkController.isActive() && !citationController.isResizerActive()) {
+            citationController.refreshTrigger(parseResult, source, caretOffset);
         }
-        if (!linkController.isActive() && !citationController.isResizerActive()) {
-            if (citationController.refreshTrigger(parseResult, source, caretOffset)) {
-                publish();
-            }
-        }
+        publish();
     }
 
     public void insertNewline() {
@@ -704,13 +1187,14 @@ public final class WtiLiveEditorSession {
         if (!guardWritable()) {
             return;
         }
-        if (embedTracker.closeJustExitedIfOutside(caretOffset)) {
-            structureEpoch++;
+        final String newline = WtiParserContextHelper.detectPreferredLineEnding(source);
+        final TextEdit edit = new TextEdit(selStart, selEnd, newline);
+        if (!prepareInput(edit)) {
+            return;
         }
         linkController.clear();
-        final String newline = WtiParserContextHelper.detectPreferredLineEnding(source);
-        applyEdit(
-                new TextEdit(selStart, selEnd, newline),
+        commitEdit(
+                edit,
                 selStart + newline.length(),
                 WtiLiveUndoStack.EditKind.TYPING_RUN,
                 false);
@@ -720,12 +1204,8 @@ public final class WtiLiveEditorSession {
         if (!guardWritable()) {
             return;
         }
-        final int selStart = Math.min(caretOffset, selectionAnchor);
-        final int selEnd = Math.max(caretOffset, selectionAnchor);
-        if (selStart != selEnd) {
-            if (guardClosedEmbedDeletion(selStart, selEnd, true)) {
-                applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
-            }
+        if (caretOffset != selectionAnchor) {
+            deleteSelection();
             return;
         }
         if (caretOffset == 0) {
@@ -740,14 +1220,14 @@ public final class WtiLiveEditorSession {
         }
         final char deletedChar = source.charAt(deleteFrom);
         final boolean structural = deletedChar == '{' || deletedChar == '}';
-        applyEdit(
+        if (!applyEdit(
                 new TextEdit(deleteFrom, caretOffset, ""),
                 deleteFrom,
                 structural ? WtiLiveUndoStack.EditKind.STRUCTURAL : WtiLiveUndoStack.EditKind.DELETE_RUN,
-                structural);
-        if (linkController.updateAfterBackspace(deletedChar, source, caretOffset)) {
-            publish();
-        } else if (!linkController.isActive() && citationController.refreshTrigger(parseResult, source, caretOffset)) {
+                structural)) {
+            return;
+        }
+        if (!linkController.isActive() && citationController.refreshTrigger(parseResult, source, caretOffset)) {
             publish();
         }
     }
@@ -756,12 +1236,8 @@ public final class WtiLiveEditorSession {
         if (!guardWritable()) {
             return;
         }
-        final int selStart = Math.min(caretOffset, selectionAnchor);
-        final int selEnd = Math.max(caretOffset, selectionAnchor);
-        if (selStart != selEnd) {
-            if (guardClosedEmbedDeletion(selStart, selEnd, true)) {
-                applyEdit(new TextEdit(selStart, selEnd, ""), selStart, WtiLiveUndoStack.EditKind.DELETE_RUN, false);
-            }
+        if (caretOffset != selectionAnchor) {
+            deleteSelection();
             return;
         }
         if (caretOffset >= source.length()) {
@@ -798,7 +1274,7 @@ public final class WtiLiveEditorSession {
     }
 
     public void openAndEnterEmbed(long embedId) {
-        final SyntaxNode embedNode = embedTracker.getEmbed(embedId);
+        final SyntaxNode embedNode = embedTracker.getVisibleEmbed(embedId);
         final TextSpan body = WtiParserContextHelper.embedBodySpan(embedNode);
         if (embedNode == null || body == null) {
             return;
@@ -814,12 +1290,16 @@ public final class WtiLiveEditorSession {
     }
 
     public void collapseEmbed(long embedId) {
-        final SyntaxNode embedNode = embedTracker.getEmbed(embedId);
-        embedTracker.collapse(embedId);
-        if (embedNode != null) {
-            caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, embedNode.endOffset(), true);
-            selectionAnchor = caretOffset;
+        final SyntaxNode embedNode = embedTracker.getVisibleEmbed(embedId);
+        if (embedNode == null) {
+            return;
         }
+        embedTracker.collapse(embedId);
+        caretOffset = WtiParserContextHelper.clampToCodePointBoundary(source, embedNode.endOffset(), true);
+        selectionAnchor = caretOffset;
+        embedTracker.syncFocusStackWithCaret(parseResult, caretOffset);
+        linkController.clear();
+        citationController.clear();
         statusMessage = "Section collapsed";
         bumpStructureAndPublish();
     }
@@ -833,6 +1313,12 @@ public final class WtiLiveEditorSession {
     }
 
     public boolean escape() {
+        return escape(false);
+    }
+
+    /// Dismiss pending intents first. Plain editor Escape closes the section,
+    /// while Exit Bottom leaves it expanded for keyboard re-entry.
+    public boolean escape(boolean collapseSection) {
         if (linkController.isActive()) {
             dismissLinkPopover();
             return true;
@@ -843,7 +1329,11 @@ public final class WtiLiveEditorSession {
         }
         final long activeId = embedTracker.activeEmbedId();
         if (activeId > 0) {
-            exitActiveEmbed(activeId, JustExitedSide.AFTER_BOTTOM);
+            if (collapseSection) {
+                collapseEmbed(activeId);
+            } else {
+                exitActiveEmbed(activeId, JustExitedSide.AFTER_BOTTOM);
+            }
             return true;
         }
         return false;
@@ -875,11 +1365,7 @@ public final class WtiLiveEditorSession {
 
     public boolean commitInlineSuggestion() {
         final WtiLinkSuggestion selected = linkController.selectedInlineSuggestion();
-        if (selected == null) {
-            return false;
-        }
-        applyLinkSuggestion(selected);
-        return true;
+        return selected != null && tryApplyLinkSuggestion(selected);
     }
 
     public boolean engageLinkPopover(boolean fromTab) {
@@ -928,18 +1414,33 @@ public final class WtiLiveEditorSession {
         }
     }
 
+    /// Apply a row from the current link snapshot. Without a provider, accept a direct target.
     public void applyLinkSuggestion(WtiLinkSuggestion suggestion) {
+        tryApplyLinkSuggestion(suggestion);
+    }
+
+    /// A fresh query can still refer to a stale replacement range.
+    private boolean tryApplyLinkSuggestion(WtiLinkSuggestion suggestion) {
         if (!guardWritable()) {
-            return;
+            return false;
         }
-        final WtiLinkIntentController.ApplyPlan plan = linkController.planApplySuggestion(suggestion, source);
+        if (linkController.clearIfRangeChanged(parseResult)) {
+            publish();
+            return false;
+        }
+        final WtiLinkIntentController.ApplyPlan plan = linkController.planApplySuggestion(suggestion);
         if (plan == null) {
-            return;
+            return false;
         }
         if (plan.changeExistingEmbedVariant) {
+            linkController.clear();
             changeEmbedVariant(plan.existingEmbedId, plan.variant);
-            return;
+            return true;
         }
+        if (!guardClosedEmbedSplice(plan.edit, false)) {
+            return false;
+        }
+        linkController.clear();
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         applySpliceAndReparse(plan.edit, plan.newCaret, true);
         if (plan.convertedToNewEmbed) {
@@ -947,6 +1448,7 @@ public final class WtiLiveEditorSession {
         }
         statusMessage = plan.statusMessage;
         bumpStructureAndPublish();
+        return true;
     }
 
     // ---- live @citation delegation ----
@@ -1053,6 +1555,307 @@ public final class WtiLiveEditorSession {
     }
 
     public WtiSaveReceipt save(WtiSaveTarget target) {
+        final WtiSaveReceipt blocked = checkSaveAllowed();
+        if (blocked != null) {
+            this.lastSaveReceipt = blocked;
+            statusMessage = blocked.getMessage();
+            publish();
+            return blocked;
+        }
+        return persist(target, resolveSyncExpectedRevision(null), !this.hostRevision.isEmpty());
+    }
+
+    /** Internal board bootstrap: materialize only a clean seed with no existing disk baseline. */
+    public WtiSaveReceipt materializeCleanSeed(WtiSaveTarget target) {
+        if (hostReadOnly) {
+            final WtiSaveReceipt refused = readOnlySaveReceipt();
+            this.lastSaveReceipt = refused;
+            statusMessage = refused.getMessage();
+            publish();
+            return refused;
+        }
+        if (bindingAwaitingLoad) {
+            final WtiSaveReceipt refused = bindingAwaitingLoadSaveReceipt();
+            this.lastSaveReceipt = refused;
+            statusMessage = refused.getMessage();
+            publish();
+            return refused;
+        }
+        if (target == null || lastKnownDiskBytes != null || !source.equals(savedSource)) {
+            return WtiSaveReceipt.conflict("No clean unsaved seed to materialize.", "");
+        }
+        if (target.isAsynchronous()) {
+            return WtiSaveReceipt.ioError(
+                    "Cannot materialize clean seed synchronously against an asynchronous save target.");
+        }
+        return persist(target, resolveSyncExpectedRevision(null), !this.hostRevision.isEmpty());
+    }
+
+    /// Preflights and allocates a bound save submission + acknowledgment token on the UI/session
+    /// thread for a host driving asynchronous persistence directly.
+    ///
+    /// Binds the session's current host-owned CAS revision (never {@link #getVersion()}) to the
+    /// submission and leaves the session dirty until explicitly acknowledged.
+    public SaveSubmission beginSaveSubmission() {
+        return beginSaveSubmission(null);
+    }
+
+    /// Preflights and allocates a bound save submission + acknowledgment token on the UI/session
+    /// thread with an explicit host-owned CAS revision (or the session's loaded/acknowledged
+    /// host revision when {@code expectedRevision} is {@code null}).
+    public SaveSubmission beginSaveSubmission(String expectedRevision) {
+        final WtiSaveReceipt blocked = checkSaveAllowed();
+        if (blocked != null) {
+            this.lastSaveReceipt = blocked;
+            this.statusMessage = blocked.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, blocked);
+        }
+        final WtiSaveReceipt syntaxError = validateSyntaxForSave();
+        if (syntaxError != null) {
+            this.lastSaveReceipt = syntaxError;
+            this.statusMessage = syntaxError.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, syntaxError);
+        }
+        final long expectedEpoch = this.bindingEpoch;
+        final Object expectedHostBinding = this.hostBinding;
+        final String expectedDocId = this.documentId;
+        final WtiSaveTarget expectedDefaultTarget = this.defaultSaveTarget;
+        final long previousLatestSubmissionSeq = this.latestSubmissionSeq;
+        final String boundRevision = expectedRevision != null ? expectedRevision : this.hostRevision;
+        final String pendingStatus = pendingSaveStatusMessage(expectedDocId);
+        final SaveSubmission submission = allocatePendingSubmission(boundRevision, pendingStatus);
+        final WtiSaveReceipt abortReceipt = checkPendingSubmissionBeforeDispatch(
+                submission,
+                expectedEpoch,
+                expectedHostBinding,
+                expectedDocId,
+                expectedDefaultTarget,
+                null,
+                null);
+        if (abortReceipt != null) {
+            return abortPendingSubmissionBeforeDispatch(
+                    submission,
+                    expectedEpoch,
+                    expectedHostBinding,
+                    expectedDocId,
+                    previousLatestSubmissionSeq,
+                    pendingStatus,
+                    abortReceipt);
+        }
+        return submission;
+    }
+
+    /// Submits a save against the configured default save target, supporting both synchronous
+    /// standalone targets and asynchronous host targets.
+    public SaveSubmission submitSave() {
+        return submitSave(null, null);
+    }
+
+    /// Submits a save against {@code target} (or {@link #defaultSaveTarget} when null).
+    ///
+    /// Synchronous targets settle immediately. Asynchronous targets receive a bound
+    /// {@link SaveSubmission} carrying the host-owned CAS revision and leave the session
+    /// dirty until explicitly acknowledged on the UI/session thread.
+    public SaveSubmission submitSave(WtiSaveTarget target) {
+        return submitSave(target, null);
+    }
+
+    /// Submits a save against {@code target} (or {@link #defaultSaveTarget} when null) with an
+    /// explicit host-owned CAS revision override when non-null.
+    public SaveSubmission submitSave(WtiSaveTarget target, String expectedRevision) {
+        final WtiSaveReceipt blocked = checkSaveAllowed();
+        if (blocked != null) {
+            this.lastSaveReceipt = blocked;
+            this.statusMessage = blocked.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, blocked);
+        }
+        final WtiSaveTarget active = target != null ? target : defaultSaveTarget;
+        if (active == null) {
+            final WtiSaveReceipt err = WtiSaveReceipt.ioError("No save target configured");
+            this.lastSaveReceipt = err;
+            this.statusMessage = err.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, err);
+        }
+        if (!active.isAsynchronous()) {
+            final String submittedDocId = this.documentId;
+            final String submittedSource = this.source;
+            final String expectedRev = resolveSyncExpectedRevision(expectedRevision);
+            final boolean hostOwnedRevision = expectedRevision != null || !this.hostRevision.isEmpty();
+            final byte[] submittedBytes = submittedSource.getBytes(StandardCharsets.UTF_8);
+            final byte[] baselineDiskBytes = this.lastKnownDiskBytes == null
+                    ? null
+                    : Arrays.copyOf(this.lastKnownDiskBytes, this.lastKnownDiskBytes.length);
+            final WtiSaveReceipt receipt = persist(active, expectedRev, hostOwnedRevision);
+            if (receipt.getStatus() == WtiSaveReceipt.Status.INVALID_SYNTAX) {
+                return SaveSubmission.rejected(this, bindingEpoch, hostBinding, submittedDocId, receipt);
+            }
+            return SaveSubmission.completedSync(
+                    this,
+                    bindingEpoch,
+                    hostBinding,
+                    this.latestSubmissionSeq,
+                    submittedDocId,
+                    expectedRev,
+                    submittedSource,
+                    submittedBytes,
+                    baselineDiskBytes,
+                    receipt);
+        }
+        final WtiSaveReceipt syntaxError = validateSyntaxForSave();
+        if (syntaxError != null) {
+            this.lastSaveReceipt = syntaxError;
+            this.statusMessage = syntaxError.getMessage();
+            publish();
+            return SaveSubmission.rejected(this, bindingEpoch, hostBinding, documentId, syntaxError);
+        }
+        final long expectedEpoch = this.bindingEpoch;
+        final Object expectedHostBinding = this.hostBinding;
+        final String expectedDocId = this.documentId;
+        final WtiSaveTarget expectedDefaultTarget = this.defaultSaveTarget;
+        final long previousLatestSubmissionSeq = this.latestSubmissionSeq;
+        final String boundRevision = expectedRevision != null ? expectedRevision : this.hostRevision;
+        final String pendingStatus = pendingSaveStatusMessage(expectedDocId);
+        final SaveSubmission submission = allocatePendingSubmission(boundRevision, pendingStatus);
+        final WtiSaveReceipt abortReceipt = checkPendingSubmissionBeforeDispatch(
+                submission,
+                expectedEpoch,
+                expectedHostBinding,
+                expectedDocId,
+                expectedDefaultTarget,
+                target,
+                active);
+        if (abortReceipt != null) {
+            return abortPendingSubmissionBeforeDispatch(
+                    submission,
+                    expectedEpoch,
+                    expectedHostBinding,
+                    expectedDocId,
+                    previousLatestSubmissionSeq,
+                    pendingStatus,
+                    abortReceipt);
+        }
+        try {
+            active.submitAsync(submission);
+        } catch (RuntimeException ex) {
+            final String detail = ex.getMessage();
+            final String message = (detail == null || detail.isEmpty())
+                    ? "Save submission failed"
+                    : "Save submission failed: " + detail;
+            if (!submission.isSettled()) {
+                acknowledgeSave(submission, WtiSaveReceipt.ioError(message), null);
+            }
+        }
+        return submission;
+    }
+
+    /// Settles a bound asynchronous {@link SaveSubmission} on the UI/session thread.
+    ///
+    /// Ignores tokens belonging to another editor, stale binding/document, or superseded/settled
+    /// submissions without mutating state. Keeps dirty on failure, preserves any visible latest
+    /// failure when an older request's success arrives later, and advances only the proven
+    /// persisted baseline without marking a newer draft clean or overwriting it.
+    public SaveAckResult acknowledgeSave(SaveSubmission submission, WtiSaveReceipt receipt) {
+        return acknowledgeSave(submission, receipt, null);
+    }
+
+    /// Settles a bound asynchronous {@link SaveSubmission} on the UI/session thread with an
+    /// explicit host-owned CAS revision ({@code acknowledgedRevision}) when distinct from
+    /// {@link WtiSaveReceipt#getShortRevisionId()}.
+    public SaveAckResult acknowledgeSave(
+            SaveSubmission submission,
+            WtiSaveReceipt receipt,
+            String acknowledgedRevision) {
+        if (submission == null || !submission.belongsTo(this)) {
+            return SaveAckResult.staleBinding("Ignored save acknowledgment for another editor.");
+        }
+        if (!submission.submitted) {
+            return SaveAckResult.staleBinding("Ignored acknowledgment for an unsubmitted save.");
+        }
+        if (submission.settled) {
+            return SaveAckResult.staleBinding("Ignored duplicate save acknowledgment.");
+        }
+        if (submission.bindingEpoch != this.bindingEpoch || !submission.documentId.equals(this.documentId)) {
+            submission.settled = true;
+            return SaveAckResult.staleBinding(
+                    "Ignored stale save acknowledgment for another binding or document.");
+        }
+        if (submission.submissionSeq <= this.highestAckedSubmissionSeq) {
+            submission.settled = true;
+            this.pendingSubmissions.remove(submission);
+            return SaveAckResult.staleBinding("Ignored superseded save acknowledgment.");
+        }
+
+        final WtiSaveReceipt effectiveReceipt = receipt != null
+                ? receipt
+                : WtiSaveReceipt.ioError("Save failed: missing host acknowledgment receipt.");
+
+        if (!effectiveReceipt.isSuccess()) {
+            submission.settled = true;
+            this.pendingSubmissions.remove(submission);
+            if (submission.submissionSeq < this.latestSubmissionSeq) {
+                return SaveAckResult.staleBinding(
+                        "Ignored failure for save submission superseded by a newer submission.");
+            }
+            this.latestFailedSubmissionSeq = submission.submissionSeq;
+            this.lastSaveReceipt = effectiveReceipt;
+            this.statusMessage = effectiveReceipt.getMessage();
+            publish();
+            return SaveAckResult.failed(effectiveReceipt);
+        }
+
+        submission.settled = true;
+        this.pendingSubmissions.remove(submission);
+        this.highestAckedSubmissionSeq = submission.submissionSeq;
+        pruneSupersededPendingSubmissions();
+        this.savedSource = submission.source;
+        this.lastKnownDiskBytes = Arrays.copyOf(submission.utf8Bytes, submission.utf8Bytes.length);
+        if (acknowledgedRevision != null) {
+            this.hostRevision = acknowledgedRevision;
+        } else {
+            final String receiptRevision = effectiveReceipt.getShortRevisionId();
+            if (receiptRevision != null && !receiptRevision.isEmpty()) {
+                this.hostRevision = receiptRevision;
+            }
+        }
+
+        // If a newer submission already failed and remains the visible outcome, advance the
+        // proven persisted baseline above without erasing the visible latest failure receipt/status.
+        final boolean newerFailureVisible = this.latestFailedSubmissionSeq > submission.submissionSeq
+                && this.lastSaveReceipt != null
+                && !this.lastSaveReceipt.isSuccess();
+        if (newerFailureVisible) {
+            if (this.source.equals(submission.source)) {
+                this.undoStack.markSavePoint();
+            }
+            publish();
+            return SaveAckResult.staleContent(
+                    effectiveReceipt,
+                    buildOlderRevisionAckStatus(effectiveReceipt, true));
+        }
+
+        if (this.source.equals(submission.source)) {
+            this.undoStack.markSavePoint();
+            this.lastSaveReceipt = effectiveReceipt;
+            this.statusMessage = effectiveReceipt.getMessage();
+            publish();
+            return SaveAckResult.applied(effectiveReceipt);
+        }
+
+        this.lastSaveReceipt = null;
+        this.statusMessage = buildOlderRevisionAckStatus(effectiveReceipt, false);
+        publish();
+        return SaveAckResult.staleContent(effectiveReceipt, this.statusMessage);
+    }
+
+    public SaveAckResult failSave(SaveSubmission submission, String message) {
+        return acknowledgeSave(submission, WtiSaveReceipt.ioError(message), null);
+    }
+
+    private WtiSaveReceipt persist(WtiSaveTarget target, String expectedRev, boolean hostOwnedRevision) {
         final WtiSaveTarget active = target != null ? target : defaultSaveTarget;
         if (active == null) {
             final WtiSaveReceipt err = WtiSaveReceipt.ioError("No save target configured");
@@ -1061,49 +1864,307 @@ public final class WtiLiveEditorSession {
             publish();
             return err;
         }
+        if (active.isAsynchronous()) {
+            final WtiSaveReceipt err = WtiSaveReceipt.ioError(
+                    "Asynchronous save target requires submitSave(...) with explicit host acknowledgment.");
+            this.lastSaveReceipt = err;
+            statusMessage = err.getMessage();
+            publish();
+            return err;
+        }
+        final WtiSaveReceipt syntaxError = validateSyntaxForSave();
+        if (syntaxError != null) {
+            this.lastSaveReceipt = syntaxError;
+            statusMessage = syntaxError.getMessage();
+            publish();
+            return syntaxError;
+        }
+        final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
+        final WtiSaveReceipt receipt = active.save(documentId, expectedRev, bytes, lastKnownDiskBytes);
+        final WtiSaveReceipt effectiveReceipt = receipt != null
+                ? receipt
+                : WtiSaveReceipt.ioError("Save target returned no receipt");
+        this.lastSaveReceipt = effectiveReceipt;
+        final long seq = ++this.nextSubmissionSeq;
+        this.latestSubmissionSeq = seq;
+        if (effectiveReceipt.isSuccess()) {
+            this.highestAckedSubmissionSeq = seq;
+            this.latestFailedSubmissionSeq = 0L;
+            this.pendingSubmissions.clear();
+            this.savedSource = source;
+            this.lastKnownDiskBytes = Arrays.copyOf(bytes, bytes.length);
+            if (hostOwnedRevision) {
+                final String receiptRev = effectiveReceipt.getShortRevisionId();
+                if (receiptRev != null && !receiptRev.isEmpty()) {
+                    this.hostRevision = receiptRev;
+                }
+            }
+            this.undoStack.markSavePoint();
+        } else {
+            this.latestFailedSubmissionSeq = seq;
+        }
+        this.statusMessage = effectiveReceipt.getMessage();
+        publish();
+        return effectiveReceipt;
+    }
+
+    private SaveSubmission allocatePendingSubmission(String expectedRevision, String pendingStatus) {
+        final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
+        final long seq = ++this.nextSubmissionSeq;
+        this.latestSubmissionSeq = seq;
+        final SaveSubmission submission = SaveSubmission.pending(
+                this,
+                this.bindingEpoch,
+                this.hostBinding,
+                seq,
+                this.documentId,
+                expectedRevision,
+                this.source,
+                bytes,
+                this.lastKnownDiskBytes);
+        this.pendingSubmissions.add(submission);
+        this.lastSaveReceipt = null;
+        this.statusMessage = pendingStatus;
+        publish();
+        return submission;
+    }
+
+    /// Rechecks captured token ownership, binding epoch/pending identity, effective read-only
+    /// state, and dispatch context immediately after {@link #allocatePendingSubmission} publishes
+    /// synchronously to listeners and before any async save target is invoked.
+    private WtiSaveReceipt checkPendingSubmissionBeforeDispatch(
+            SaveSubmission submission,
+            long expectedEpoch,
+            Object expectedHostBinding,
+            String expectedDocId,
+            WtiSaveTarget expectedDefaultTarget,
+            WtiSaveTarget explicitTarget,
+            WtiSaveTarget activeTarget) {
+        final boolean tokenValid = submission != null
+                && submission.belongsTo(this)
+                && submission.submitted
+                && !submission.settled
+                && submission.bindingEpoch == expectedEpoch
+                && Objects.equals(submission.hostBinding, expectedHostBinding)
+                && submission.documentId.equals(expectedDocId);
+        final boolean sameBindingAndDoc = this.bindingEpoch == expectedEpoch
+                && Objects.equals(this.hostBinding, expectedHostBinding)
+                && this.documentId.equals(expectedDocId);
+        final boolean sameTargetContext = this.defaultSaveTarget == expectedDefaultTarget
+                && (activeTarget == null
+                        || ((explicitTarget != null || this.defaultSaveTarget == activeTarget)
+                                && activeTarget.isAsynchronous()));
+        final boolean stillPendingLatest = tokenValid
+                && sameBindingAndDoc
+                && isSubmissionActive(submission)
+                && containsPendingSubmissionIdentity(submission)
+                && submission.submissionSeq == this.latestSubmissionSeq;
+
+        if (!sameBindingAndDoc || !sameTargetContext) {
+            if (this.bindingAwaitingLoad) {
+                return bindingAwaitingLoadSaveReceipt();
+            }
+            return WtiSaveReceipt.conflict(
+                    "Save not dispatched: session binding, document, or save target changed before dispatch.",
+                    "");
+        }
+        final WtiSaveReceipt blocked = checkSaveAllowed();
+        if (blocked != null) {
+            return blocked;
+        }
+        if (!stillPendingLatest) {
+            return WtiSaveReceipt.conflict(
+                    "Save not dispatched: pending save token was invalidated or superseded before dispatch.",
+                    "");
+        }
+        return null;
+    }
+
+    /// Cleans up a pending submission that was invalidated during synchronous listener publication
+    /// before dispatch, leaving any already-dispatched in-flight writes and any newly bound
+    /// document state intact.
+    private SaveSubmission abortPendingSubmissionBeforeDispatch(
+            SaveSubmission submission,
+            long expectedEpoch,
+            Object expectedHostBinding,
+            String expectedDocId,
+            long previousLatestSubmissionSeq,
+            String pendingStatus,
+            WtiSaveReceipt abortReceipt) {
+        if (submission != null) {
+            submission.settled = true;
+            removePendingSubmissionIdentity(submission);
+        }
+        final boolean sameEpoch = this.bindingEpoch == expectedEpoch;
+        final boolean sameBindingAndDoc = sameEpoch
+                && Objects.equals(this.hostBinding, expectedHostBinding)
+                && this.documentId.equals(expectedDocId);
+        if (sameEpoch && submission != null && this.latestSubmissionSeq == submission.submissionSeq) {
+            this.latestSubmissionSeq = previousLatestSubmissionSeq;
+        }
+        if (sameBindingAndDoc && abortReceipt.getStatus() == WtiSaveReceipt.Status.READ_ONLY) {
+            // Read-only lock changed before dispatch on the same binding/document: surface the
+            // refusal receipt without invalidating any earlier already-dispatched writes.
+            this.lastSaveReceipt = abortReceipt;
+            this.statusMessage = abortReceipt.getMessage();
+            publish();
+        } else if (Objects.equals(this.hostBinding, expectedHostBinding)
+                && this.documentId.equals(expectedDocId)
+                && !this.bindingAwaitingLoad
+                && this.pendingSubmissions.isEmpty()
+                && pendingStatus.equals(this.statusMessage)) {
+            // Only the target/dispatch context changed without a document load or active sibling
+            // save: clear the stale "Saving ..." banner without poisoning a new target's receipt.
+            this.statusMessage = abortReceipt.getMessage();
+            publish();
+        }
+        return SaveSubmission.rejected(
+                this,
+                expectedEpoch,
+                expectedHostBinding,
+                expectedDocId,
+                abortReceipt);
+    }
+
+    private boolean containsPendingSubmissionIdentity(SaveSubmission submission) {
+        for (int i = 0; i < pendingSubmissions.size(); i++) {
+            if (pendingSubmissions.get(i) == submission) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void removePendingSubmissionIdentity(SaveSubmission submission) {
+        for (int i = pendingSubmissions.size() - 1; i >= 0; i--) {
+            if (pendingSubmissions.get(i) == submission) {
+                pendingSubmissions.remove(i);
+            }
+        }
+    }
+
+    private static String pendingSaveStatusMessage(String docId) {
+        return "Saving " + docId + "...";
+    }
+
+    private String resolveSyncExpectedRevision(String explicitExpectedRevision) {
+        if (explicitExpectedRevision != null) {
+            return explicitExpectedRevision;
+        }
+        if (!this.hostRevision.isEmpty()) {
+            return this.hostRevision;
+        }
+        return "v" + this.version;
+    }
+
+    private WtiSaveReceipt checkSaveAllowed() {
+        if (hostReadOnly) {
+            return readOnlySaveReceipt();
+        }
+        if (bindingAwaitingLoad) {
+            return bindingAwaitingLoadSaveReceipt();
+        }
+        if (localReadOnly) {
+            return readOnlySaveReceipt();
+        }
+        return null;
+    }
+
+    private WtiSaveReceipt validateSyntaxForSave() {
         final WtiDocResult check = strictSource.parse("save-check", source);
         if (!check.isSuccess()) {
             final String msg = "Save blocked: " + check.getFailure().getMessage()
                     + " at " + check.getFailure().getLine() + ":" + check.getFailure().getColumn();
-            final WtiSaveReceipt invalid = WtiSaveReceipt.invalid(msg);
-            this.lastSaveReceipt = invalid;
-            statusMessage = msg;
-            publish();
-            return invalid;
+            return WtiSaveReceipt.invalid(msg);
         }
-        final byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
-        final WtiSaveReceipt receipt = active.save(documentId, "v" + version, bytes, lastKnownDiskBytes);
-        this.lastSaveReceipt = receipt;
-        if (receipt.isSuccess()) {
-            this.savedSource = source;
-            this.lastKnownDiskBytes = Arrays.copyOf(bytes, bytes.length);
-            this.undoStack.markSavePoint();
+        return null;
+    }
+
+    private void advanceBindingEpoch() {
+        this.bindingEpoch++;
+        this.latestSubmissionSeq = 0L;
+        this.highestAckedSubmissionSeq = 0L;
+        this.latestFailedSubmissionSeq = 0L;
+        this.pendingSubmissions.clear();
+    }
+
+    private boolean isSubmissionActive(SaveSubmission submission) {
+        return submission != null
+                && submission.belongsTo(this)
+                && submission.submitted
+                && !submission.settled
+                && submission.bindingEpoch == this.bindingEpoch
+                && Objects.equals(submission.hostBinding, this.hostBinding)
+                && submission.documentId.equals(this.documentId)
+                && submission.submissionSeq > this.highestAckedSubmissionSeq;
+    }
+
+    private void pruneSupersededPendingSubmissions() {
+        for (int i = pendingSubmissions.size() - 1; i >= 0; i--) {
+            final SaveSubmission pending = pendingSubmissions.get(i);
+            if (pending.submissionSeq <= this.highestAckedSubmissionSeq) {
+                pendingSubmissions.remove(i);
+            }
         }
-        this.statusMessage = receipt.getMessage();
-        publish();
-        return receipt;
+    }
+
+    private static String buildOlderRevisionAckStatus(WtiSaveReceipt receipt, boolean preservingNewerFailure) {
+        final String rev = receipt.getShortRevisionId();
+        final String suffix = preservingNewerFailure
+                ? "; latest save failure preserved"
+                : "; newer edits remain unsaved";
+        if (rev != null && !rev.isEmpty()) {
+            return "Saved earlier revision (" + rev + ")" + suffix;
+        }
+        return "Saved earlier revision" + suffix;
+    }
+
+    private static String bindingAwaitingLoadMessage() {
+        return "Host binding changed \u2014 load matching document before editing or saving";
+    }
+
+    private static WtiSaveReceipt bindingAwaitingLoadSaveReceipt() {
+        return WtiSaveReceipt.conflict(
+                "Save blocked: host binding changed; load matching document before saving.",
+                "");
+    }
+
+    private String hostReadOnlyMessage() {
+        return hostReadOnlyReason.isEmpty()
+                ? "Read-only (locked by host)"
+                : "Read-only (locked by host: " + hostReadOnlyReason + ")";
+    }
+
+    private WtiSaveReceipt readOnlySaveReceipt() {
+        if (hostReadOnly) {
+            return new WtiSaveReceipt(
+                    WtiSaveReceipt.Status.READ_ONLY,
+                    hostReadOnlyMessage(),
+                    "",
+                    "",
+                    0);
+        }
+        return WtiSaveReceipt.readOnly();
     }
 
     public SaveResult save(WtiDocumentStore store) {
-        final WtiSaveReceipt receipt = save(new LocalStoreWtiSaveTarget(store));
-        switch (receipt.getStatus()) {
-            case SAVED:
-            case SAVED_UNPUBLISHED:
-            case NOTHING_NEW:
-                return SaveResult.ok(receipt.getMessage());
-            case CONFLICT:
-                return SaveResult.conflict(receipt.getMessage());
-            case INVALID_SYNTAX:
-                return SaveResult.invalid(receipt.getMessage());
-            default:
-                return SaveResult.ioError(receipt.getMessage());
-        }
+        return new SaveResult(save(new LocalStoreWtiSaveTarget(store)));
     }
 
     // ---- internal editing / reparse / snapshot publication ----
 
     private boolean guardWritable() {
-        if (readOnly) {
+        if (hostReadOnly) {
+            statusMessage = hostReadOnlyMessage();
+            publish();
+            return false;
+        }
+        if (bindingAwaitingLoad) {
+            statusMessage = bindingAwaitingLoadMessage();
+            publish();
+            return false;
+        }
+        if (localReadOnly) {
             statusMessage = "Read-only card \u2014 press Ctrl+Shift+R or click Lock to edit";
             publish();
             return false;
@@ -1113,18 +2174,23 @@ public final class WtiLiveEditorSession {
 
     private boolean guardClosedEmbedDeletion(int start, int end, boolean explicitSelection) {
         if (embedTracker.deletionWouldCutClosedEmbed(start, end, explicitSelection)) {
-            statusMessage = "Closed section: open it to edit inside, or select the entire section to remove it.";
+            statusMessage = "Closed section: open it to edit inside, or select the entire section and press Delete.";
             publish();
             return false;
         }
         return true;
     }
 
-    private void executePlan(WtiDocumentTransform.EditPlan plan) {
-        if (plan == null) {
-            return;
+    private boolean executePlan(WtiDocumentTransform.EditPlan plan) {
+        if (plan == null || !guardClosedEmbedSplice(plan.getEdit(), false)) {
+            return false;
         }
-        applyEdit(plan.getEdit(), plan.getNewCaret(), plan.getEditKind(), plan.isStructural());
+        commitPlan(plan);
+        return true;
+    }
+
+    private void commitPlan(WtiDocumentTransform.EditPlan plan) {
+        commitEdit(plan.getEdit(), plan.getNewCaret(), plan.getEditKind(), plan.isStructural());
         if (!plan.getStatusMessage().isEmpty()) {
             statusMessage = plan.getStatusMessage();
             publish();
@@ -1135,8 +2201,8 @@ public final class WtiLiveEditorSession {
         if (plan == null) {
             return false;
         }
-        if (plan.edit != null) {
-            applyEdit(plan.edit, plan.newCaret, plan.editKind, plan.structural);
+        if (plan.edit != null && !applyEdit(plan.edit, plan.newCaret, plan.editKind, plan.structural)) {
+            return false;
         }
         citationController.applyPostPlanState(plan);
         if (!plan.statusMessage.isEmpty()) {
@@ -1147,11 +2213,15 @@ public final class WtiLiveEditorSession {
     }
 
     private void morphIntoSectionEditor(WtiParserContextHelper.EmbedOpenerMatch opener) {
+        final TextEdit edit = new TextEdit(caretOffset, caretOffset, "{}");
+        if (!prepareInput(edit)) {
+            return;
+        }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         linkController.clear();
         embedTracker.clearJustExited();
         final int newCaret = caretOffset + 1;
-        applySpliceAndReparse(new TextEdit(caretOffset, caretOffset, "{}"), newCaret, true);
+        applySpliceAndReparse(edit, newCaret, true);
         embedTracker.openAndFocusEnclosing(parseResult, newCaret);
         statusMessage = "Opened " + opener.getVariant().getBadge()
                 + " section \u2014 type } to exit bottom, { to exit top";
@@ -1165,7 +2235,9 @@ public final class WtiLiveEditorSession {
             publish();
             return;
         }
-        recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        if (!isReadOnly()) {
+            recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
+        }
         linkController.clear();
         embedTracker.markExited(embedId, side);
         final int targetOffset = side == JustExitedSide.BEFORE_TOP
@@ -1195,9 +2267,13 @@ public final class WtiLiveEditorSession {
         if (lbrace == null || rbrace == null) {
             return false;
         }
+        final TextEdit edit = TextEdit.delete(lbrace.offset(), rbrace.endOffset());
+        if (!guardClosedEmbedSplice(edit, false)) {
+            return true; // Handled by the guard; do not fall back to deleting one brace.
+        }
         recordUndo(WtiLiveUndoStack.EditKind.STRUCTURAL);
         embedTracker.collapse(activeId);
-        applySpliceAndReparse(new TextEdit(lbrace.offset(), rbrace.endOffset(), ""), lbrace.offset(), true);
+        applySpliceAndReparse(edit, lbrace.offset(), true);
         statusMessage = "Unwound empty section";
         bumpStructureAndPublish();
         return true;
@@ -1207,9 +2283,57 @@ public final class WtiLiveEditorSession {
         undoStack.recordBeforeEdit(captureUndoFrame(kind), kind, embedTracker.activeEmbedId());
     }
 
-    private void applyEdit(TextEdit edit, int newCaret, WtiLiveUndoStack.EditKind editKind, boolean structural) {
+    /// Evaluate the final set of closed sections without consuming the user's re-entry point.
+    private boolean prepareInput(TextEdit edit) {
+        if (!guardClosedEmbedSplice(edit, true)) {
+            return false;
+        }
+        closePendingSection();
+        return true;
+    }
+
+    private void closePendingSection() {
+        final long closingId = embedTracker.pendingClosure(caretOffset);
+        if (closingId > 0) {
+            embedTracker.collapse(closingId);
+            structureEpoch++;
+        }
+    }
+
+    /// Only direct input or deletion of the exact selection may consume whole closed
+    /// sections. A transform can cover the same range without being a direct edit.
+    private boolean guardClosedEmbedSplice(TextEdit edit, boolean directInput) {
+        final boolean explicitSelection = directInput && caretOffset != selectionAnchor
+                && edit.start() == Math.min(caretOffset, selectionAnchor)
+                && edit.end() == Math.max(caretOffset, selectionAnchor);
+        if (!guardClosedEmbedDeletion(edit.start(), edit.end(), explicitSelection)) {
+            return false;
+        }
+        if (!embedTracker.preservesClosedEmbeds(Collections.singletonList(edit), explicitSelection,
+                embedTracker.pendingClosure(caretOffset),
+                () -> WtiParser.parse(edit.applyTo(source)))) {
+            statusMessage = "Closed section: this nearby edit would change its structure. No changes made.";
+            publish();
+            return false;
+        }
+        return true;
+    }
+
+    private boolean applyEdit(TextEdit edit, int newCaret, WtiLiveUndoStack.EditKind editKind, boolean structural) {
+        if (!guardClosedEmbedSplice(edit, false)) {
+            return false;
+        }
+        commitEdit(edit, newCaret, editKind, structural);
+        return true;
+    }
+
+    /// Called only once the exact edit has been accepted and any pending closure applied.
+    private void commitEdit(TextEdit edit, int newCaret, WtiLiveUndoStack.EditKind editKind, boolean structural) {
         recordUndo(editKind);
         applySpliceAndReparse(edit, newCaret, structural);
+        if (editKind == WtiLiveUndoStack.EditKind.DELETE_RUN) {
+            linkController.updateAfterDeletion(edit, parseResult);
+        }
         if (structural) {
             bumpStructureAndPublish();
         } else {
@@ -1217,6 +2341,7 @@ public final class WtiLiveEditorSession {
         }
     }
 
+    // Low-level commit for preflighted text edits and intentional structural commands.
     private void applySpliceAndReparse(TextEdit edit, int newCaret, boolean forceStructureBump) {
         final ParseResult oldResult = this.parseResult;
         final String newSource = edit.applyTo(this.source);
@@ -1267,6 +2392,7 @@ public final class WtiLiveEditorSession {
     }
 
     private void publish() {
+        linkController.clearIfStructureChanged();
         version++;
         final LineIndex lineIndex = parseResult.lines();
         final int clampedCaret = Math.max(0, Math.min(caretOffset, source.length()));
@@ -1304,7 +2430,7 @@ public final class WtiLiveEditorSession {
                 line,
                 col,
                 dirty,
-                readOnly,
+                isReadOnly(),
                 behindSave,
                 lastSaveReceipt,
                 undoStack.canUndo(),
@@ -1328,18 +2454,4 @@ public final class WtiLiveEditorSession {
         }
     }
 
-    private static int parseCountFromStatus(String status) {
-        if (status == null) {
-            return 0;
-        }
-        final String[] parts = status.split(" ");
-        for (int i = 0; i < parts.length; i++) {
-            try {
-                return Integer.parseInt(parts[i]);
-            } catch (NumberFormatException ignored) {
-                // Keep scanning.
-            }
-        }
-        return 0;
-    }
 }

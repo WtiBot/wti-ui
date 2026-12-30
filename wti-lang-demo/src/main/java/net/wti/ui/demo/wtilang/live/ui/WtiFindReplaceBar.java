@@ -223,7 +223,12 @@ public final class WtiFindReplaceBar extends Table {
 
     private void replaceCurrent() {
         final String query = findField.getText();
-        if (session.replaceSelectionIfMatches(query, replaceField.getText(), caseSensitive)) {
+        final WtiLiveEditorSession.ReplaceResult result =
+                session.replaceCurrent(query, replaceField.getText(), caseSensitive);
+        if (result == WtiLiveEditorSession.ReplaceResult.REFUSED) {
+            return;
+        }
+        if (result == WtiLiveEditorSession.ReplaceResult.REPLACED) {
             refreshMatchCount();
         }
         jumpMatch(true);

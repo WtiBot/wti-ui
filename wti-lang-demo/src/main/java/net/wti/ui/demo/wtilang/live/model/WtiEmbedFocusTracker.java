@@ -2,9 +2,13 @@ package net.wti.ui.demo.wtilang.live.model;
 
 import de.mocra.cy.lang.parse.ParseResult;
 import de.mocra.cy.lang.parse.Reparser;
+import de.mocra.cy.lang.parse.TextEdit;
+import de.mocra.cy.lang.syntax.GreenElement;
+import de.mocra.cy.lang.syntax.GreenNode;
 import de.mocra.cy.lang.syntax.SyntaxElement;
 import de.mocra.cy.lang.syntax.SyntaxKind;
 import de.mocra.cy.lang.syntax.SyntaxNode;
+import de.mocra.cy.lang.syntax.SyntaxToken;
 import de.mocra.cy.lang.syntax.TextSpan;
 import net.wti.ui.components.wti.doc.WtiDocPath;
 import net.wti.ui.demo.wtilang.live.model.WtiEditorBlockTree.BreadcrumbEntry;
@@ -17,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /// Tracks stable embed identities across incremental reparses, expanded/open section IDs,
 /// active focus nesting stack, and lingering {@code JUST_EXITED} state.
@@ -114,8 +119,10 @@ final class WtiEmbedFocusTracker {
             }
             final TextSpan body = WtiParserContextHelper.embedBodySpan(n);
             final Long id = idsByEmbed.get(n);
-            if (id != null && body != null && openEmbedIds.contains(id)
-                    && caretOffset >= body.start() && caretOffset <= body.end()) {
+            if (id == null || !openEmbedIds.contains(id)) {
+                break;
+            }
+            if (body != null && caretOffset >= body.start() && caretOffset <= body.end()) {
                 focusStackIds.add(id);
             }
         }
@@ -149,6 +156,20 @@ final class WtiEmbedFocusTracker {
         return embedsById.get(embedId);
     }
 
+    /// A closed section's own label remains actionable. Its descendants are hidden.
+    SyntaxNode getVisibleEmbed(long embedId) {
+        final SyntaxNode node = embedsById.get(embedId);
+        if (node == null) {
+            return null;
+        }
+        for (SyntaxNode parent = parentEmbed(node); parent != null; parent = parentEmbed(parent)) {
+            if (!openEmbedIds.contains(idsByEmbed.get(parent))) {
+                return null;
+            }
+        }
+        return node;
+    }
+
     Long getIdForNode(SyntaxNode node) {
         return node == null ? null : idsByEmbed.get(node);
     }
@@ -163,13 +184,10 @@ final class WtiEmbedFocusTracker {
         return body != null && caretOffset >= body.start() && caretOffset <= body.end();
     }
 
-    boolean closeJustExitedIfOutside(int caretOffset) {
-        if (justExitedEmbedId > 0 && !isCaretInsideEmbedBody(justExitedEmbedId, caretOffset)) {
-            openEmbedIds.remove(justExitedEmbedId);
-            clearJustExited();
-            return true;
-        }
-        return false;
+    /// An input edit outside the lingering box will collapse it only if accepted.
+    long pendingClosure(int caretOffset) {
+        return justExitedEmbedId > 0 && !isCaretInsideEmbedBody(justExitedEmbedId, caretOffset)
+                ? justExitedEmbedId : ROOT_EMBED_ID;
     }
 
     void clearJustExited() {
@@ -195,8 +213,9 @@ final class WtiEmbedFocusTracker {
 
     void collapse(long embedId) {
         openEmbedIds.remove(embedId);
-        focusStackIds.remove(embedId);
-        if (justExitedEmbedId == embedId) {
+        openEmbedIds.removeIf(id -> getVisibleEmbed(id) == null);
+        focusStackIds.retainAll(openEmbedIds);
+        if (!openEmbedIds.contains(justExitedEmbedId)) {
             clearJustExited();
         }
     }
@@ -309,6 +328,134 @@ final class WtiEmbedFocusTracker {
             }
         }
         return false;
+    }
+
+    /// Edits are disjoint and in original-source order. Adjoining changes can change how
+    /// the parser reads an untouched section (for example by escaping its opener).
+    boolean preservesClosedEmbeds(List<TextEdit> edits, boolean explicitSelection, long closingId,
+                                  Supplier<ParseResult> candidate) {
+        ParseResult parsed = null;
+        for (Map.Entry<Long, SyntaxNode> entry : embedsById.entrySet()) {
+            if (entry.getKey() != closingId && openEmbedIds.contains(entry.getKey())) {
+                continue;
+            }
+            final SyntaxNode old = entry.getValue();
+            int shift = 0;
+            boolean fullyReplaced = false;
+            for (TextEdit edit : edits) {
+                if (edit.end() <= old.offset()) {
+                    shift += edit.delta();
+                } else if (edit.start() >= old.endOffset()) {
+                    break;
+                } else if (explicitSelection && edit.start() <= old.offset() && edit.end() >= old.endOffset()) {
+                    fullyReplaced = true;
+                    break;
+                } else {
+                    return false;
+                }
+            }
+            if (fullyReplaced) {
+                continue;
+            }
+            if (parsed == null) {
+                parsed = candidate.get();
+            }
+            boolean preserved = false;
+            final int start = old.offset() + shift;
+            final int end = old.endOffset() + shift;
+            for (SyntaxNode next : parsed.root().ancestorsAt(start)) {
+                if (next.kind() == SyntaxKind.EMBED && next.offset() == start && next.endOffset() == end
+                        && old.text().equals(next.text()) && sameShape(old.green(), next.green())
+                        && sameEnclosingEmbeds(old, next, edits)) {
+                    preserved = true;
+                    break;
+                }
+            }
+            if (!preserved) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Compare the surviving opener tokens along the entire enclosing path. Matching
+    /// labels or depth would let a newly inserted sibling take over a closed child.
+    private static boolean sameEnclosingEmbeds(SyntaxNode old, SyntaxNode next, List<TextEdit> edits) {
+        SyntaxNode before = parentEmbed(old);
+        SyntaxNode after = parentEmbed(next);
+        while (before != null && after != null) {
+            final SyntaxToken oldBrace = before.firstChildToken(SyntaxKind.LBRACE);
+            final SyntaxToken newBrace = after.firstChildToken(SyntaxKind.LBRACE);
+            if (oldBrace == null || newBrace == null
+                    || mappedOffset(before.offset(), edits) != after.offset()
+                    || mappedOffset(oldBrace.offset(), edits) != newBrace.offset()) {
+                return false;
+            }
+            before = parentEmbed(before);
+            after = parentEmbed(after);
+        }
+        return before == null && after == null;
+    }
+
+    private static SyntaxNode parentEmbed(SyntaxNode node) {
+        for (SyntaxNode parent = node.parent(); parent != null; parent = parent.parent()) {
+            if (parent.kind() == SyntaxKind.EMBED) {
+                return parent;
+            }
+        }
+        return null;
+    }
+
+    /// An overwritten token has no surviving position, even if the replacement looks identical.
+    private static int mappedOffset(int offset, List<TextEdit> edits) {
+        int mapped = offset;
+        for (TextEdit edit : edits) {
+            if (edit.start() > offset) {
+                break;
+            }
+            if (edit.end() > offset) {
+                return -1;
+            }
+            mapped += edit.delta();
+        }
+        return mapped;
+    }
+
+    private static boolean sameShape(GreenElement first, GreenElement second) {
+        if (first.kind() != second.kind() || first.width() != second.width()) {
+            return false;
+        }
+        if (first instanceof GreenNode) {
+            final GreenNode a = (GreenNode) first;
+            final GreenNode b = (GreenNode) second;
+            if (a.childCount() != b.childCount()) {
+                return false;
+            }
+            for (int index = 0; index < a.childCount(); index++) {
+                if (!sameShape(a.child(index), b.child(index))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    boolean replacementWouldEditHiddenOrStructuralText(int start, int end) {
+        for (Map.Entry<Long, SyntaxNode> entry : embedsById.entrySet()) {
+            final SyntaxNode node = entry.getValue();
+            if (start < node.endOffset() && end > node.offset()) {
+                if (!openEmbedIds.contains(entry.getKey())
+                        || (!contains(WtiParserContextHelper.embedBodySpan(node), start, end)
+                            && !contains(WtiParserContextHelper.labelSpan(node), start, end))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean contains(TextSpan span, int start, int end) {
+        return span != null && start >= span.start() && end <= span.end();
     }
 
     boolean expandEnclosingEmbedsForOffset(ParseResult parseResult, int offset) {

@@ -19,6 +19,8 @@ final class WtiLinkIntentController {
     interface AsyncHost {
         String getSource();
 
+        long getStructureEpoch();
+
         void onAsyncResultsUpdated();
     }
 
@@ -54,16 +56,27 @@ final class WtiLinkIntentController {
 
     private LinkIntentMode mode;
     private int nodeStart = -1;
-    private int nodeEnd = -1;
+    private String parsedText = "";
+    private String continuation = "";
     private int labelStart = -1;
     private int labelEnd = -1;
     private String rawLabel = "";
     private String queryText = "";
     private boolean existingEmbed;
     private long embedId = -1L;
-    private long latestQueryRevision;
+    private long activationEpoch;
     private int inlineSelectedIndex;
-    private List<WtiLinkSuggestion> latestSuggestions = Collections.emptyList();
+    private volatile SuggestionQuery latestQuery = new SuggestionQuery(0);
+
+    /// Keep replies on their originating request, even if the provider finishes after a new query.
+    private static final class SuggestionQuery {
+        final long revision;
+        volatile List<WtiLinkSuggestion> rows = Collections.emptyList();
+
+        SuggestionQuery(long revision) {
+            this.revision = revision;
+        }
+    }
 
     WtiLinkIntentController(WtiLinkTargetProvider targetProvider, AsyncHost asyncHost) {
         this.targetProvider = targetProvider;
@@ -71,11 +84,25 @@ final class WtiLinkIntentController {
     }
 
     void setTargetProvider(WtiLinkTargetProvider targetProvider) {
+        if (this.targetProvider == targetProvider) {
+            return;
+        }
         this.targetProvider = targetProvider;
+        if (isActive()) {
+            issueQuery();
+            asyncHost.onAsyncResultsUpdated();
+        }
     }
 
     boolean isActive() {
-        return mode != null;
+        return mode != null && activationEpoch == asyncHost.getStructureEpoch();
+    }
+
+    /// Retire stale offsets and pending replies before publishing a changed structure.
+    void clearIfStructureChanged() {
+        if (mode != null && !isActive()) {
+            clear();
+        }
     }
 
     boolean isPopoverEngaged() {
@@ -96,9 +123,12 @@ final class WtiLinkIntentController {
 
     void activate(SyntaxNode node, LinkIntentMode newMode, long nodeEmbedId, String query) {
         final TextSpan labelSpan = WtiParserContextHelper.labelSpan(node);
+        // Query updates and Tab engagement keep the original node's epoch.
+        this.activationEpoch = asyncHost.getStructureEpoch();
         this.mode = newMode;
         this.nodeStart = node.offset();
-        this.nodeEnd = node.endOffset();
+        this.parsedText = node.text();
+        this.continuation = "";
         this.labelStart = labelSpan == null ? node.offset() : labelSpan.start();
         this.labelEnd = labelSpan == null ? node.endOffset() : labelSpan.end();
         this.rawLabel = WtiParserContextHelper.rawLabelText(node);
@@ -109,9 +139,12 @@ final class WtiLinkIntentController {
     }
 
     void clear() {
+        // A reopened editor may have no provider to issue a fresh query.
+        latestQuery = new SuggestionQuery(latestQuery.revision + 1);
         mode = null;
         nodeStart = -1;
-        nodeEnd = -1;
+        parsedText = "";
+        continuation = "";
         labelStart = -1;
         labelEnd = -1;
         rawLabel = "";
@@ -119,11 +152,31 @@ final class WtiLinkIntentController {
         existingEmbed = false;
         embedId = -1L;
         inlineSelectedIndex = 0;
-        latestSuggestions = Collections.emptyList();
+    }
+
+    private int replacementEnd() {
+        return nodeStart + parsedText.length() + continuation.length();
+    }
+
+    /// The parser owns the original node. Only the unfinished target or arrow typed
+    /// contiguously after it belongs to the picker, even after Tab changes the mode.
+    boolean clearIfRangeChanged(ParseResult result) {
+        if (mode == null) {
+            return false;
+        }
+        final SyntaxNode node = WtiParserContextHelper.findLinkOrEmbedAtCaret(result, nodeStart);
+        if (isActive() && node != null && node.kind() == (existingEmbed ? SyntaxKind.EMBED : SyntaxKind.LINK)
+                && node.offset() == nodeStart && node.endOffset() == nodeStart + parsedText.length()
+                && result.source().startsWith(parsedText, nodeStart)
+                && result.source().startsWith(continuation, node.endOffset())) {
+            return false;
+        }
+        clear();
+        return true;
     }
 
     boolean clearIfCaretMovedOutside(int caretOffset) {
-        if (mode != null && (caretOffset < nodeStart || caretOffset > nodeEnd + 8)) {
+        if (mode != null && (caretOffset < nodeStart || caretOffset > replacementEnd() + 8)) {
             clear();
             return true;
         }
@@ -131,6 +184,7 @@ final class WtiLinkIntentController {
     }
 
     boolean stepInlineSuggestion(int delta) {
+        final List<WtiLinkSuggestion> latestSuggestions = latestQuery.rows;
         if (mode != LinkIntentMode.INLINE_TARGET || latestSuggestions.isEmpty()) {
             return false;
         }
@@ -139,6 +193,7 @@ final class WtiLinkIntentController {
     }
 
     WtiLinkSuggestion selectedInlineSuggestion() {
+        final List<WtiLinkSuggestion> latestSuggestions = latestQuery.rows;
         if (mode != LinkIntentMode.INLINE_TARGET || latestSuggestions.isEmpty()) {
             return null;
         }
@@ -187,10 +242,11 @@ final class WtiLinkIntentController {
                 return "Link created \u2014 keep typing ->{ or prose, or Tab / Ctrl+Space for options";
             }
         }
-        if (ch == '(' && mode == LinkIntentMode.AMBIENT && caretOffset == nodeEnd + 1) {
+        final boolean appended = caretOffset == replacementEnd() + 1;
+        if (ch == '(' && mode == LinkIntentMode.AMBIENT && appended) {
             mode = LinkIntentMode.INLINE_TARGET;
             queryText = "";
-            nodeEnd = caretOffset;
+            continuation += ch;
             issueQuery();
             return "Link target \u2014 type target, then ) or Enter (Esc to dismiss)";
         }
@@ -199,21 +255,16 @@ final class WtiLinkIntentController {
                 clear();
                 return "Link target committed";
             }
-            if (caretOffset > nodeEnd) {
-                nodeEnd = caretOffset;
-                final int qStart = source.indexOf('(', labelEnd);
-                if (qStart >= 0 && qStart < caretOffset) {
-                    queryText = source.substring(qStart + 1, caretOffset);
-                    issueQuery();
-                } else {
-                    clear();
-                }
+            if (isInlineTarget() && appended) {
+                continuation += ch;
+                queryText += ch;
+                issueQuery();
                 return "";
             }
         }
         if (mode == LinkIntentMode.AMBIENT) {
-            if (isAllowedArrowContinuationChar(ch) && isTrailingAfterLabelClose(source, caretOffset)) {
-                nodeEnd = caretOffset;
+            if (appended && isAllowedArrowContinuationChar(ch) && isTrailingAfterLabelClose(source, caretOffset)) {
+                continuation += ch;
                 return "";
             }
             clear();
@@ -225,29 +276,45 @@ final class WtiLinkIntentController {
         return null;
     }
 
-    boolean updateAfterBackspace(char deletedChar, String source, int caretOffset) {
-        if (mode != LinkIntentMode.INLINE_TARGET) {
-            return false;
+    /// Deleting even well beyond the label can balance parentheses and extend the link.
+    void updateAfterDeletion(TextEdit edit, ParseResult parseResult) {
+        if (mode == null) {
+            return;
         }
-        if (deletedChar == '(' || caretOffset <= labelEnd + 1) {
+        if (edit.start() >= replacementEnd()) {
+            clearIfRangeChanged(parseResult);
+            return;
+        }
+        final int parsedEnd = nodeStart + parsedText.length();
+        if (!isInlineTarget() || edit.end() != replacementEnd() || edit.start() < parsedEnd) {
+            clear();
+            return;
+        }
+        continuation = continuation.substring(0, edit.start() - parsedEnd);
+        if (clearIfRangeChanged(parseResult)) {
+            return;
+        }
+        if (continuation.isEmpty()) {
             mode = LinkIntentMode.AMBIENT;
             queryText = "";
-            nodeEnd = Math.min(source.length(), labelEnd + 1);
-            return true;
-        }
-        final int qStart = source.indexOf('(', labelEnd);
-        if (qStart >= 0 && qStart < caretOffset) {
-            nodeEnd = caretOffset;
-            queryText = source.substring(qStart + 1, caretOffset);
-            issueQuery();
         } else {
-            clear();
+            final int qStart = continuation.indexOf('(');
+            if (qStart < 0) {
+                clear();
+                return;
+            }
+            queryText = continuation.substring(qStart + 1);
         }
-        return true;
+        issueQuery();
     }
 
-    ApplyPlan planApplySuggestion(WtiLinkSuggestion suggestion, String source) {
-        if (suggestion == null || mode == null) {
+    ApplyPlan planApplySuggestion(WtiLinkSuggestion suggestion) {
+        if (suggestion == null || !isActive()) {
+            return null;
+        }
+        // A provider may replace all rows without changing the query.
+        final SuggestionQuery query = targetProvider == null ? null : latestQuery;
+        if (!suggestion.isFrom(query) || (query != null && !query.rows.contains(suggestion))) {
             return null;
         }
         if (suggestion.getKind() == WtiLinkSuggestion.Kind.EMBED_VARIANT) {
@@ -257,54 +324,48 @@ final class WtiLinkIntentController {
             }
             if (existingEmbed && embedId > 0) {
                 final long targetEmbed = embedId;
-                clear();
                 return new ApplyPlan(true, targetEmbed, variant, false, null, -1, "");
             }
             final String label = rawLabel;
             final String replacement = variant.getOpenDelim() + label + variant.getCloseDelim()
                     + variant.getArrow() + "{}";
-            final int start = Math.max(0, Math.min(nodeStart, source.length()));
-            final int end = Math.max(start, Math.min(nodeEnd, source.length()));
-            final int bodyCaret = start + replacement.length() - 1;
-            clear();
+            final int bodyCaret = nodeStart + replacement.length() - 1;
             return new ApplyPlan(
                     false,
                     -1L,
                     variant,
                     true,
-                    new TextEdit(start, end, replacement),
+                    new TextEdit(nodeStart, replacementEnd(), replacement),
                     bodyCaret,
                     "Converted to " + variant.getBadge() + " section \u2014 type } to exit");
         }
         final String target = suggestion.getTargetText();
         final String replacement = "[" + rawLabel + "](" + target + ")";
-        final int start = Math.max(0, Math.min(nodeStart, source.length()));
-        final int end = Math.max(start, Math.min(nodeEnd, source.length()));
-        final int after = start + replacement.length();
+        final int after = nodeStart + replacement.length();
         final String msg = suggestion.isUnavailable()
                 ? "Target unavailable: " + suggestion.getAvailabilityReason()
                 : "Linked to " + target;
-        clear();
-        return new ApplyPlan(false, -1L, null, false, new TextEdit(start, end, replacement), after, msg);
+        return new ApplyPlan(false, -1L, null, false, new TextEdit(nodeStart, replacementEnd(), replacement), after, msg);
     }
 
     LinkIntentSnapshot toSnapshot() {
         if (mode == null) {
             return null;
         }
+        final SuggestionQuery query = latestQuery;
         return new LinkIntentSnapshot(
                 mode,
                 nodeStart,
-                nodeEnd,
+                replacementEnd(),
                 labelStart,
                 labelEnd,
                 rawLabel,
                 queryText,
-                latestQueryRevision,
+                query.revision,
                 inlineSelectedIndex,
                 existingEmbed,
                 embedId,
-                latestSuggestions);
+                query.rows);
     }
 
     static String extractExistingLinkTarget(SyntaxNode linkNode) {
@@ -320,24 +381,28 @@ final class WtiLinkIntentController {
     }
 
     private void issueQuery() {
+        final SuggestionQuery request = new SuggestionQuery(latestQuery.revision + 1);
+        latestQuery = request;
+        inlineSelectedIndex = 0;
         if (targetProvider == null || mode == null) {
-            latestSuggestions = Collections.emptyList();
             return;
         }
-        final long rev = ++latestQueryRevision;
-        inlineSelectedIndex = 0;
         final String label = rawLabel;
         final String query = queryText;
         final String docSource = asyncHost.getSource();
-        targetProvider.query(rev, label, query, docSource, new WtiLinkTargetProvider.Callback() {
+        targetProvider.query(request.revision, label, query, docSource, new WtiLinkTargetProvider.Callback() {
             @Override
             public void onResults(long queryRevision, List<WtiLinkSuggestion> suggestions) {
-                if (queryRevision != latestQueryRevision || mode == null) {
+                if (request != latestQuery || queryRevision != request.revision || !isActive()) {
                     return;
                 }
-                latestSuggestions = suggestions == null
-                        ? Collections.<WtiLinkSuggestion>emptyList()
-                        : Collections.unmodifiableList(new ArrayList<WtiLinkSuggestion>(suggestions));
+                final List<WtiLinkSuggestion> rows = new ArrayList<>();
+                if (suggestions != null) {
+                    for (WtiLinkSuggestion suggestion : suggestions) {
+                        rows.add(suggestion.forQuery(request));
+                    }
+                }
+                request.rows = Collections.unmodifiableList(rows);
                 asyncHost.onAsyncResultsUpdated();
             }
         });

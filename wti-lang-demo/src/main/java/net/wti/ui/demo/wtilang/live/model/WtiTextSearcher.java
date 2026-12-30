@@ -3,7 +3,6 @@ package net.wti.ui.demo.wtilang.live.model;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 /// Pure-Java-8 exact UTF-16 text search helper for per-panel Find & Replace.
 public final class WtiTextSearcher {
@@ -35,18 +34,21 @@ public final class WtiTextSearcher {
         if (source == null || source.isEmpty() || query == null || query.isEmpty()) {
             return Collections.emptyList();
         }
-        final String haystack = caseSensitive ? source : source.toLowerCase(Locale.ROOT);
-        final String needle = caseSensitive ? query : query.toLowerCase(Locale.ROOT);
-        final int step = Math.max(1, needle.length());
+        final int width = query.length();
         final List<MatchSpan> out = new ArrayList<MatchSpan>();
         int from = 0;
-        while (from <= haystack.length() - needle.length()) {
-            final int idx = haystack.indexOf(needle, from);
+        while (from <= source.length() - width) {
+            final int idx = caseSensitive ? source.indexOf(query, from) : from;
             if (idx < 0) {
                 break;
             }
-            out.add(new MatchSpan(idx, idx + needle.length()));
-            from = idx + step;
+            // Compare in the original string: lowercasing can expand a character and shift offsets.
+            if (caseSensitive || source.regionMatches(true, idx, query, 0, width)) {
+                out.add(new MatchSpan(idx, idx + width));
+                from = idx + width;
+            } else {
+                from++;
+            }
         }
         return out;
     }

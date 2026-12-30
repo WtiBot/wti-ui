@@ -1,10 +1,15 @@
 package net.wti.ui.demo.wtilang.live.ui;
 
+import com.badlogic.gdx.Input;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
+import com.badlogic.gdx.scenes.scene2d.InputListener;
+import com.badlogic.gdx.scenes.scene2d.Stage;
+import com.badlogic.gdx.scenes.scene2d.ui.Cell;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
+import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.utils.Align;
 import net.wti.ui.demo.wtilang.editor.WtiDocumentStore;
@@ -18,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /// Live multi-panel showcase demonstrating many independent WTI-lang editor panels rendered
@@ -57,6 +63,20 @@ public final class WtiMultiPanelBoardView extends Table {
             return !failures.isEmpty();
         }
 
+        WtiSaveReceipt.Status getFirstFailureStatus() {
+            return firstFailureStatus;
+        }
+
+        boolean isConflictFailure() {
+            return firstFailureStatus == WtiSaveReceipt.Status.CONFLICT;
+        }
+
+        String recoveryGuidance() {
+            return isConflictFailure()
+                    ? "Copy your edits before reopening."
+                    : "Retry Save All.";
+        }
+
         public String toSummaryLine() {
             final StringBuilder sb = new StringBuilder();
             sb.append("Save All: ").append(savedCount).append(" saved");
@@ -68,15 +88,14 @@ public final class WtiMultiPanelBoardView extends Table {
                         .append(failures.get(0))
                         .append(failures.size() > 1 ? ", +" + (failures.size() - 1) + " more" : "")
                         .append("). Board metadata unsaved. ")
-                        .append(firstFailureStatus == WtiSaveReceipt.Status.CONFLICT
-                                ? "Copy your edits before reopening."
-                                : "Retry Save All.");
+                        .append(recoveryGuidance());
             }
             return sb.toString();
         }
     }
 
     private static final Pattern PAGE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]*");
+    private static final int MAX_PAGE_ID_SLUG_LENGTH = 40;
 
     private static final String CARD2_SOURCE =
             "@alice: \"Click Edit or Ctrl+Shift+R to unlock this note. "
@@ -92,13 +111,17 @@ public final class WtiMultiPanelBoardView extends Table {
 
     private final Label countLabel;
     private final Label activeLabel;
+    private final TextButton newPageButton;
+    private final Table newPageBar;
+    private final TextField newPageTitleField;
+    private final Cell<Table> newPageSlot;
     private final Label saveSummaryLabel;
     private final Table cardsColumn;
     private final List<WtiStructuredDocumentView> panels = new ArrayList<WtiStructuredDocumentView>();
     private final List<WtiBoardCardFrame> frames = new ArrayList<WtiBoardCardFrame>();
-    private final List<String> panelTitles = new ArrayList<String>();
     private ScrollPane enclosingScrollPane;
-    private int nextCustomIndex = 1;
+    private String lastActiveDocId;
+    private boolean syncingStage;
     private boolean loadingInitialCards;
     private boolean refreshingPinHealth;
 
@@ -149,19 +172,60 @@ public final class WtiMultiPanelBoardView extends Table {
             }
         });
 
-        final TextButton addPanelButton = new TextButton("+ Panel", theme.getLightToolbarButtonStyle());
-        addPanelButton.pad(2f, 8f, 2f, 8f);
-        addPanelButton.addListener(new ClickListener() {
+        this.newPageButton = new TextButton("+ New Page", theme.getLightToolbarButtonStyle());
+        this.newPageButton.pad(2f, 8f, 2f, 8f);
+        this.newPageButton.addListener(new ClickListener() {
             @Override
             public void clicked(InputEvent event, float x, float y) {
-                final int n = nextCustomIndex++;
-                addPanel(
-                        "board-extra-" + n,
-                        "Card " + (panels.size() + 1) + ": Note " + n,
-                        "# Note " + n + "\n\nIndependent panel sharing one theme & focus host.\n");
-                persistManifest();
+                openNewPageBar();
             }
         });
+
+        this.newPageTitleField = new TextField("", theme.getFieldStyle());
+        this.newPageTitleField.setMessageText("New page title...");
+        this.newPageTitleField.addListener(new InputListener() {
+            @Override
+            public boolean keyDown(InputEvent event, int keycode) {
+                if (keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
+                    submitNewPageBar();
+                    return true;
+                }
+                if (keycode == Input.Keys.ESCAPE) {
+                    closeNewPageBar(true);
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        final TextButton createPageButton = new TextButton("Create", theme.getLightToolbarButtonStyle());
+        createPageButton.pad(2f, 8f, 2f, 8f);
+        createPageButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                submitNewPageBar();
+            }
+        });
+
+        final TextButton cancelNewPageButton = new TextButton("Cancel", theme.getLightToolbarButtonStyle());
+        cancelNewPageButton.pad(2f, 8f, 2f, 8f);
+        cancelNewPageButton.addListener(new ClickListener() {
+            @Override
+            public void clicked(InputEvent event, float x, float y) {
+                closeNewPageBar(true);
+            }
+        });
+
+        this.newPageBar = new Table();
+        if (theme.getBreadcrumbBg() != null) {
+            this.newPageBar.setBackground(theme.getBreadcrumbBg());
+        }
+        this.newPageBar.pad(4f, 8f, 4f, 8f);
+        this.newPageBar.left();
+        this.newPageBar.add(new Label("New page:", theme.getDarkStatusStyle())).left().padRight(6f);
+        this.newPageBar.add(newPageTitleField).growX().minWidth(120f).padRight(6f);
+        this.newPageBar.add(createPageButton).padRight(4f);
+        this.newPageBar.add(cancelNewPageButton);
 
         this.saveSummaryLabel = new Label("", theme.getDarkStatusStyle());
         this.saveSummaryLabel.setWrap(true);
@@ -171,12 +235,14 @@ public final class WtiMultiPanelBoardView extends Table {
         header.add(countLabel).padRight(8f);
         header.add(activeLabel).growX().minWidth(60f).left().padRight(6f);
         header.add(saveAllButton).padRight(4f);
-        header.add(addPanelButton).right();
+        header.add(newPageButton).right();
 
         this.cardsColumn = new Table();
         this.cardsColumn.top().left();
 
         add(header).growX().padBottom(4f).row();
+        this.newPageSlot = add((Table) null).growX();
+        row();
         add(saveSummaryLabel).growX().padLeft(8f).padRight(8f).padBottom(4f).row();
         add(cardsColumn).growX().top().left();
 
@@ -188,7 +254,11 @@ public final class WtiMultiPanelBoardView extends Table {
                 }
                 final int idx = panels.indexOf(activeView);
                 if (idx >= 0) {
-                    final String title = panelTitles.get(idx);
+                    if (!syncingStage) {
+                        lastActiveDocId = activeView.getSession().getDocumentId();
+                        closeNewPageBar(false);
+                    }
+                    final String title = activeView.getPanelTitle();
                     activeLabel.setText("Active: " + title);
                     if (WtiMultiPanelBoardView.this.hostListener != null) {
                         WtiMultiPanelBoardView.this.hostListener.onActiveSourceChanged(
@@ -220,8 +290,153 @@ public final class WtiMultiPanelBoardView extends Table {
         return panels.size();
     }
 
+    /// Opens the inline New Page prompt bar and focuses its title input field.
+    public void openNewPageBar() {
+        for (int i = 0; i < frames.size(); i++) {
+            frames.get(i).cancelInlineRename(false);
+        }
+        if (newPageSlot.getActor() != newPageBar) {
+            newPageSlot.setActor(newPageBar).padBottom(4f);
+            newPageTitleField.setText("");
+            invalidateHierarchy();
+        }
+        final Stage stage = getStage();
+        if (stage != null) {
+            stage.setKeyboardFocus(newPageTitleField);
+        }
+    }
+
+    /// Creates a new editable page with a collision-safe canonical ID, selects and reveals it,
+    /// and persists it through {@link WtiBoardManifestStore} without force-saving other drafts.
+    public WtiStructuredDocumentView createNewPage(String requestedTitle) {
+        final String cleanTitle = WtiBoardManifestStore.sanitizeField(requestedTitle);
+        if (cleanTitle.isEmpty()) {
+            showWarning("Page title cannot be empty.");
+            return null;
+        }
+        final SaveAllSummary preflight = boardStore.preflightAddCard();
+        if (preflight.hasFailures()) {
+            showWarning("Cannot add page: "
+                    + formatFailureDetail(preflight) + " " + preflight.recoveryGuidance());
+            return null;
+        }
+        final String docId = allocateNewPageId(cleanTitle);
+        final WtiStructuredDocumentView created = addPanel(docId, cleanTitle, "", false);
+        lastActiveDocId = docId;
+        if (getStage() != null) {
+            if (!created.focusAndRevealPageCaret()) {
+                workspaceHost.setActiveView(created);
+            }
+        }
+        persistManifestAfterNewPage(docId);
+        return created;
+    }
+
+    /// Renames an unlocked page's display title while keeping its canonical `docId` immutable.
+    public boolean renamePanel(String docId, String newTitle) {
+        final int idx = indexOfPanelById(docId);
+        if (idx < 0) {
+            return false;
+        }
+        final WtiStructuredDocumentView view = panels.get(idx);
+        if (view.getSession().isReadOnly()) {
+            showWarning("Read-only card: unlock it to rename.");
+            return false;
+        }
+        final String cleanTitle = WtiBoardManifestStore.sanitizeField(newTitle);
+        if (cleanTitle.isEmpty()) {
+            showWarning("Page title cannot be empty.");
+            return false;
+        }
+        if (cleanTitle.equals(view.getPanelTitle())) {
+            return true;
+        }
+        if (!boardStore.renameCard(docId, cleanTitle)) {
+            showWarning("Read-only card: unlock it to rename.");
+            return false;
+        }
+        view.setPanelTitle(cleanTitle);
+        frames.get(idx).setTitle(cleanTitle);
+        if (workspaceHost.getActiveView() == view) {
+            activeLabel.setText("Active: " + cleanTitle);
+            if (hostListener != null) {
+                hostListener.onActiveSourceChanged(
+                        cleanTitle,
+                        view.getSession().getSource(),
+                        view.getSession().getSnapshot().getStatusMessage());
+            }
+        }
+        refreshSiblingPinHealth(docId);
+        persistManifest();
+        return true;
+    }
+
+    /// Selects, focuses, and reveals the mounted board page matching `docId`.
+    public boolean selectPanel(String docId) {
+        final WtiStructuredDocumentView target = findPanelById(docId);
+        if (target == null) {
+            return false;
+        }
+        lastActiveDocId = docId;
+        if (getStage() != null) {
+            if (!target.focusAndRevealPageCaret()) {
+                workspaceHost.setActiveView(target);
+            }
+        }
+        return true;
+    }
+
+    /// Returns the mounted panel matching `docId`, or null when absent.
+    public WtiStructuredDocumentView findPanelById(String docId) {
+        final int idx = indexOfPanelById(docId);
+        return idx >= 0 ? panels.get(idx) : null;
+    }
+
+    /// Returns the canonical `docId` of the currently selected board page, or empty when none.
+    public String getSelectedPageId() {
+        final String active = activeDocIdForManifest();
+        return active == null ? "" : active;
+    }
+
+    TextButton getNewPageButton() {
+        return newPageButton;
+    }
+
+    TextField getNewPageTitleField() {
+        return newPageTitleField;
+    }
+
+    boolean isNewPageBarVisible() {
+        return newPageSlot.getActor() == newPageBar;
+    }
+
+    WtiBoardCardFrame findFrameById(String docId) {
+        final int idx = indexOfPanelById(docId);
+        return idx >= 0 ? frames.get(idx) : null;
+    }
+
+    @Override
+    protected void setStage(Stage stage) {
+        final Stage oldStage = getStage();
+        final boolean changing = oldStage != stage;
+        if (stage == null) {
+            closeNewPageBar(false);
+        }
+        if (changing) {
+            syncingStage = true;
+        }
+        try {
+            super.setStage(stage);
+        } finally {
+            syncingStage = false;
+        }
+        if (stage != null && changing) {
+            restoreVisibleSelection();
+        }
+    }
+
     public SaveAllSummary saveAllPanels() {
-        final SaveAllSummary summary = boardStore.persist(true);
+        final SaveAllSummary summary = boardStore.persist(true, activeDocIdForManifest());
         showSummary(summary);
         if (summary.firstFailed >= 0) {
             // addPanel registers cards and panels in the same order, so their indices must stay aligned.
@@ -233,6 +448,12 @@ public final class WtiMultiPanelBoardView extends Table {
     private void showSummary(SaveAllSummary summary) {
         saveSummaryLabel.setText(summary.toSummaryLine());
         saveSummaryLabel.setStyle(summary.hasFailures() ? theme.getDarkWarningStyle() : theme.getDarkStatusStyle());
+        saveSummaryLabel.setVisible(true);
+    }
+
+    private void showWarning(String message) {
+        saveSummaryLabel.setText(message);
+        saveSummaryLabel.setStyle(theme.getDarkWarningStyle());
         saveSummaryLabel.setVisible(true);
     }
 
@@ -285,24 +506,27 @@ public final class WtiMultiPanelBoardView extends Table {
         workspaceHost.setActiveView(view);
         view.getSession().jumpToMatch(rawStart, rawEnd);
         view.focusCaretBlock();
-        activeLabel.setText("Active: " + panelTitles.get(panelIdx));
+        activeLabel.setText("Active: " + view.getPanelTitle());
         return true;
     }
 
     private void loadPersistedOrSeedCards() {
         final List<WtiBoardManifestStore.CardSpec> saved = boardStore.loadManifest();
+        if (boardStore.requiresManifestRecovery()) {
+            // The absent-manifest demo is not a safe substitute for unreadable membership:
+            // its IDs may name saved cards whose titles and locks we no longer know.
+            countLabel.setText("Board unavailable");
+            showWarning("Cannot open board: unreadable manifest. Restore the manifest and reopen.");
+            return;
+        }
         if (!saved.isEmpty()) {
             for (int i = 0; i < saved.size(); i++) {
                 final WtiBoardManifestStore.CardSpec spec = saved.get(i);
                 addPanel(spec.docId, spec.title, "", spec.readOnly);
-                if (spec.docId.startsWith("board-extra-")) {
-                    try {
-                        final int n = Integer.parseInt(spec.docId.substring("board-extra-".length()));
-                        nextCustomIndex = Math.max(nextCustomIndex, n + 1);
-                    } catch (NumberFormatException ignored) {
-                        // Ignore non-numeric custom suffix.
-                    }
-                }
+            }
+            final String savedActive = boardStore.getSavedActiveDocId();
+            if (!savedActive.isEmpty() && findPanelById(savedActive) != null) {
+                lastActiveDocId = savedActive;
             }
             return;
         }
@@ -350,9 +574,10 @@ public final class WtiMultiPanelBoardView extends Table {
                 new WtiStructuredDocumentView.HostListener() {
                     @Override
                     public void onSourceChanged(String source, String statusMessage) {
-                        if (hostListener != null && workspaceHost.getActiveView() != null
-                                && docId.equals(workspaceHost.getActiveView().getSession().getDocumentId())) {
-                            hostListener.onActiveSourceChanged(title, source, statusMessage);
+                        final WtiStructuredDocumentView active = workspaceHost.getActiveView();
+                        if (hostListener != null && active != null
+                                && docId.equals(active.getSession().getDocumentId())) {
+                            hostListener.onActiveSourceChanged(active.getPanelTitle(), source, statusMessage);
                         }
                         if (!loadingInitialCards && !refreshingPinHealth) {
                             refreshSiblingPinHealth(docId);
@@ -400,20 +625,146 @@ public final class WtiMultiPanelBoardView extends Table {
             cardView.setEnclosingScrollPane(enclosingScrollPane);
         }
 
-        final WtiBoardCardFrame frame = new WtiBoardCardFrame(docId, title, cardView, theme, new Runnable() {
-            @Override
-            public void run() {
-                persistManifest();
-            }
-        });
+        final WtiBoardCardFrame frame = new WtiBoardCardFrame(
+                docId,
+                title,
+                cardView,
+                theme,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        persistManifest();
+                    }
+                },
+                new Consumer<String>() {
+                    @Override
+                    public void accept(String updatedTitle) {
+                        renamePanel(docId, updatedTitle);
+                    }
+                });
         frame.setFocused(workspaceHost.getActiveView() == cardView);
 
         panels.add(cardView);
         frames.add(frame);
-        panelTitles.add(title);
         cardsColumn.add(frame).growX().padBottom(8f).row();
         countLabel.setText(panels.size() + " panels");
         return cardView;
+    }
+
+    private void submitNewPageBar() {
+        final WtiStructuredDocumentView created = createNewPage(newPageTitleField.getText());
+        if (created != null) {
+            closeNewPageBar(false);
+        } else {
+            final Stage stage = getStage();
+            if (stage != null) {
+                stage.setKeyboardFocus(newPageTitleField);
+            }
+        }
+    }
+
+    private void closeNewPageBar(boolean restoreFocus) {
+        if (newPageSlot.getActor() != null) {
+            newPageSlot.setActor(null).padBottom(0f);
+            newPageTitleField.setText("");
+            invalidateHierarchy();
+        }
+        if (restoreFocus) {
+            final WtiStructuredDocumentView active = workspaceHost.getActiveView();
+            if (active != null && panels.contains(active)) {
+                active.focusCaretBlock();
+            }
+        }
+    }
+
+    /// Restores the board's remembered visible selection after mounting on a Stage.
+    private void restoreVisibleSelection() {
+        final WtiStructuredDocumentView target = findPanelById(lastActiveDocId);
+        if (target != null) {
+            workspaceHost.setActiveView(target);
+            return;
+        }
+        final WtiStructuredDocumentView active = workspaceHost.getActiveView();
+        if (active != null && panels.contains(active)) {
+            lastActiveDocId = active.getSession().getDocumentId();
+        }
+    }
+
+    private int indexOfPanelById(String docId) {
+        if (docId == null || docId.isEmpty()) {
+            return -1;
+        }
+        for (int i = 0; i < panels.size(); i++) {
+            if (docId.equals(panels.get(i).getSession().getDocumentId())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// Allocates a stable `PAGE_ID`-valid canonical doc ID unused by mounted panels, manifest, or store.
+    private String allocateNewPageId(String title) {
+        final String slug = slugifyPageId(title);
+        if (slug.isEmpty()) {
+            int n = 1;
+            String candidate = "page-" + n;
+            while (isDocIdInUse(candidate)) {
+                n++;
+                candidate = "page-" + n;
+            }
+            return candidate;
+        }
+        final String base = "page-" + slug;
+        if (!isDocIdInUse(base)) {
+            return base;
+        }
+        int suffix = 2;
+        String candidate = base + "-" + suffix;
+        while (isDocIdInUse(candidate)) {
+            suffix++;
+            candidate = base + "-" + suffix;
+        }
+        return candidate;
+    }
+
+    private boolean isDocIdInUse(String docId) {
+        if (docId == null || docId.isEmpty() || WtiBoardManifestStore.MANIFEST_DOC_ID.equals(docId)) {
+            return true;
+        }
+        if (indexOfPanelById(docId) >= 0 || boardStore.hasCardOrListedId(docId)) {
+            return true;
+        }
+        return documentStore != null && documentStore.exists(docId);
+    }
+
+    private static String slugifyPageId(String title) {
+        final StringBuilder sb = new StringBuilder();
+        boolean dash = false;
+        for (int i = 0; i < title.length() && sb.length() < MAX_PAGE_ID_SLUG_LENGTH; i++) {
+            final char c = Character.toLowerCase(title.charAt(i));
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                sb.append(c);
+                dash = false;
+            } else if (!dash && sb.length() > 0) {
+                sb.append('-');
+                dash = true;
+            }
+        }
+        while (sb.length() > 0 && sb.charAt(sb.length() - 1) == '-') {
+            sb.setLength(sb.length() - 1);
+        }
+        return sb.toString();
+    }
+
+    private String activeDocIdForManifest() {
+        final WtiStructuredDocumentView active = workspaceHost.getActiveView();
+        if (active != null && panels.contains(active)) {
+            return active.getSession().getDocumentId();
+        }
+        if (lastActiveDocId != null && findPanelById(lastActiveDocId) != null) {
+            return lastActiveDocId;
+        }
+        return null;
     }
 
     /// Only open an already mounted, unique sibling identified by the link verbatim.
@@ -457,13 +808,42 @@ public final class WtiMultiPanelBoardView extends Table {
     }
 
     private void persistManifest() {
-        final SaveAllSummary summary = boardStore.persist(false);
+        final SaveAllSummary summary = boardStore.persist(false, activeDocIdForManifest());
         if (summary.hasFailures()) {
-            saveSummaryLabel.setText("Board metadata unsaved. " + summary.failures.get(0) + " Retry Save All.");
-            saveSummaryLabel.setStyle(theme.getDarkWarningStyle());
-            saveSummaryLabel.setVisible(true);
+            showWarning("Board metadata unsaved. "
+                    + formatFailureDetail(summary) + " " + summary.recoveryGuidance());
         } else {
             saveSummaryLabel.setVisible(false);
         }
+    }
+
+    private void persistManifestAfterNewPage(String newDocId) {
+        final SaveAllSummary summary = boardStore.persist(false, activeDocIdForManifest());
+        if (!summary.hasFailures()) {
+            saveSummaryLabel.setVisible(false);
+            return;
+        }
+        final String detail = formatFailureDetail(summary);
+        if (summary.firstFailed < 0 && boardStore.hasDiskBaseline(newDocId)) {
+            showWarning("Page added in session; board metadata pending: "
+                    + detail + " " + summary.recoveryGuidance());
+            return;
+        }
+        showWarning("Board metadata pending: " + detail + " " + summary.recoveryGuidance());
+    }
+
+    private static String formatFailureDetail(SaveAllSummary summary) {
+        final StringBuilder sb = new StringBuilder(summary.failures.get(0));
+        if (summary.failures.size() > 1) {
+            sb.append(" (+").append(summary.failures.size() - 1).append(" more)");
+        }
+        final int len = sb.length();
+        if (len > 0) {
+            final char last = sb.charAt(len - 1);
+            if (last != '.' && last != '!' && last != '?') {
+                sb.append('.');
+            }
+        }
+        return sb.toString();
     }
 }
