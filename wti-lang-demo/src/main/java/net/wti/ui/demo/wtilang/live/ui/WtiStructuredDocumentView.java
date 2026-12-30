@@ -35,6 +35,12 @@ public final class WtiStructuredDocumentView extends Table {
         void onJumpToCitationSource(WtiCitationStatement statement, int sliceStart, int sliceEnd);
     }
 
+    /// Receives an explicit Save request for the originating document view.
+    @FunctionalInterface
+    public interface SaveIntentListener {
+        void onSaveRequested(WtiStructuredDocumentView view);
+    }
+
     private final WtiEditorWorkspaceHost workspaceHost;
     private final ToolbarMode toolbarMode;
     private final WtiLiveEditorSession session;
@@ -49,6 +55,7 @@ public final class WtiStructuredDocumentView extends Table {
 
     private String panelTitle = "";
     private WtiSaveTarget saveTarget;
+    private SaveIntentListener saveIntentListener;
     private boolean panelActive = true;
     private long lastStructureEpoch = -1L;
     private long lastJustExitedEmbedId = -1L;
@@ -302,6 +309,12 @@ public final class WtiStructuredDocumentView extends Table {
         this.session.setDefaultSaveTarget(saveTarget);
     }
 
+    /// Routes explicit Save requests to the host. Pass null to restore the configured
+    /// save target or document store. The host owns persistence while registered.
+    public void setSaveIntentListener(SaveIntentListener listener) {
+        this.saveIntentListener = listener;
+    }
+
     public void setHostBinding(Object hostBinding) {
         this.session.setHostBinding(hostBinding);
     }
@@ -443,6 +456,13 @@ public final class WtiStructuredDocumentView extends Table {
     }
 
     public void saveDocument() {
+        final SaveIntentListener listener = saveIntentListener;
+        if (listener != null) {
+            if (!session.isReadOnly() && !session.isBindingAwaitingLoad()) {
+                listener.onSaveRequested(this);
+            }
+            return;
+        }
         if (saveTarget != null) {
             if (saveTarget.isAsynchronous()) {
                 session.submitSave(saveTarget);
