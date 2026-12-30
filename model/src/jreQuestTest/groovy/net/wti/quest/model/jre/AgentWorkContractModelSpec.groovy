@@ -87,7 +87,7 @@ class AgentWorkContractModelSpec extends Specification {
         store?.close()
     }
 
-    def 'a committed contract reloads through the exported module in a fresh store'() {
+    def 'the exported contract reloads with #mode proof overrides in a fresh store'() {
         given:
         def store = new FileModelTransactionStore(home)
         models.attachTransactionStore(store)
@@ -95,6 +95,7 @@ class AgentWorkContractModelSpec extends Specification {
         def wire = ModelSerializerDefault.serialize(module)
         def scope = ModelServiceJre.registerModule(module)
         def row = contract()
+        row.criteria = overrides
         AgentWorkContract.requireIdentity(row, OWNER, source)
         row.outcomeRev = 7
         def key = models.transactionKey(row.key)
@@ -125,12 +126,28 @@ class AgentWorkContractModelSpec extends Specification {
         saved.sourceDefinitionKey.keyType == ModelKey.KEY_TYPE_STRING
         saved.outcomeRev == 7
         saved.expectedRef == REF
-        saved.criteria.toList() == CRITERIA.toList()
+        AgentWorkContract.canonicalCriteria(saved.criteria).toList() == (overrides?.toList() ?: [])
         !store.read(reader.transactionKey(source)).exists()
 
         cleanup:
         scope?.remove()
         store?.close()
+
+        where:
+        mode       | overrides
+        'absent'   | null
+        'empty'    | new String[0]
+        'explicit' | CRITERIA
+    }
+
+    def 'absent and empty overrides leave the default proof kinds for every definition key'() {
+        expect:
+        AgentWorkContract.DEFAULT_PROOF_KINDS.toList() == ['note', 'pr']
+        AgentWorkContract.parseCriteria(overrides).isEmpty()
+        AgentWorkContract.canonicalCriteria(overrides).length == 0
+
+        where:
+        overrides << [null, new String[0]]
     }
 
     def 'key rejects invalid scope or source for #reason'() {
@@ -297,8 +314,6 @@ class AgentWorkContractModelSpec extends Specification {
 
         where:
         reason              | entries
-        'missing array'     | null
-        'empty array'       | []
         'too many criteria' | (1..129).collect { "id$it:log".toString() }
         'null entry'        | [null]
         'duplicate id'      | ['a:log', 'a:test']

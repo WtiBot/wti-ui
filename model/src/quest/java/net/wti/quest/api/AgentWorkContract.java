@@ -21,6 +21,9 @@ import java.util.regex.Pattern;
 /// Expected outcome and proof requirements for one owner's use of a quest definition.
 /// The contract and its verification proofs apply to a fully qualified Git branch reference
 /// such as `refs/heads/main`, never a tag, pull-request number, or bare commit SHA.
+/// Each criterion key is a child definition's stable ID (`ChildRef.getDefinitionKey().getId()`),
+/// or the parent definition's own ID when it has no children. Entries override the default
+/// proof kinds (`note`, `pr`). The server validates each key against the pinned definition revision.
 /// The definition and its access requirements remain independent of this contract.
 @IsModel(
         modelType = AgentWorkContract.MODEL_AGENT_WORK_CONTRACT,
@@ -29,6 +32,7 @@ import java.util.regex.Pattern;
 )
 public interface AgentWorkContract extends Model {
     String MODEL_AGENT_WORK_CONTRACT = "qcontract";
+    String[] DEFAULT_PROOF_KINDS = {"note", "pr"};
 
     /// Revisions share a stable root key. Encode the two source fields separately
     /// so punctuation in either field cannot move the boundary.
@@ -49,7 +53,7 @@ public interface AgentWorkContract extends Model {
         return KeyBuilder.build(owner, MODEL_AGENT_WORK_CONTRACT).withType(ModelKey.KEY_TYPE_STRING).buildKey(id);
     }
 
-    /// Encode the validated criteria in canonical order without changing the input.
+    /// Encode overrides in canonical order. Null and empty inputs both produce an empty array.
     static String[] canonicalCriteria(final String[] criteria) {
         final Map<String, List<String>> parsed = parseCriteria(criteria);
         final String[] canonical = new String[parsed.size()];
@@ -62,7 +66,10 @@ public interface AgentWorkContract extends Model {
 
     /// Sort criterion IDs and distinct proof kinds lexicographically in an immutable snapshot.
     static Map<String, List<String>> parseCriteria(final String[] criteria) {
-        if (criteria == null || criteria.length == 0 || criteria.length > 128) {
+        if (criteria == null || criteria.length == 0) {
+            return Collections.emptyMap();
+        }
+        if (criteria.length > 128) {
             throw new IllegalArgumentException("Invalid criterion count");
         }
         final Pattern name = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}");
@@ -119,7 +126,7 @@ public interface AgentWorkContract extends Model {
             throw new IllegalArgumentException("Invalid work contract");
         }
         final String[] criteria = row.getCriteria();
-        if (!Arrays.equals(criteria, canonicalCriteria(criteria))) {
+        if (criteria != null && !Arrays.equals(criteria, canonicalCriteria(criteria))) {
             throw new IllegalArgumentException("Noncanonical contract criteria");
         }
     }
@@ -135,6 +142,10 @@ public interface AgentWorkContract extends Model {
     String getExpectedRef();
     AgentWorkContract setExpectedRef(String expectedRef);
 
+    /// Optional proof overrides keyed by `ChildRef.getDefinitionKey().getId()`, or by the
+    /// parent's own definition ID when it has no children. A null or empty array applies
+    /// the default proof kinds (`note`, `pr`) to every key. Otherwise only listed keys
+    /// override the defaults. The server validates each key against the pinned definition revision.
     String[] getCriteria();
     AgentWorkContract setCriteria(String[] criteria);
 }

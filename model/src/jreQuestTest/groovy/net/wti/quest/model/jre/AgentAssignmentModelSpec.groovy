@@ -21,6 +21,7 @@ class AgentAssignmentModelSpec extends Specification {
     private static final SEAT = 'seat.a'
     private static final ATTEMPT = 'try.1'
     private static final KIND = 'qassign'
+    private static final REVISION = '0123abcd' * 5
     private final models = new ModelServiceJre()
     private final source = models.newKey(BOARD, QuestDefinition.MODEL_QUEST_DEFINITION, 'sample')
     @TempDir Path home
@@ -108,8 +109,23 @@ class AgentAssignmentModelSpec extends Specification {
         'attemptId'           | { m, r -> 'other' }
         'status'              | { m, r -> null }
         'lastActivityAt'      | { m, r -> null }
-        'contractRev'         | { m, r -> 0 }
         'contractRev'         | { m, r -> -1 }
+    }
+
+    def 'definition pins reject a value that is not a full lowercase commit ID'() {
+        given:
+        models.register(AgentAssignment)
+        def row = assignment()
+        row.definitionRevision = invalid
+
+        when:
+        AgentAssignment.requireIdentity(row, OWNER, source, SEAT, ATTEMPT)
+
+        then:
+        thrown(IllegalArgumentException)
+
+        where:
+        invalid << ['', 'a' * 39, 'a' * 41, 'A' * 40, 'g' * 40, ' ' + 'a' * 39, 'refs/heads/main']
     }
 
     def 'an attempt without a contract accepts an absent revision'() {
@@ -125,7 +141,7 @@ class AgentAssignmentModelSpec extends Specification {
         row.contractRev == null
     }
 
-    def 'the numeric codec collapses an absent revision to zero and validation fails closed'() {
+    def 'absent and zero revisions share the same valid unpinned encoding'() {
         given:
         def store = new FileModelTransactionStore(home)
         models.attachTransactionStore(store)
@@ -140,23 +156,19 @@ class AgentAssignmentModelSpec extends Specification {
 
         when:
         def decoded = models.decodeSnapshotImage(manifest, row.key, absent) as AgentAssignment
+        AgentAssignment.requireIdentity(decoded, OWNER, source, SEAT, ATTEMPT)
 
         then:
         Arrays.equals(absent, zero)
         decoded.contractRev == 0
-
-        when:
-        AgentAssignment.requireIdentity(decoded, OWNER, source, SEAT, ATTEMPT)
-
-        then:
-        thrown(IllegalArgumentException)
+        decoded.definitionRevision == null
 
         cleanup:
         scope?.remove()
         store?.close()
     }
 
-    def 'activity updates preserve contract revision #pinned without writing the definition'() {
+    def 'activity updates preserve contract and definition pins without writing the definition'() {
         given:
         def store = new FileModelTransactionStore(home)
         models.attachTransactionStore(store)
@@ -166,7 +178,10 @@ class AgentAssignmentModelSpec extends Specification {
         module.manifests.each { models.registerManifest(it) }
         def manifest = module.getManifest(KIND)
         def row = assignment()
-        row.contractRev = pinned
+        if (pinned != null) {
+            row.contractRev = pinned
+        }
+        row.definitionRevision = revision
         AgentAssignment.requireIdentity(row, OWNER, source, SEAT, ATTEMPT)
         def key = models.transactionKey(row.key)
         def definition = models.transactionKey(source)
@@ -182,6 +197,10 @@ class AgentAssignmentModelSpec extends Specification {
         def create = new ModelTransaction('test', module.uuid, SEAT, 'create', [initial])
         store.commitIfUnchanged(create, [new ModelReadCondition(key, store.read(key))])
         def before = store.read(key)
+        row = models.decodeSnapshotImage(manifest, row.key, before.value()) as AgentAssignment
+        AgentAssignment.requireIdentity(row, OWNER, source, SEAT, ATTEMPT)
+        assert row.contractRev == expected
+        assert row.definitionRevision == revision
         def conditions = [new ModelReadCondition(key, before), new ModelReadCondition(definition, snapshot)]
 
         when:
@@ -199,10 +218,11 @@ class AgentAssignmentModelSpec extends Specification {
         then:
         manifest.modelType == AgentAssignment
         manifest.propertyNames.toList() == ['sourceDefinitionKey', 'seatId', 'attemptId', 'status',
-                                            'lastActivityAt', 'evidenceRef', 'replyState', 'contractRev']
+                                            'lastActivityAt', 'evidenceRef', 'replyState', 'contractRev', 'definitionRevision']
         manifest.getMethodData('sourceDefinitionKey').type == ModelKey
         manifest.getMethodData('lastActivityAt').type == Long
         manifest.getMethodData('contractRev').type == Integer
+        manifest.getMethodData('definitionRevision').type == String
         receipt.transaction().mutations().size() == 1
         conditions.size() == 2
         after.revision() == receipt.revision()
@@ -210,7 +230,8 @@ class AgentAssignmentModelSpec extends Specification {
         saved.lastActivityAt == 1700000005000L
         saved.evidenceRef == 'sample-result'
         saved.replyState == 'pending'
-        saved.contractRev == pinned
+        saved.contractRev == expected
+        saved.definitionRevision == revision
         store.read(definition).revision() == snapshot.revision()
         Arrays.equals(store.read(definition).value(), original)
 
@@ -232,7 +253,12 @@ class AgentAssignmentModelSpec extends Specification {
         store?.close()
 
         where:
-        pinned << [1, 7]
+        pinned | revision | expected
+        null   | null     | 0
+        0      | null     | 0
+        0      | REVISION | 0
+        1      | null     | 1
+        7      | REVISION | 7
     }
 
     def 'the store accepts 64 matched assignment writes and rejects a 65th mutation or read condition'() {
