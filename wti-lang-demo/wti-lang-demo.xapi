@@ -1,0 +1,36 @@
+<xapi-schema
+    modules = [
+        <main />,
+    ]
+
+    platforms = [
+        <main
+            modules = [
+                <main
+                    requires = {
+                        @transitive
+                        project : {
+                            ":components" : [ ui, wtiLegacy ],
+                            ":gdx-themes-raeleus-sgx" : main,
+                        },
+                        @transitive
+                        external : "com.badlogicgames.gdx:gdx:$gdxVersion",
+                        @transitive("test")
+                        external : [
+                            ( libs.spock ),
+                            ( libs.gdx.backend.headless ),
+                        ],
+                    }
+                /main>,
+            ]
+        /main>,
+        <jre replace=main
+            requires = {
+                external : [
+                    "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop",
+                    "com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion",
+                ],
+            }
+        /jre>
+    ]
+/xapi-schema>
