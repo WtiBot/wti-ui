@@ -26,6 +26,7 @@ final class ChecklistPlan {
 
     // Definition ids are unique across the validated tree, including generated descendants.
     final Set<String> imported = new HashSet<>();
+    private boolean restrictedImports;
 
     ChecklistPlan(final ModelService models, final ModelKey day, final int dayNum) {
         this.models = models;
@@ -33,12 +34,14 @@ final class ChecklistPlan {
         this.dayNum = dayNum;
     }
 
+    boolean hasRestrictedImports() {
+        return restrictedImports;
+    }
+
     /// Only after checking progress lineage can we discard read addresses. Both the intent
     /// service and completion planner match targets against item.key, not the rendered row.
     void restrictImportedProgress() {
-        if (imported.isEmpty()) {
-            return;
-        }
+        restrictedImports = true;
         final boolean started = items.get(0).live != null;
         for (int i = 0; i < items.size(); i++) {
             final ChecklistPlanItem item = items.get(i);
@@ -75,8 +78,8 @@ final class ChecklistPlan {
 
     /// Keep the advertised start action and the independent service guard in agreement.
     String startFailure() {
-        if (!imported.isEmpty()) {
-            return "Imported checklist membership cannot be started";
+        if (restrictedImports) {
+            return "Cannot start mixed or ambiguous imported membership";
         }
         if (day == null) {
             return "Explicit owner/day required";

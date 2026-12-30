@@ -102,7 +102,7 @@ class ChecklistProjectionServiceSpec extends Specification {
         thrown(UnsupportedOperationException)
     }
 
-    def 'ordinary #scope browse of imported stable nested definitions does not offer mutations'() {
+    def 'ordinary #scope browse of stable nested definitions loads without writing'() {
         given:
         def ids = ['travel', 'luggage', 'toiletries', 'toothbrush']
         def memberIds = ['pack', 'wash-bag', 'brush']
@@ -130,23 +130,113 @@ class ChecklistProjectionServiceSpec extends Specification {
         rows*.definitionKey == keys
         rows*.title == ids
         rows*.nestingLevel == [0, 0, 1, 2]
-        !answer.value.canStart()
-        rows.every { it.liveKey == null && it.memberId == null && !it.canComplete() && !it.canUncheck() }
-        rows.every { !it.started }
+        answer.value.canStart() == withDay
+        rows*.liveKey == (withDay ? progressKeys : [null, null, null, null])
+        rows*.memberId == (withDay ? [null, 'pack', 'pack/wash-bag', 'pack/wash-bag/brush'] : [null, null, null, null])
+        rows.every { !it.started && !it.canComplete() && !it.canUncheck() }
         models.loads == (withDay ? keys + progressKeys : keys)
-        models.writes.empty
-
-        when:
-        def start = result { service.start(day, defs[0].key, it) }
-
-        then:
-        start.error instanceof UnsupportedOperationException
         models.writes.empty
 
         where:
         scope      | withDay
         'no owner' | false
         'owner/day' | true
+    }
+
+    def 'stable imported membership supports #action, nested ticking and reload without editing definitions'() {
+        given:
+        def section = definition(models, 'section', ['first', 'second'])
+        section.children[0].key = models.newKey('', 'qchild', 'check-a')
+        section.children[1].key = models.newKey('', 'qchild', 'check-b')
+        section.children[1].quantity = 1
+        models.put(section)
+        def list = definition(models, 'inspection', ['section'])
+        list.children[0].key = models.newKey('', 'qchild', 'group')
+        models.put(list)
+        def paths = ['group', 'group/check-a', 'group/check-b']
+        def intents = new ChecklistIntentService(models)
+
+        when:
+        def initial = result { service.load(day, list.key, it) }.value
+
+        then:
+        initial.canStart()
+        initial.children*.memberId == paths
+        models.writes.empty
+
+        when:
+        def ready = explicitStart ? result { service.start(day, list.key, it) }.value : initial
+        def leaf = models.keyFromString(ready.children[1].liveKey)
+
+        then:
+        ready.children*.memberId == paths
+        ready.children[1].canComplete() == explicitStart
+        models.writes*.key*.kind == (explicitStart ? ['lv', 'lv', 'lv', 'lv'] : [])
+        models.keyToString(leaf.parent.parent.parent) == models.keyToString(day.key)
+
+        when:
+        def saved = result { intents.complete(day, list.key, leaf, { true }, it) }
+        def reopened = result { service.load(day, list.key, it) }.value
+
+        then:
+        !saved.error
+        reopened.children*.liveKey == initial.children*.liveKey
+        reopened.children*.memberId == paths
+        reopened.children*.complete == [false, true, false]
+        !reopened.root.complete && !reopened.children.first().canComplete()
+        reopened.children.last().canComplete()
+        models.writes*.key*.kind == ['lv', 'lv', 'lv', 'lv', 'dn', 'lv']
+        models.writes*.key*.id == ['inspection', 'section', 'first', 'second', 'first', 'first']
+        models.records[models.keyToString(section.key)].children().iterator().collect { it.key.id } == ['check-a', 'check-b']
+        models.records[models.keyToString(list.key)].children[0].definitionKey.id == 'section'
+
+        when: 'the next day reads the same definitions without inheriting progress'
+        def tomorrow = models.create(ModelDay)
+        tomorrow.dayNum = 43
+        tomorrow.key = models.newKey('child-a', ModelDay.MODEL_DAY, '43').setKeyType(ModelKey.KEY_TYPE_LONG)
+        models.writes.clear()
+        def next = result { service.load(tomorrow, list.key, it) }.value
+
+        then:
+        next.canStart()
+        next.children.every { !it.started && !it.complete }
+        next.children*.memberId == paths
+        models.writes.empty
+
+        where:
+        action           | explicitStart
+        'explicit Start' | true
+        'first tick'     | false
+    }
+
+    def 'stable imported membership still refuses #problem before writing progress'() {
+        given:
+        def section = definition(models, 'section', ['first'])
+        section.children[0].key = models.newKey('', 'qchild', 'check-a')
+        models.put(section)
+        def list = definition(models, 'inspection', ['section'])
+        list.children[0].key = models.newKey('', 'qchild', 'group')
+        models.put(list)
+        def leaf = models.records[models.keyToString(section.children[0].definitionKey)]
+        if (problem == 'restricted leaf') {
+            restrict(models, leaf, 'users-empty')
+        }
+        if (problem == 'inactive leaf') {
+            leaf.active = false
+        }
+        if (problem == 'mismatched day') {
+            day.dayNum = 43
+        }
+
+        when:
+        def answer = result { service.start(problem == 'no owner/day' ? null : day, list.key, it) }
+
+        then:
+        answer.error
+        models.writes.empty
+
+        where:
+        problem << ['no owner/day', 'mismatched day', 'restricted leaf', 'inactive leaf']
     }
 
     def 'mixed reads retain a generated completion and isolate the imported branch'() {
@@ -204,7 +294,7 @@ class ChecklistProjectionServiceSpec extends Specification {
         models.writes.empty
     }
 
-    def 'an existing imported occurrence is readable but cannot become a completion target'() {
+    def 'an imported occurrence with an unverified ancestor is readable but cannot become a completion target'() {
         given:
         def started = result { service.start(day, root.key, it) }.value
         def water = definition(models, 'water', ['imported-child'])
