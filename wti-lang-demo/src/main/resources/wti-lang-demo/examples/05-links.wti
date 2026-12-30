@@ -1,0 +1,9 @@
+++Links++
+
+See a labeled internal link: [demo guide](guide-intro) in prose.
+
+See a shorthand internal link: [guide-index] where label and target match.
+
+See an external link: https://example.org/wti-docs in prose.
+
+Clicking any link emits linkOpened to the host listener; WtiDocPage never navigates itself.

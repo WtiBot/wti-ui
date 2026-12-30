@@ -1,0 +1,6 @@
+++Malformed syntax++
+
+This example intentionally triggers a ParseException in legacy Wti.jjt.
+A stray closing brace with nothing open follows:
+}
+WtiDocPage must show the failure note and this raw text verbatim.
