@@ -517,6 +517,7 @@ final class ChecklistNoteRow extends Table {
 
     /** Ends and detaches any open note panel on a row that is no longer attached to the tree. */
     void closeDetached() {
+        if (currentComposer != null) currentComposer.keepDetachedText();
         if (editorShown || menuShown || currentComposer != null) {
             close();
         }
@@ -653,6 +654,15 @@ final class ChecklistNoteRow extends Table {
                 detail.add(reload).growX().minWidth(0).minHeight(48).row();
                 detail.add(exit).growX().minWidth(0).minHeight(48).row();
             }
+            if (!durableDrafts()) {
+                final ChecklistTreeView.NoteDraft kept = NoteEditResume.takeComposer(notes, root, member);
+                if (kept != null) {
+                    body.setText(kept.text);
+                    attemptId = kept.attemptId;
+                    attemptText = kept.attemptText;
+                    if (chrome != null) chrome.showForm(true);
+                }
+            }
             body.addListener(new ChangeListener(){
                 @Override public void changed(ChangeEvent event,Actor actor){autosaveDraft();controls();}
             });
@@ -686,6 +696,14 @@ final class ChecklistNoteRow extends Table {
             final boolean moved = focus != null && !focus.isDescendantOf(active.noteSlot.getTable());
             active.cancel();
             if (moved) stage.setKeyboardFocus(focus);
+        }
+
+        private void keepDetachedText() {
+            if (active != null) active.keepChangedEdit();
+            if (!body.getText().isEmpty() && !durableDrafts()) {
+                NoteEditResume.keepComposer(notes, root, member,
+                        new ChecklistTreeView.NoteDraft(null, body.getText(), attemptId, attemptText, null));
+            }
         }
 
         private void disposeActiveEditor() {
@@ -1270,14 +1288,15 @@ final class ChecklistNoteRow extends Table {
             /// Esc closes the edit but keeps changed text for this session (R022). Cancel discards.
             void escapeEdit(){
                 if(loading||!isLive())return;
-                if(editor!=null&&!delete&&!retryOnly&&!conflict&&!item.text.equals(editor.text())){
-                    final String text=editor.text();
-                    final int cursor=editor.cursorPosition();
-                    closeEdit();
-                    NoteEditResume.keep(notes,root,member,item.id,item.revision,text,cursor);
-                    return;
-                }
-                cancel();
+                if (!retryOnly && !conflict && keepChangedEdit()) closeEdit();
+                else cancel();
+            }
+            private boolean keepChangedEdit() {
+                if (editor == null || delete) return false;
+                final String text = editor.text();
+                if (item.text.equals(text)) return false;
+                NoteEditResume.keep(notes, root, member, item.id, item.revision, text, editor.cursorPosition());
+                return true;
             }
             void cancel(){
                 if(loading||!isLive())return;

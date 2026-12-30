@@ -25,6 +25,11 @@ import java.util.List;
  * enabled controls; Enter/Space activates a button once on release. Modal windows own traversal
  * while open. No domain action runs on focus, traversal or pointer-down. */
 public final class KeyboardFocusScope implements Disposable {
+    /// Capture listeners that gate synthetic keyboard clicks on a control or its descendants.
+    public interface ActivationGuard extends EventListener {
+        boolean allowsActivation();
+    }
+
     private final Stage stage;
     private final FocusStyles styles = new FocusStyles();
     private final IntSet heldKeys = new IntSet(3);
@@ -49,7 +54,7 @@ public final class KeyboardFocusScope implements Disposable {
                         && ((SelectBox<?>) focus).getList().isTouchable()) return false; // Native popup commits with Enter/Escape.
                 if ((focus instanceof Button || focus instanceof SelectBox)
                         && enabled(focus) && inside(focus, activeRoot())) {
-                    if (fresh && armed == null) { armed = focus; armedKey = key; }
+                    if (fresh && armed == null && allowed(focus)) { armed = focus; armedKey = key; }
                     event.stop(); return true;
                 }
             }
@@ -114,7 +119,18 @@ public final class KeyboardFocusScope implements Disposable {
     }
 
     private boolean valid(final Actor target) {
-        return !disposed && stage.getKeyboardFocus() == target && enabled(target) && inside(target, activeRoot());
+        return !disposed && stage.getKeyboardFocus() == target && enabled(target)
+                && inside(target, activeRoot()) && allowed(target);
+    }
+
+    // ButtonActivation invokes button listeners directly, bypassing ordinary ancestor capture.
+    private static boolean allowed(final Actor target) {
+        for (Actor actor = target; actor != null; actor = actor.getParent()) {
+            for (EventListener listener : actor.getCaptureListeners()) {
+                if (listener instanceof ActivationGuard && !((ActivationGuard) listener).allowsActivation()) return false;
+            }
+        }
+        return true;
     }
 
     private Group activeRoot() {

@@ -220,7 +220,7 @@ final class ChecklistRowActions {
 
     /// Keep the guard on a retired actor but drop its references to the live view.
     /// The standard keyboard activation also sends its synthetic clicks to ClickListeners.
-    private static final class Binding extends ClickListener {
+    private static final class Binding extends ClickListener implements KeyboardFocusScope.ActivationGuard {
         private final Actor actor;
         private Group parent;
         private BooleanSupplier current;
@@ -253,10 +253,12 @@ final class ChecklistRowActions {
             }
         }
 
+        @Override public boolean allowsActivation() {
+            return current != null && actor.getStage() != null && actor.getParent() == parent && current.getAsBoolean();
+        }
+
         @Override public boolean handle(final Event event) {
-            if ((event instanceof InputEvent || event instanceof ChangeListener.ChangeEvent)
-                    && (current == null || actor.getStage() == null || actor.getParent() != parent
-                    || !current.getAsBoolean())) {
+            if ((event instanceof InputEvent || event instanceof ChangeListener.ChangeEvent) && !allowsActivation()) {
                 event.cancel();
             }
             return false;

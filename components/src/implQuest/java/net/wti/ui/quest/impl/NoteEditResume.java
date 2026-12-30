@@ -1,6 +1,8 @@
 package net.wti.ui.quest.impl;
 
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -12,6 +14,22 @@ import java.util.WeakHashMap;
 /// note that changed since, or another board or profile, never receives someone else's text.
 final class NoteEditResume {
     private static final Map<ChecklistTreeView.Notes, Map<String, NoteEditResume>> BY_HOST = new WeakHashMap<>();
+
+    // An unsent addition has no note id or revision. Keep its operation with its text
+    // so a reload can reconcile an append whose receipt arrived after detachment.
+    private static final Map<ChecklistTreeView.Notes, Map<List<String>, ChecklistTreeView.NoteDraft>> COMPOSERS =
+            new WeakHashMap<>();
+
+    static synchronized void keepComposer(ChecklistTreeView.Notes notes, String root, String member,
+                                          ChecklistTreeView.NoteDraft draft) {
+        COMPOSERS.computeIfAbsent(notes, ignored -> new HashMap<>()).put(Arrays.asList(root, member), draft);
+    }
+
+    static synchronized ChecklistTreeView.NoteDraft takeComposer(ChecklistTreeView.Notes notes,
+                                                                 String root, String member) {
+        final Map<List<String>, ChecklistTreeView.NoteDraft> drafts = COMPOSERS.get(notes);
+        return drafts == null ? null : drafts.remove(Arrays.asList(root, member));
+    }
 
     final String text;
     final int cursor;

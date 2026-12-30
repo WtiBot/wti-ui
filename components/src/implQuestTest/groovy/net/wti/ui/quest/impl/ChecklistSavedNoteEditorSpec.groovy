@@ -566,6 +566,110 @@ class ChecklistSavedNoteEditorSpec extends Specification {
         action << ['tree detach', 'retained reorder']
     }
 
+    def 'detaching a dirty editor on #removal keeps only a recoverable edit (deleting #deleting)'() {
+        given:
+        def notes = Mock(FactoryNotes)
+        mountBoard(notes)
+        def item = new ChecklistTreeView.NoteItem('n1', 1L, 'Original')
+        List<FakeRichEditor> opened = []
+        notes.load('trip', 'member-a', _) >> { String r, String m, Consumer done ->
+            done.accept(new ChecklistTreeView.NoteResult(1L, [item], null))
+        }
+        notes.createSavedNoteEditor('trip', 'member-a', item, _, _, skin, _) >> { args ->
+            def editor = new FakeRichEditor(skin, args[3], args[4], args[6])
+            opened << editor
+            editor
+        }
+        click('open:task:a')
+        click('quest-saved-note:n1')
+        opened.first().edit('Draft\nsecond line', 3)
+        if (deleting) {
+            stage.keyDown(Input.Keys.F8)
+            stage.keyUp(Input.Keys.F8)
+            assert stage.keyboardFocus.text.toString() == 'Delete note'
+        }
+
+        when:
+        if (removal == 'goal') view.setGoalOrder([])
+        else view.remove()
+        drainUi()
+
+        then:
+        opened.first().disposeCount == 1
+        opened.first().detachedBeforeDispose
+        !find('fake-rich-editor-root')
+        0 * notes.switchBlocked()
+        0 * notes.change(*_)
+
+        when:
+        if (removal == 'goal') {
+            view.remove()
+            mountBoard(notes)
+        } else stage.addActor(view)
+        click('open:task:a')
+        click('quest-saved-note:n1')
+        drainUi()
+
+        then:
+        opened.size() == 2
+        opened.last().initialText == (deleting ? item.text : 'Draft\nsecond line')
+        opened.last().initialCursor == (deleting ? item.text.length() : 3)
+        opened.first().disposeCount == 1
+        0 * notes.change(*_)
+
+        where:
+        removal | deleting
+        'tree'  | false
+        'goal'  | false
+        'tree'  | true
+    }
+
+    def 'a detached composer restores unsent text only for its member until explicitly discarded'() {
+        given:
+        def notes = Mock(ChecklistTreeView.Notes)
+        notes.load('trip', _, _) >> { String r, String m, Consumer done ->
+            done.accept(new ChecklistTreeView.NoteResult(1L, [], null))
+        }
+        mountBoard(notes)
+        click('open:task:a')
+        click('note-pane-add')
+        def draft = '  First line\nsecond line  '
+        find('quest-note-text').text = draft
+
+        when:
+        view.remove()
+        drainUi()
+        stage.addActor(view)
+        click('open:task:b')
+        click('note-pane-add')
+
+        then:
+        find('quest-note-text').text.empty
+        0 * notes.switchBlocked()
+        0 * notes.storeDraft(*_)
+        0 * notes.append(*_)
+
+        when:
+        click('open:task:a')
+
+        then:
+        find('quest-note-text').text == draft
+
+        when:
+        stage.keyboardFocus = find('quest-note-text')
+        stage.keyDown(Input.Keys.ESCAPE)
+        stage.keyUp(Input.Keys.ESCAPE)
+        view.remove()
+        drainUi()
+        stage.addActor(view)
+        click('open:task:a')
+        click('note-pane-add')
+
+        then:
+        find('quest-note-text').text.empty
+        0 * notes.append(*_)
+    }
+
     def 'an editor that declines the slot cannot control the built-in draft (null actor #nullActor)'() {
         given:
         def notes = Mock(FactoryNotes)

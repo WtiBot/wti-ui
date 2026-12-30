@@ -610,6 +610,50 @@ class ChecklistRowActionSpec extends Specification {
         stage?.dispose()
     }
 
+    def 'a nested action button rejects keyboard clicks while pending and accepts them when ready'() {
+        given:
+        def stage = newStage()
+        def scope = new KeyboardFocusScope(stage)
+        def view = new ChecklistTreeView(skin, { intents << it })
+        stage.addActor(view)
+        view.setSize(480, 400)
+        def button = new TextButton('Run', skin)
+        def clicks = []
+        button.addListener(new ClickListener() {
+            @Override void clicked(InputEvent event, float x, float y) { clicks << event.target }
+        })
+        view.setRowActionFactory({ entry, style ->
+            def container = new Table(style)
+            container.add(button)
+            container
+        } as ChecklistTreeView.RowActionFactory)
+        view.setGoal('g', new ChecklistSnapshot(entry('g', 'g-live', 'Goal'), [], true))
+        view.validate()
+
+        when:
+        view.setPending('g', true)
+        stage.keyboardFocus = button
+        stage.keyDown(Input.Keys.ENTER)
+        stage.keyUp(Input.Keys.ENTER)
+
+        then:
+        clicks.empty
+        !button.checked
+
+        when:
+        view.setPending('g', false)
+        stage.keyDown(Input.Keys.ENTER)
+        stage.keyUp(Input.Keys.ENTER)
+
+        then:
+        clicks == [button]
+        button.checked
+
+        cleanup:
+        scope?.dispose()
+        stage?.dispose()
+    }
+
     def 'Enter held from either side of a blocked interval cannot activate until pressed again'() {
         given:
         def stage = newStage()
