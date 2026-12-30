@@ -108,9 +108,55 @@ class AgentAssignmentModelSpec extends Specification {
         'attemptId'           | { m, r -> 'other' }
         'status'              | { m, r -> null }
         'lastActivityAt'      | { m, r -> null }
+        'contractRev'         | { m, r -> 0 }
+        'contractRev'         | { m, r -> -1 }
     }
 
-    def 'imported assignment policy supports conditional activity updates without writing the definition'() {
+    def 'an attempt without a contract accepts an absent revision'() {
+        given:
+        models.register(AgentAssignment)
+        def row = assignment()
+
+        when:
+        AgentAssignment.requireIdentity(row, OWNER, source, SEAT, ATTEMPT)
+
+        then:
+        noExceptionThrown()
+        row.contractRev == null
+    }
+
+    def 'the numeric codec collapses an absent revision to zero and validation fails closed'() {
+        given:
+        def store = new FileModelTransactionStore(home)
+        models.attachTransactionStore(store)
+        def module = QuestModelModule.create(models)
+        ModelSerializerDefault.serialize(module)
+        def scope = ModelServiceJre.registerModule(module)
+        def manifest = module.getManifest(KIND)
+        def row = assignment()
+        def absent = models.encodeTransactionImage(manifest, row)
+        row.contractRev = 0
+        def zero = models.encodeTransactionImage(manifest, row)
+
+        when:
+        def decoded = models.decodeSnapshotImage(manifest, row.key, absent) as AgentAssignment
+
+        then:
+        Arrays.equals(absent, zero)
+        decoded.contractRev == 0
+
+        when:
+        AgentAssignment.requireIdentity(decoded, OWNER, source, SEAT, ATTEMPT)
+
+        then:
+        thrown(IllegalArgumentException)
+
+        cleanup:
+        scope?.remove()
+        store?.close()
+    }
+
+    def 'activity updates preserve contract revision #pinned without writing the definition'() {
         given:
         def store = new FileModelTransactionStore(home)
         models.attachTransactionStore(store)
@@ -120,6 +166,7 @@ class AgentAssignmentModelSpec extends Specification {
         module.manifests.each { models.registerManifest(it) }
         def manifest = module.getManifest(KIND)
         def row = assignment()
+        row.contractRev = pinned
         AgentAssignment.requireIdentity(row, OWNER, source, SEAT, ATTEMPT)
         def key = models.transactionKey(row.key)
         def definition = models.transactionKey(source)
@@ -152,9 +199,10 @@ class AgentAssignmentModelSpec extends Specification {
         then:
         manifest.modelType == AgentAssignment
         manifest.propertyNames.toList() == ['sourceDefinitionKey', 'seatId', 'attemptId', 'status',
-                                            'lastActivityAt', 'evidenceRef', 'replyState']
+                                            'lastActivityAt', 'evidenceRef', 'replyState', 'contractRev']
         manifest.getMethodData('sourceDefinitionKey').type == ModelKey
         manifest.getMethodData('lastActivityAt').type == Long
+        manifest.getMethodData('contractRev').type == Integer
         receipt.transaction().mutations().size() == 1
         conditions.size() == 2
         after.revision() == receipt.revision()
@@ -162,6 +210,7 @@ class AgentAssignmentModelSpec extends Specification {
         saved.lastActivityAt == 1700000005000L
         saved.evidenceRef == 'sample-result'
         saved.replyState == 'pending'
+        saved.contractRev == pinned
         store.read(definition).revision() == snapshot.revision()
         Arrays.equals(store.read(definition).value(), original)
 
@@ -181,6 +230,9 @@ class AgentAssignmentModelSpec extends Specification {
         cleanup:
         scope?.remove()
         store?.close()
+
+        where:
+        pinned << [1, 7]
     }
 
     def 'the store accepts 64 matched assignment writes and rejects a 65th mutation or read condition'() {

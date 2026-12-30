@@ -9,14 +9,18 @@ import xapi.model.api.ModelKey;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /// Expected outcome and proof requirements for one owner's use of a quest definition.
+/// The contract and its verification proofs apply to a fully qualified Git branch reference
+/// such as `refs/heads/main`, never a tag, pull-request number, or bare commit SHA.
 /// The definition and its access requirements remain independent of this contract.
 @IsModel(
         modelType = AgentWorkContract.MODEL_AGENT_WORK_CONTRACT,
@@ -45,13 +49,24 @@ public interface AgentWorkContract extends Model {
         return KeyBuilder.build(owner, MODEL_AGENT_WORK_CONTRACT).withType(ModelKey.KEY_TYPE_STRING).buildKey(id);
     }
 
-    /// Parse criterionId:proofKind,proofKind into an immutable snapshot in declared order.
+    /// Encode the validated criteria in canonical order without changing the input.
+    static String[] canonicalCriteria(final String[] criteria) {
+        final Map<String, List<String>> parsed = parseCriteria(criteria);
+        final String[] canonical = new String[parsed.size()];
+        int index = 0;
+        for (final Map.Entry<String, List<String>> entry : parsed.entrySet()) {
+            canonical[index++] = entry.getKey() + ":" + String.join(",", entry.getValue());
+        }
+        return canonical;
+    }
+
+    /// Sort criterion IDs and distinct proof kinds lexicographically in an immutable snapshot.
     static Map<String, List<String>> parseCriteria(final String[] criteria) {
         if (criteria == null || criteria.length == 0 || criteria.length > 128) {
             throw new IllegalArgumentException("Invalid criterion count");
         }
         final Pattern name = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}");
-        final Map<String, List<String>> result = new LinkedHashMap<>();
+        final Map<String, List<String>> result = new TreeMap<>();
         for (final String entry : criteria) {
             final int colon = entry == null ? -1 : entry.indexOf(':');
             if (colon <= 0 || colon != entry.lastIndexOf(':') || entry.length() > 128 + 16 * (1 + 128)) {
@@ -65,14 +80,14 @@ public interface AgentWorkContract extends Model {
             if (kinds.length > 16) {
                 throw new IllegalArgumentException("Too many proof kinds");
             }
-            final List<String> proofs = new ArrayList<>(kinds.length);
+            final TreeSet<String> proofs = new TreeSet<>();
             for (final String kind : kinds) {
-                if (!name.matcher(kind).matches() || proofs.contains(kind)) {
-                    throw new IllegalArgumentException("Invalid or duplicate proof kind");
+                if (!name.matcher(kind).matches()) {
+                    throw new IllegalArgumentException("Invalid proof kind");
                 }
                 proofs.add(kind);
             }
-            result.put(id, Collections.unmodifiableList(proofs));
+            result.put(id, Collections.unmodifiableList(new ArrayList<>(proofs)));
         }
         return Collections.unmodifiableMap(result);
     }
@@ -103,7 +118,10 @@ public interface AgentWorkContract extends Model {
                 || row.getOutcomeRev() == null || row.getOutcomeRev() < 1 || !validRef(row.getExpectedRef())) {
             throw new IllegalArgumentException("Invalid work contract");
         }
-        parseCriteria(row.getCriteria());
+        final String[] criteria = row.getCriteria();
+        if (!Arrays.equals(criteria, canonicalCriteria(criteria))) {
+            throw new IllegalArgumentException("Noncanonical contract criteria");
+        }
     }
 
     ModelKey getSourceDefinitionKey();
@@ -112,6 +130,8 @@ public interface AgentWorkContract extends Model {
     Integer getOutcomeRev();
     AgentWorkContract setOutcomeRev(Integer outcomeRev);
 
+    /// Fully qualified Git branch reference (for example, `refs/heads/main`) that this work
+    /// contract and its verification proofs apply to. Never a tag, pull-request number, or bare commit SHA.
     String getExpectedRef();
     AgentWorkContract setExpectedRef(String expectedRef);
 

@@ -19,7 +19,7 @@ class AgentWorkContractModelSpec extends Specification {
     private static final OWNER = 'sample/profile'
     private static final BOARD = 'sample/board + 水'
     private static final REF = 'refs/heads/topic/check-1.2'
-    private static final CRITERIA = ['tests:report,log', 'build:log'] as String[]
+    private static final CRITERIA = ['build:log', 'tests:log,report'] as String[]
     private final models = new ModelServiceJre()
     private final source = models.newKey(BOARD, QuestDefinition.MODEL_QUEST_DEFINITION, 'sample')
     @TempDir Path home
@@ -209,13 +209,48 @@ class AgentWorkContractModelSpec extends Specification {
                 'refs/heads/.hidden', 'refs/heads/a b', 'refs/heads/' + 'a' * 245]
     }
 
-    def 'criteria preserve insertion order and cannot be modified through either collection'() {
+    def 'only canonical criteria are valid in a stored contract (#reason)'() {
         given:
-        def parsed = AgentWorkContract.parseCriteria(CRITERIA)
+        models.register(AgentWorkContract)
+        def row = contract()
+        row.criteria = entries as String[]
 
-        expect:
-        parsed.keySet().toList() == ['tests', 'build']
-        parsed.tests == ['report', 'log']
+        when:
+        AgentWorkContract.requireIdentity(row, OWNER, source)
+
+        then:
+        thrown(IllegalArgumentException)
+        row.criteria.toList() == entries
+
+        when:
+        row.criteria = AgentWorkContract.canonicalCriteria(row.criteria)
+        AgentWorkContract.requireIdentity(row, OWNER, source)
+
+        then:
+        row.criteria.toList() == CRITERIA.toList()
+
+        where:
+        reason             | entries
+        'criterion order'  | ['tests:log,report', 'build:log']
+        'proof order'      | ['build:log', 'tests:report,log']
+        'duplicate proof'  | ['build:log', 'tests:log,log,report']
+    }
+
+    def 'both representations sort IDs and distinct proof kinds without changing the input'() {
+        given:
+        def entries = ['tests:report,log,report', 'build:log', 'Build:z,A,z,a'] as String[]
+
+        when:
+        def parsed = AgentWorkContract.parseCriteria(entries)
+        def canonical = AgentWorkContract.canonicalCriteria(entries)
+
+        then:
+        entries.toList() == ['tests:report,log,report', 'build:log', 'Build:z,A,z,a']
+        canonical.toList() == ['Build:A,a,z', 'build:log', 'tests:log,report']
+        AgentWorkContract.canonicalCriteria(canonical).toList() == canonical.toList()
+        parsed.keySet().toList() == ['Build', 'build', 'tests']
+        parsed['Build'] == ['A', 'a', 'z']
+        parsed.tests == ['log', 'report']
         parsed.build == ['log']
 
         when:
@@ -241,7 +276,7 @@ class AgentWorkContractModelSpec extends Specification {
 
         then:
         parsed.size() == 128
-        parsed.values().every { it == proofs }
+        parsed.values().every { it == proofs.sort(false) }
         AgentWorkContract.parseCriteria(['A.b-c_1:0.X_y-z'] as String[])['A.b-c_1'] == ['0.X_y-z']
         AgentWorkContract.validRef('refs/heads/' + 'a' * 244)
         AgentWorkContract.validRef('refs/heads/_topic/-next.2')
@@ -254,6 +289,12 @@ class AgentWorkContractModelSpec extends Specification {
         then:
         thrown(IllegalArgumentException)
 
+        when:
+        AgentWorkContract.canonicalCriteria(entries as String[])
+
+        then:
+        thrown(IllegalArgumentException)
+
         where:
         reason              | entries
         'missing array'     | null
@@ -261,7 +302,7 @@ class AgentWorkContractModelSpec extends Specification {
         'too many criteria' | (1..129).collect { "id$it:log".toString() }
         'null entry'        | [null]
         'duplicate id'      | ['a:log', 'a:test']
-        'duplicate proof'   | ['a:log,log']
+        'too many repeats'  | ['a:' + (['log'] * 17).join(',')]
         'too many proofs'   | ['a:' + (1..17).join(',')]
         'missing colon'     | ['a']
         'extra colon'       | ['a:b:c']

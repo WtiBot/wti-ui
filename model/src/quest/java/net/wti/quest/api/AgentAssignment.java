@@ -16,7 +16,7 @@ import java.util.Base64;
         modelType = AgentAssignment.MODEL_AGENT_ASSIGNMENT,
         persistence = @Persistent(strategy = PersistenceStrategy.Remote),
         propertyOrder = {"sourceDefinitionKey", "seatId", "attemptId", "status",
-                "lastActivityAt", "evidenceRef", "replyState"}
+                "lastActivityAt", "evidenceRef", "replyState", "contractRev"}
 )
 public interface AgentAssignment extends Model {
 
@@ -57,7 +57,8 @@ public interface AgentAssignment extends Model {
                 || !expected.getId().equals(key.getId())
                 || !expected.getId().equals(newKey(owner, row.getSourceDefinitionKey(),
                         row.getSeatId(), row.getAttemptId()).getId())
-                || row.getStatus() == null || row.getStatus().trim().isEmpty() || row.getLastActivityAt() == null) {
+                || row.getStatus() == null || row.getStatus().trim().isEmpty() || row.getLastActivityAt() == null
+                || (row.getContractRev() != null && row.getContractRev() < 1)) {
             throw new IllegalArgumentException("Invalid assignment identity");
         }
     }
@@ -84,4 +85,9 @@ public interface AgentAssignment extends Model {
 
     String getReplyState();
     AgentAssignment setReplyState(String replyState);
+
+    /// Pinned contract `outcomeRev` captured when the assignment was created, or null if
+    /// unassigned to a contract. Later contract edits do not alter existing attempts.
+    Integer getContractRev();
+    AgentAssignment setContractRev(Integer contractRev);
 }
