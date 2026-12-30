@@ -29,7 +29,7 @@ public final class QuestModelModule {
 
     /// Registers definition, live/history and embedded model closure in a fixed order.
     public static ModelModule create(final ModelServiceJre models) {
-        final ModelModule module = new ModelModule();
+        final ModelModule module = ModelModule.preservingManifestOrder();
         module.setModuleName(NAME);
         add(module, models, ModelList.class);
         add(module, models, ChildRef.class);
