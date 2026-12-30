@@ -1,0 +1,279 @@
+package net.wti.quest.model.jre
+
+import net.wti.quest.api.AgentAssignment
+import net.wti.quest.api.AgentWorkContract
+import net.wti.quest.api.QuestDefinition
+import spock.lang.Specification
+import spock.lang.TempDir
+import xapi.jre.model.FileModelTransactionStore
+import xapi.jre.model.ModelMutation
+import xapi.jre.model.ModelServiceJre
+import xapi.jre.model.ModelTransaction
+import xapi.model.api.Model
+import xapi.model.api.ModelKey
+import xapi.model.tools.ModelSerializerDefault
+
+import java.nio.file.Path
+
+class AgentWorkContractModelSpec extends Specification {
+    private static final OWNER = 'sample/profile'
+    private static final BOARD = 'sample/board + 水'
+    private static final REF = 'refs/heads/topic/check-1.2'
+    private static final CRITERIA = ['tests:report,log', 'build:log'] as String[]
+    private final models = new ModelServiceJre()
+    private final source = models.newKey(BOARD, QuestDefinition.MODEL_QUEST_DEFINITION, 'sample')
+    @TempDir Path home
+
+    private AgentWorkContract contract() {
+        def row = models.create(AgentWorkContract)
+        row.key = AgentWorkContract.newKey(OWNER, source)
+        row.sourceDefinitionKey = source
+        row.outcomeRev = 1
+        row.expectedRef = REF
+        row.criteria = CRITERIA.clone()
+        row
+    }
+
+    def 'module registers the contract immediately after the assignment with stable field types'() {
+        given:
+        def registered = []
+        def service = new ModelServiceJre() {
+            @Override String register(Class<? extends Model> type) {
+                registered.add(type)
+                super.register(type)
+            }
+        }
+
+        when:
+        def module = QuestModelModule.create(service)
+        def manifest = module.getManifest('qcontract')
+
+        then:
+        registered.contains(AgentAssignment)
+        registered.indexOf(AgentWorkContract) == registered.indexOf(AgentAssignment) + 1
+        manifest.modelType == AgentWorkContract
+        manifest.propertyNames.toList() == ['sourceDefinitionKey', 'outcomeRev', 'expectedRef', 'criteria']
+        manifest.propertyNames.collect { manifest.getMethodData(it).type } == [ModelKey, Integer, String, String[]]
+    }
+
+    def 'owner and both definition fields remain distinct in file and transaction keys'() {
+        given:
+        def store = new FileModelTransactionStore(home)
+        models.attachTransactionStore(store)
+        QuestModelModule.create(models)
+        def key = AgentWorkContract.newKey(OWNER, source)
+
+        when:
+        def keys = [
+                key,
+                AgentWorkContract.newKey('other', source),
+                AgentWorkContract.newKey(OWNER, models.newKey('other', 'qdef', 'sample')),
+                AgentWorkContract.newKey(OWNER, models.newKey(BOARD, 'qdef', 'other')),
+                AgentWorkContract.newKey(OWNER, models.newKey('a.b', 'qdef', 'c')),
+                AgentWorkContract.newKey(OWNER, models.newKey('a', 'qdef', 'b.c')),
+                source
+        ].collect { models.transactionKey(it) }
+
+        then:
+        key.parent == null
+        key.keyType == ModelKey.KEY_TYPE_STRING
+        keys.first().relativePath() == "$OWNER/qcontract/${key.id}"
+        keys*.relativePath().toSet().size() == keys.size()
+        keys*.canonicalKey().toSet().size() == keys.size()
+        AgentWorkContract.newKey(OWNER, models.newKey('a.b', 'qdef', 'c')).id == 'c1.YS5i.Yw'
+        AgentWorkContract.newKey(OWNER, models.newKey('abc', 'qdef', '水' * 58)).id.size() == 240
+
+        cleanup:
+        store?.close()
+    }
+
+    def 'a committed contract reloads through the exported module in a fresh store'() {
+        given:
+        def store = new FileModelTransactionStore(home)
+        models.attachTransactionStore(store)
+        def module = QuestModelModule.create(models)
+        def wire = ModelSerializerDefault.serialize(module)
+        def scope = ModelServiceJre.registerModule(module)
+        def row = contract()
+        AgentWorkContract.requireIdentity(row, OWNER, source)
+        row.outcomeRev = 7
+        def key = models.transactionKey(row.key)
+        def image = models.encodeTransactionImage(module.getManifest('qcontract'), row)
+        def create = new ModelMutation(key, ModelMutation.MUST_NOT_EXIST, image)
+        store.commit(new ModelTransaction('test', module.uuid, 'fixture', 'create', [create]))
+        scope.remove()
+        store.close()
+
+        when:
+        def imported = ModelSerializerDefault.deserializeModule(wire)
+        scope = ModelServiceJre.registerModule(imported)
+        def reader = new ModelServiceJre()
+        store = new FileModelTransactionStore(home)
+        reader.attachTransactionStore(store)
+        imported.manifests.each { reader.register(it.modelType); reader.registerManifest(it) }
+        def expected = AgentWorkContract.newKey(OWNER, source)
+        def snapshot = store.read(reader.transactionKey(expected))
+        def saved = reader.decodeSnapshotImage(imported.getManifest('qcontract'), expected,
+                snapshot.value()) as AgentWorkContract
+        AgentWorkContract.requireIdentity(saved, OWNER, source)
+
+        then:
+        saved.sourceDefinitionKey.namespace == BOARD
+        saved.sourceDefinitionKey.kind == 'qdef'
+        saved.sourceDefinitionKey.id == source.id
+        saved.sourceDefinitionKey.parent == null
+        saved.sourceDefinitionKey.keyType == ModelKey.KEY_TYPE_STRING
+        saved.outcomeRev == 7
+        saved.expectedRef == REF
+        saved.criteria.toList() == CRITERIA.toList()
+        !store.read(reader.transactionKey(source)).exists()
+
+        cleanup:
+        scope?.remove()
+        store?.close()
+    }
+
+    def 'key rejects invalid scope or source for #reason'() {
+        when:
+        AgentWorkContract.newKey(owner, makeSource(models, source))
+
+        then:
+        thrown(IllegalArgumentException)
+
+        where:
+        reason          | owner    | makeSource
+        'owner'         | 'x/../y' | { m, k -> k }
+        'missing'       | OWNER    | { m, k -> null }
+        'nested'        | OWNER    | { m, k -> k.setParent(m.newKey(OWNER, 'day', '1')) }
+        'numeric'       | OWNER    | { m, k -> k.setKeyType(ModelKey.KEY_TYPE_LONG) }
+        'incomplete'    | OWNER    | { m, k -> k.setId('') }
+        'kind'          | OWNER    | { m, k -> m.newKey(BOARD, 'qassign', 'sample') }
+        'namespace'     | OWNER    | { m, k -> m.newKey('a//b', 'qdef', 'sample') }
+        'UTF-8 size'    | OWNER    | { m, k -> m.newKey('abc', 'qdef', '水' * 58 + 'x') }
+        'invalid UTF-8' | OWNER    | { m, k -> k.setId(String.valueOf((char) 0xd800)) }
+    }
+
+    def 'stored identity rejects a missing or mismatched #field'() {
+        given:
+        models.register(AgentWorkContract)
+        def row = contract()
+        row[field] = replacement(models, row)
+
+        when:
+        AgentWorkContract.requireIdentity(row, OWNER, source)
+
+        then:
+        thrown(IllegalArgumentException)
+
+        where:
+        field                 | replacement
+        'key'                 | { m, r -> null }
+        'key'                 | { m, r -> AgentWorkContract.newKey('other', r.sourceDefinitionKey) }
+        'key'                 | { m, r -> m.newKey(OWNER, 'qassign', r.key.id) }
+        'key'                 | { m, r -> r.key.setId('different') }
+        'key'                 | { m, r -> r.key.setParent(r.sourceDefinitionKey) }
+        'key'                 | { m, r -> r.key.setKeyType(ModelKey.KEY_TYPE_LONG) }
+        'sourceDefinitionKey' | { m, r -> null }
+        'sourceDefinitionKey' | { m, r -> m.newKey(BOARD, 'qdef', 'other') }
+        'sourceDefinitionKey' | { m, r -> m.newKey('other', 'qdef', 'sample') }
+        'outcomeRev'          | { m, r -> null }
+        'outcomeRev'          | { m, r -> 0 }
+        'outcomeRev'          | { m, r -> -1 }
+        'criteria'            | { m, r -> ['bad:'] as String[] }
+    }
+
+    def 'a row is required'() {
+        when:
+        AgentWorkContract.requireIdentity(null, OWNER, source)
+
+        then:
+        thrown(IllegalArgumentException)
+    }
+
+    def 'invalid branch references invalidate the row'() {
+        given:
+        models.register(AgentWorkContract)
+        def row = contract()
+        row.expectedRef = ref
+
+        when:
+        AgentWorkContract.requireIdentity(row, OWNER, source)
+
+        then:
+        thrown(IllegalArgumentException)
+        !AgentWorkContract.validRef(ref)
+
+        where:
+        ref << [null, '', 'refs/tags/v1', 'refs/heads/', 'refs/heads/a..b', 'refs/heads/a.lock',
+                'refs/heads/a.lock/b', 'refs/heads/a.', 'refs/heads/a//b', 'refs/heads/a/',
+                'refs/heads/.hidden', 'refs/heads/a b', 'refs/heads/' + 'a' * 245]
+    }
+
+    def 'criteria preserve insertion order and cannot be modified through either collection'() {
+        given:
+        def parsed = AgentWorkContract.parseCriteria(CRITERIA)
+
+        expect:
+        parsed.keySet().toList() == ['tests', 'build']
+        parsed.tests == ['report', 'log']
+        parsed.build == ['log']
+
+        when:
+        parsed.clear()
+
+        then:
+        thrown(UnsupportedOperationException)
+
+        when:
+        parsed.tests.add('other')
+
+        then:
+        thrown(UnsupportedOperationException)
+    }
+
+    def 'inclusive upper bounds and permitted punctuation are accepted'() {
+        given:
+        def proofs = (1..16).collect { it.toString().padRight(128, 'x') }
+        def entries = (1..128).collect { it.toString().padRight(128, 'x') + ':' + proofs.join(',') }
+
+        when:
+        def parsed = AgentWorkContract.parseCriteria(entries as String[])
+
+        then:
+        parsed.size() == 128
+        parsed.values().every { it == proofs }
+        AgentWorkContract.parseCriteria(['A.b-c_1:0.X_y-z'] as String[])['A.b-c_1'] == ['0.X_y-z']
+        AgentWorkContract.validRef('refs/heads/' + 'a' * 244)
+        AgentWorkContract.validRef('refs/heads/_topic/-next.2')
+    }
+
+    def 'invalid criteria are rejected for #reason'() {
+        when:
+        AgentWorkContract.parseCriteria(entries as String[])
+
+        then:
+        thrown(IllegalArgumentException)
+
+        where:
+        reason              | entries
+        'missing array'     | null
+        'empty array'       | []
+        'too many criteria' | (1..129).collect { "id$it:log".toString() }
+        'null entry'        | [null]
+        'duplicate id'      | ['a:log', 'a:test']
+        'duplicate proof'   | ['a:log,log']
+        'too many proofs'   | ['a:' + (1..17).join(',')]
+        'missing colon'     | ['a']
+        'extra colon'       | ['a:b:c']
+        'empty id'          | [':log']
+        'blank id'          | [' :log']
+        'invalid id'        | ['-a:log']
+        'long id'           | ['a' * 129 + ':log']
+        'empty proof'       | ['a:']
+        'blank proof'       | ['a: ']
+        'invalid proof'     | ['a:bad/proof']
+        'long proof'        | ['a:' + 'b' * 129]
+        'trailing comma'    | ['a:log,']
+        'empty middle'      | ['a:log,,test']
+    }
+}

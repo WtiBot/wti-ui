@@ -1,6 +1,7 @@
 package net.wti.quest.model.jre;
 
 import net.wti.quest.api.AgentAssignment;
+import net.wti.quest.api.AgentWorkContract;
 import net.wti.quest.api.ChildRef;
 import net.wti.quest.api.LiveQuest;
 import net.wti.quest.api.QuestCompleted;
@@ -43,6 +44,7 @@ public final class QuestModelModule {
         add(module, models, ModelDay.class);
         add(module, models, ScheduledQuest.class);
         add(module, models, AgentAssignment.class);
+        add(module, models, AgentWorkContract.class);
         return module;
     }
 
