@@ -43,7 +43,7 @@ public final class ChecklistProjectionService {
         inspect(null, definition, QuestProgressKeys.then(done, plan -> done.onSuccess(plan.snapshot())));
     }
 
-    /// Read membership and current progress; missing progress remains unstarted.
+    /// Read membership and current progress without granting mutations for imported nested membership.
     public void load(final ModelDay day, final ModelKey definition,
                      final SuccessHandler<ChecklistSnapshot> callback) {
         final SuccessHandler<ChecklistSnapshot> done = QuestProgressKeys.once(callback);
@@ -75,7 +75,7 @@ public final class ChecklistProjectionService {
             QuestProgressKeys.fail(done, failure);
             return;
         }
-        inspect(day, definition, QuestProgressKeys.then(done, plan -> {
+        inspect(day, definition, false, QuestProgressKeys.then(done, plan -> {
             final String failure = plan.startFailure();
             if (failure != null) {
                 throw new IllegalStateException(failure);
@@ -85,6 +85,11 @@ public final class ChecklistProjectionService {
     }
 
     void inspect(final ModelDay day, final ModelKey definition, final SuccessHandler<ChecklistPlan> callback) {
+        inspect(day, definition, true, callback);
+    }
+
+    private void inspect(final ModelDay day, final ModelKey definition, final boolean allowImported,
+                         final SuccessHandler<ChecklistPlan> callback) {
         final SuccessHandler<ChecklistPlan> done = QuestProgressKeys.once(callback);
         try {
             QuestProgressKeys.definition(models, definition);
@@ -129,7 +134,7 @@ public final class ChecklistProjectionService {
                     }
                 }
                 ids.add(root.getKey().getId());
-                loadChildren(plan, plan.items.get(0), children, ambiguousMemberIds, ids, 0,
+                loadChildren(plan, plan.items.get(0), children, ambiguousMemberIds, ids, 0, allowImported,
                         QuestProgressKeys.then(done, ignored -> loadProgress(plan, 0, done)));
             }));
         } catch (final Throwable failure) {
@@ -139,7 +144,7 @@ public final class ChecklistProjectionService {
 
     private void loadChildren(final ChecklistPlan plan, final ChecklistPlanItem parent, final List<ChildRef> children,
                               final Set<String> ambiguousMemberIds, final Set<String> ids, final int index,
-                              final SuccessHandler<ChecklistPlan> done) {
+                              final boolean allowImported, final SuccessHandler<ChecklistPlan> done) {
         if (index == children.size()) {
             done.onSuccess(plan);
             return;
@@ -172,36 +177,51 @@ public final class ChecklistProjectionService {
                     notePath, parent.depth + 1);
             plan.items.add(item);
             if (child.getChildren() == null || child.getChildren().isEmpty()) {
-                loadChildren(plan, parent, children, ambiguousMemberIds, ids, index + 1, done);
+                loadChildren(plan, parent, children, ambiguousMemberIds, ids, index + 1, allowImported, done);
                 return;
             }
-            final List<ChildRef> nested = authoredChildren(item, ids);
-            loadChildren(plan, item, nested, ambiguousMemberIds, ids, 0, QuestProgressKeys.then(done,
-                    ignored -> loadChildren(plan, parent, children, ambiguousMemberIds, ids, index + 1, done)));
+            final List<ChildRef> nested = nestedChildren(plan, item, ids, allowImported);
+            loadChildren(plan, item, nested, ambiguousMemberIds, ids, 0, allowImported, QuestProgressKeys.then(done,
+                    ignored -> loadChildren(plan, parent, children, ambiguousMemberIds, ids, index + 1, allowImported, done)));
         }));
     }
 
-    /// Only the dedicated authoring path creates these linked identities. Retain the
-    /// previous refusal for arbitrary nested templates and non-parallel composition.
-    private List<ChildRef> authoredChildren(ChecklistPlanItem parent, Set<String> ids) {
+    /// A generated definition/member pair proves the shape accepted by intents.
+    /// Ordinary reads can also display stable imported pairs, but never as a run.
+    private List<ChildRef> nestedChildren(final ChecklistPlan plan, final ChecklistPlanItem parent,
+                                         final Set<String> ids, final boolean allowImported) {
         final QuestDefinition definition = parent.definition;
         if (parent.depth >= MAX_DEPTH || definition.getCompletionPolicy() != CompletionPolicy.ALL_OF) {
             throw new UnsupportedOperationException("Unsupported nested checklist");
         }
         final List<ChildRef> result = new ArrayList<>();
         for (final ChildRef edge : definition.getChildren()) {
-            if (edge == null) throw new IllegalArgumentException("Missing member");
+            if (edge == null) {
+                throw new IllegalArgumentException("Missing member");
+            }
             final ModelKey key = edge.getDefinitionKey();
             QuestProgressKeys.definition(models, key);
             final String id = key.getId();
             if (key.getParent() != null || !definition.getKey().getNamespace().equals(key.getNamespace())
-                    // A quest made at the top level keeps its own id when it is moved below another.
-                    || !id.matches("(sub)?quest-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-                    || !("member-" + id.substring(id.indexOf("quest-") + 6)).equals(noteMemberId(edge))
                     || edge.getRole() != ChildRole.PARALLEL
                     || edge.getStartPolicy() != ChildStartPolicy.AFTER_PARENT_START
                     || !Integer.valueOf(1).equals(edge.getQuantity()) || !ids.add(id)) {
                 throw new UnsupportedOperationException("Unsupported or duplicate nested member");
+            }
+            final String memberId = noteMemberId(edge);
+            // A quest made at the top level keeps its own id when it is moved below another.
+            if (id.matches("(sub)?quest-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
+                if (!("member-" + id.substring(id.indexOf("quest-") + 6)).equals(memberId)) {
+                    throw new UnsupportedOperationException("Unsupported or duplicate nested member");
+                }
+            } else if (allowImported && key.getKeyType() == ModelKey.KEY_TYPE_STRING
+                    && stableIdentifier(id) && memberId != null) {
+                plan.imported.add(id);
+            } else {
+                throw new UnsupportedOperationException("Unsupported or duplicate nested member");
+            }
+            if (plan.imported.contains(definition.getKey().getId())) {
+                plan.imported.add(id);
             }
             result.add(edge);
         }
@@ -217,11 +237,16 @@ public final class ChecklistProjectionService {
         final String id = key.getId();
         // ModelList.ensureKey can mint an unscoped qchild local-<counter> when no ID was authored.
         // The durable key has no provenance bit; do not offer Notes for that ambiguous form.
-        return id != null && id.matches("[A-Za-z0-9_-]{1,128}") && !id.matches("local--?[0-9]+") ? id : null;
+        return stableIdentifier(id) ? id : null;
+    }
+
+    private static boolean stableIdentifier(final String id) {
+        return id != null && id.matches("[A-Za-z0-9_-]{1,128}") && !id.matches("local--?[0-9]+");
     }
 
     private void loadProgress(final ChecklistPlan plan, final int index, final SuccessHandler<ChecklistPlan> done) {
         if (plan.day == null || index == plan.items.size()) {
+            plan.restrictImportedProgress();
             done.onSuccess(plan);
             return;
         }
