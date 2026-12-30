@@ -24,11 +24,11 @@ class AgentWorkContractModelSpec extends Specification {
     private final source = models.newKey(BOARD, QuestDefinition.MODEL_QUEST_DEFINITION, 'sample')
     @TempDir Path home
 
-    private AgentWorkContract contract() {
+    private AgentWorkContract contract(int revision = 1) {
         def row = models.create(AgentWorkContract)
-        row.key = AgentWorkContract.newKey(OWNER, source)
+        row.key = AgentWorkContract.newKey(OWNER, source, revision)
         row.sourceDefinitionKey = source
-        row.outcomeRev = 1
+        row.outcomeRev = revision
         row.expectedRef = REF
         row.criteria = CRITERIA.clone()
         row
@@ -61,16 +61,16 @@ class AgentWorkContractModelSpec extends Specification {
         def store = new FileModelTransactionStore(home)
         models.attachTransactionStore(store)
         QuestModelModule.create(models)
-        def key = AgentWorkContract.newKey(OWNER, source)
+        def key = AgentWorkContract.newKey(OWNER, source, 1)
 
         when:
         def keys = [
                 key,
-                AgentWorkContract.newKey('other', source),
-                AgentWorkContract.newKey(OWNER, models.newKey('other', 'qdef', 'sample')),
-                AgentWorkContract.newKey(OWNER, models.newKey(BOARD, 'qdef', 'other')),
-                AgentWorkContract.newKey(OWNER, models.newKey('a.b', 'qdef', 'c')),
-                AgentWorkContract.newKey(OWNER, models.newKey('a', 'qdef', 'b.c')),
+                AgentWorkContract.newKey('other', source, 1),
+                AgentWorkContract.newKey(OWNER, models.newKey('other', 'qdef', 'sample'), 1),
+                AgentWorkContract.newKey(OWNER, models.newKey(BOARD, 'qdef', 'other'), 1),
+                AgentWorkContract.newKey(OWNER, models.newKey('a.b', 'qdef', 'c'), 1),
+                AgentWorkContract.newKey(OWNER, models.newKey('a', 'qdef', 'b.c'), 1),
                 source
         ].collect { models.transactionKey(it) }
 
@@ -80,51 +80,91 @@ class AgentWorkContractModelSpec extends Specification {
         keys.first().relativePath() == "$OWNER/qcontract/${key.id}"
         keys*.relativePath().toSet().size() == keys.size()
         keys*.canonicalKey().toSet().size() == keys.size()
-        AgentWorkContract.newKey(OWNER, models.newKey('a.b', 'qdef', 'c')).id == 'c1.YS5i.Yw'
-        AgentWorkContract.newKey(OWNER, models.newKey('abc', 'qdef', '水' * 58)).id.size() == 240
+        AgentWorkContract.newKey(OWNER, models.newKey('a.b', 'qdef', 'c'), 1).id == 'c1.YS5i.Yw.1'
 
         cleanup:
         store?.close()
     }
 
-    def 'the exported contract reloads with #mode proof overrides in a fresh store'() {
+    def 'the revision suffix counts toward the encoded key limit'() {
+        given:
+        def boundary = models.newKey('a', 'qdef', '水' * 58)
+
+        expect:
+        AgentWorkContract.newKey(OWNER, boundary, 9).id.size() == 240
+
+        when:
+        AgentWorkContract.newKey(OWNER, boundary, 10)
+
+        then:
+        thrown(IllegalArgumentException)
+    }
+
+    def 'key rejects nonpositive outcome revision #revision'() {
+        when:
+        AgentWorkContract.newKey(OWNER, source, revision)
+
+        then:
+        def error = thrown(IllegalArgumentException)
+        error.message == 'Invalid outcome revision'
+
+        where:
+        revision << [0, -1]
+    }
+
+    def 'saving revision 4 with #mode proof overrides preserves revision 3 across a restart'() {
         given:
         def store = new FileModelTransactionStore(home)
         models.attachTransactionStore(store)
         def module = QuestModelModule.create(models)
         def wire = ModelSerializerDefault.serialize(module)
         def scope = ModelServiceJre.registerModule(module)
-        def row = contract()
-        row.criteria = overrides
-        AgentWorkContract.requireIdentity(row, OWNER, source)
-        row.outcomeRev = 7
-        def key = models.transactionKey(row.key)
-        def image = models.encodeTransactionImage(module.getManifest('qcontract'), row)
-        def create = new ModelMutation(key, ModelMutation.MUST_NOT_EXIST, image)
-        store.commit(new ModelTransaction('test', module.uuid, 'fixture', 'create', [create]))
+        def create = { AgentWorkContract row ->
+            AgentWorkContract.requireIdentity(row, OWNER, source)
+            def key = models.transactionKey(row.key)
+            def image = models.encodeTransactionImage(module.getManifest('qcontract'), row)
+            def mutation = new ModelMutation(key, ModelMutation.MUST_NOT_EXIST, image)
+            store.commit(new ModelTransaction('test', module.uuid, 'fixture', "create-$row.outcomeRev".toString(), [mutation]))
+        }
+        def earlier = contract(3)
+        earlier.criteria = ['build:note'] as String[]
+        create(earlier)
+        def before = store.read(models.transactionKey(earlier.key)).value()
+        def later = contract(4)
+        later.criteria = overrides
+
+        when:
+        create(later)
         scope.remove()
         store.close()
 
-        when:
         def imported = ModelSerializerDefault.deserializeModule(wire)
         scope = ModelServiceJre.registerModule(imported)
         def reader = new ModelServiceJre()
         store = new FileModelTransactionStore(home)
         reader.attachTransactionStore(store)
         imported.manifests.each { reader.register(it.modelType); reader.registerManifest(it) }
-        def expected = AgentWorkContract.newKey(OWNER, source)
+        def previous = AgentWorkContract.newKey(OWNER, source, 3)
+        def after = store.read(reader.transactionKey(previous)).value()
+        def original = reader.decodeSnapshotImage(imported.getManifest('qcontract'), previous, after) as AgentWorkContract
+        AgentWorkContract.requireIdentity(original, OWNER, source)
+        def expected = AgentWorkContract.newKey(OWNER, source, 4)
         def snapshot = store.read(reader.transactionKey(expected))
         def saved = reader.decodeSnapshotImage(imported.getManifest('qcontract'), expected,
                 snapshot.value()) as AgentWorkContract
         AgentWorkContract.requireIdentity(saved, OWNER, source)
 
         then:
+        previous.id != expected.id
+        Arrays.equals(before, after)
+        original.outcomeRev == 3
+        original.criteria.toList() == ['build:note']
         saved.sourceDefinitionKey.namespace == BOARD
         saved.sourceDefinitionKey.kind == 'qdef'
         saved.sourceDefinitionKey.id == source.id
         saved.sourceDefinitionKey.parent == null
         saved.sourceDefinitionKey.keyType == ModelKey.KEY_TYPE_STRING
-        saved.outcomeRev == 7
+        saved.outcomeRev == 4
         saved.expectedRef == REF
         AgentWorkContract.canonicalCriteria(saved.criteria).toList() == (overrides?.toList() ?: [])
         !store.read(reader.transactionKey(source)).exists()
@@ -140,9 +180,19 @@ class AgentWorkContractModelSpec extends Specification {
         'explicit' | CRITERIA
     }
 
-    def 'absent and empty overrides leave the default proof kinds for every definition key'() {
+    def 'default proof kinds cannot be replaced'() {
         expect:
-        AgentWorkContract.DEFAULT_PROOF_KINDS.toList() == ['note', 'pr']
+        AgentWorkContract.DEFAULT_PROOF_KINDS == ['note', 'pr']
+
+        when:
+        AgentWorkContract.DEFAULT_PROOF_KINDS.set(0, 'log')
+
+        then:
+        thrown(UnsupportedOperationException)
+    }
+
+    def 'absent and empty overrides leave the default proof kinds for every criterion'() {
+        expect:
         AgentWorkContract.parseCriteria(overrides).isEmpty()
         AgentWorkContract.canonicalCriteria(overrides).length == 0
 
@@ -152,7 +202,7 @@ class AgentWorkContractModelSpec extends Specification {
 
     def 'key rejects invalid scope or source for #reason'() {
         when:
-        AgentWorkContract.newKey(owner, makeSource(models, source))
+        AgentWorkContract.newKey(owner, makeSource(models, source), 1)
 
         then:
         thrown(IllegalArgumentException)
@@ -185,7 +235,8 @@ class AgentWorkContractModelSpec extends Specification {
         where:
         field                 | replacement
         'key'                 | { m, r -> null }
-        'key'                 | { m, r -> AgentWorkContract.newKey('other', r.sourceDefinitionKey) }
+        'key'                 | { m, r -> AgentWorkContract.newKey('other', r.sourceDefinitionKey, r.outcomeRev) }
+        'key'                 | { m, r -> AgentWorkContract.newKey(OWNER, r.sourceDefinitionKey, 2) }
         'key'                 | { m, r -> m.newKey(OWNER, 'qassign', r.key.id) }
         'key'                 | { m, r -> r.key.setId('different') }
         'key'                 | { m, r -> r.key.setParent(r.sourceDefinitionKey) }

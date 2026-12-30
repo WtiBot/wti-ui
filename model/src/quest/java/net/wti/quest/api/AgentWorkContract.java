@@ -21,9 +21,13 @@ import java.util.regex.Pattern;
 /// Expected outcome and proof requirements for one owner's use of a quest definition.
 /// The contract and its verification proofs apply to a fully qualified Git branch reference
 /// such as `refs/heads/main`, never a tag, pull-request number, or bare commit SHA.
-/// Each criterion key is a child definition's stable ID (`ChildRef.getDefinitionKey().getId()`),
-/// or the parent definition's own ID when it has no children. Entries override the default
-/// proof kinds (`note`, `pr`). The server validates each key against the pinned definition revision.
+/// Each outcome revision has its own immutable key so existing assignments pinned to an earlier
+/// revision remain verifiable after later contract edits.
+/// Each criterion key is the child link's own identifier (`ChildRef.getKey().getId()`,
+/// distinguishing repeated references to the same subquest definition under one parent),
+/// or the parent quest's own definition ID when it has no children.
+/// Entries override the default proof kinds (`note`, `pr`). The server validates each key
+/// against the pinned definition revision.
 /// The definition and its access requirements remain independent of this contract.
 @IsModel(
         modelType = AgentWorkContract.MODEL_AGENT_WORK_CONTRACT,
@@ -32,11 +36,14 @@ import java.util.regex.Pattern;
 )
 public interface AgentWorkContract extends Model {
     String MODEL_AGENT_WORK_CONTRACT = "qcontract";
-    String[] DEFAULT_PROOF_KINDS = {"note", "pr"};
+    List<String> DEFAULT_PROOF_KINDS = Collections.unmodifiableList(Arrays.asList("note", "pr"));
 
-    /// Revisions share a stable root key. Encode the two source fields separately
+    /// Encode the two source fields separately
     /// so punctuation in either field cannot move the boundary.
-    static ModelKey newKey(final String owner, final ModelKey source) {
+    static ModelKey newKey(final String owner, final ModelKey source, final int outcomeRev) {
+        if (outcomeRev < 1) {
+            throw new IllegalArgumentException("Invalid outcome revision");
+        }
         if (!ScheduledQuest.canonicalNamespace(owner) || source == null || source.getParent() != null
                 || source.getKeyType() != ModelKey.KEY_TYPE_STRING || !source.isComplete()
                 || !QuestDefinition.MODEL_QUEST_DEFINITION.equals(source.getKind())
@@ -46,7 +53,7 @@ public interface AgentWorkContract extends Model {
         }
         final Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
         final String id = "c1." + encoder.encodeToString(source.getNamespace().getBytes(StandardCharsets.UTF_8))
-                + "." + encoder.encodeToString(source.getId().getBytes(StandardCharsets.UTF_8));
+                + "." + encoder.encodeToString(source.getId().getBytes(StandardCharsets.UTF_8)) + "." + outcomeRev;
         if (id.length() > 240) {
             throw new IllegalArgumentException("Contract identity too long");
         }
@@ -116,13 +123,17 @@ public interface AgentWorkContract extends Model {
     /// Validate one stored revision against its owner and source. The writer must
     /// compare with the previous revision to enforce increasing outcome revisions.
     static void requireIdentity(final AgentWorkContract row, final String owner, final ModelKey source) {
-        final ModelKey expected = newKey(owner, source);
-        final ModelKey key = row == null ? null : row.getKey();
+        final Integer outcomeRev = row == null ? null : row.getOutcomeRev();
+        if (outcomeRev == null) {
+            throw new IllegalArgumentException("Invalid outcome revision");
+        }
+        final ModelKey expected = newKey(owner, source, outcomeRev);
+        final ModelKey key = row.getKey();
         if (key == null || key.getParent() != null || key.getKeyType() != ModelKey.KEY_TYPE_STRING
                 || !owner.equals(key.getNamespace()) || !MODEL_AGENT_WORK_CONTRACT.equals(key.getKind())
                 || !expected.getId().equals(key.getId())
-                || !expected.getId().equals(newKey(owner, row.getSourceDefinitionKey()).getId())
-                || row.getOutcomeRev() == null || row.getOutcomeRev() < 1 || !validRef(row.getExpectedRef())) {
+                || !expected.getId().equals(newKey(owner, row.getSourceDefinitionKey(), outcomeRev).getId())
+                || !validRef(row.getExpectedRef())) {
             throw new IllegalArgumentException("Invalid work contract");
         }
         final String[] criteria = row.getCriteria();
@@ -142,10 +153,12 @@ public interface AgentWorkContract extends Model {
     String getExpectedRef();
     AgentWorkContract setExpectedRef(String expectedRef);
 
-    /// Optional proof overrides keyed by `ChildRef.getDefinitionKey().getId()`, or by the
-    /// parent's own definition ID when it has no children. A null or empty array applies
-    /// the default proof kinds (`note`, `pr`) to every key. Otherwise only listed keys
-    /// override the defaults. The server validates each key against the pinned definition revision.
+    /// Each criterion key is the child link's own identifier (`ChildRef.getKey().getId()`,
+    /// distinguishing repeated references to the same subquest definition under one parent),
+    /// or the parent quest's own definition ID when it has no children.
+    /// A null or empty array applies the default proof kinds (`note`, `pr`) to every key.
+    /// Otherwise only listed keys override the defaults. The server validates each key
+    /// against the pinned definition revision.
     String[] getCriteria();
     AgentWorkContract setCriteria(String[] criteria);
 }
