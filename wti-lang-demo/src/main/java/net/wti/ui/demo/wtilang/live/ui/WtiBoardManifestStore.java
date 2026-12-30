@@ -134,7 +134,7 @@ final class WtiBoardManifestStore {
             if (!seed || dirty) {
                 return WtiSaveReceipt.conflict("No saved copy. Restore missing cards or save new edits.", "");
             }
-            return session.save(this);
+            return session.materializeCleanSeed(this);
         }
     }
 

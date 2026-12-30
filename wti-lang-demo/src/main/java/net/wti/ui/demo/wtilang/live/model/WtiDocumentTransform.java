@@ -155,25 +155,33 @@ public final class WtiDocumentTransform {
                 "Renamed section to " + trimmed);
     }
 
+    /// Changes the opener syntax without changing the label's displayed text or the body.
     public static EditPlan changeEmbedVariant(
             String source,
             SyntaxNode embedNode,
             int caretOffset,
             WtiEmbedVariant newVariant) {
-        if (embedNode == null || newVariant == null) {
+        if (embedNode == null || embedNode.kind() != SyntaxKind.EMBED || newVariant == null) {
             return null;
         }
         final WtiEmbedVariant current = WtiParserContextHelper.variantOf(embedNode);
         if (current == newVariant) {
             return null;
         }
+        final SyntaxNode label = embedNode.firstChildNode(SyntaxKind.LABEL);
+        final SyntaxToken close = embedNode.firstChildToken(
+                current.isInline() ? SyntaxKind.RPAREN : SyntaxKind.RBRACKET);
+        final SyntaxToken arrow = embedNode.firstChildToken(SyntaxKind.ARROW);
         final SyntaxToken lbrace = embedNode.firstChildToken(SyntaxKind.LBRACE);
-        if (lbrace == null) {
+        if (label == null || close == null || arrow == null || lbrace == null) {
             return null;
         }
-        final String rawLabel = WtiParserContextHelper.rawLabelText(embedNode);
-        final String newHeader = newVariant.getOpenDelim() + rawLabel + newVariant.getCloseDelim()
-                + newVariant.getArrow() + "{";
+        final String newLabel = current.isInline() == newVariant.isInline()
+                ? label.text()
+                : escapeUnescapedLabelDelimiters(label, newVariant);
+        final String newHeader = newVariant.getOpenDelim() + newLabel + newVariant.getCloseDelim()
+                + source.substring(close.endOffset(), arrow.offset()) + newVariant.getArrow()
+                + source.substring(arrow.endOffset(), lbrace.endOffset());
         final int headerStart = embedNode.offset();
         final int headerEnd = lbrace.endOffset();
         final int delta = newHeader.length() - (headerEnd - headerStart);
@@ -186,6 +194,29 @@ public final class WtiDocumentTransform {
                 WtiLiveUndoStack.EditKind.STRUCTURAL,
                 true,
                 "Mode set to " + newVariant.getBadge() + " (" + newVariant.formatHeader("label") + ")");
+    }
+
+    /// Escape only literal destination delimiters; copying ESCAPE tokens intact also
+    /// preserves backslash parity and any punctuation the author already escaped.
+    private static String escapeUnescapedLabelDelimiters(SyntaxNode label, WtiEmbedVariant variant) {
+        final char open = variant.getOpenDelim().charAt(0);
+        final char close = variant.getCloseDelim().charAt(0);
+        final StringBuilder escaped = new StringBuilder();
+        for (SyntaxToken token : label.tokens()) {
+            final String text = token.text();
+            if (token.kind() == SyntaxKind.LABEL_TEXT) {
+                for (int i = 0; i < text.length(); i++) {
+                    final char c = text.charAt(i);
+                    if (c == open || c == close) {
+                        escaped.append('\\');
+                    }
+                    escaped.append(c);
+                }
+            } else {
+                escaped.append(text);
+            }
+        }
+        return escaped.toString();
     }
 
     public static EditPlan replaceSelectionIfMatches(
@@ -218,7 +249,11 @@ public final class WtiDocumentTransform {
             String replacement,
             int caretOffset,
             boolean caseSensitive) {
-        final List<WtiTextSearcher.MatchSpan> matches = WtiTextSearcher.findAll(source, query, caseSensitive);
+        return replaceAllMatches(source, replacement, caretOffset, WtiTextSearcher.findAll(source, query, caseSensitive));
+    }
+
+    static EditPlan replaceAllMatches(
+            String source, String replacement, int caretOffset, List<WtiTextSearcher.MatchSpan> matches) {
         if (matches.isEmpty()) {
             return null;
         }

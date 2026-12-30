@@ -2,6 +2,9 @@ package net.wti.ui.demo.wtilang.live.model;
 
 import de.mocra.cy.lang.parse.ParseResult;
 import de.mocra.cy.lang.parse.Reparser;
+import de.mocra.cy.lang.parse.TextEdit;
+import de.mocra.cy.lang.syntax.GreenElement;
+import de.mocra.cy.lang.syntax.GreenNode;
 import de.mocra.cy.lang.syntax.SyntaxElement;
 import de.mocra.cy.lang.syntax.SyntaxKind;
 import de.mocra.cy.lang.syntax.SyntaxNode;
@@ -17,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /// Tracks stable embed identities across incremental reparses, expanded/open section IDs,
 /// active focus nesting stack, and lingering {@code JUST_EXITED} state.
@@ -309,6 +313,89 @@ final class WtiEmbedFocusTracker {
             }
         }
         return false;
+    }
+
+    /// Edits are disjoint and in original-source order. Adjoining changes can change how
+    /// the parser reads an untouched section (for example by escaping its opener).
+    boolean preservesClosedEmbeds(List<TextEdit> edits, boolean explicitSelection, Supplier<ParseResult> candidate) {
+        ParseResult parsed = null;
+        for (Map.Entry<Long, SyntaxNode> entry : embedsById.entrySet()) {
+            if (openEmbedIds.contains(entry.getKey())) {
+                continue;
+            }
+            final SyntaxNode old = entry.getValue();
+            int shift = 0;
+            boolean fullyReplaced = false;
+            for (TextEdit edit : edits) {
+                if (edit.end() <= old.offset()) {
+                    shift += edit.delta();
+                } else if (edit.start() >= old.endOffset()) {
+                    break;
+                } else if (explicitSelection && edit.start() <= old.offset() && edit.end() >= old.endOffset()) {
+                    fullyReplaced = true;
+                    break;
+                } else {
+                    return false;
+                }
+            }
+            if (fullyReplaced) {
+                continue;
+            }
+            if (parsed == null) {
+                parsed = candidate.get();
+            }
+            boolean preserved = false;
+            final int start = old.offset() + shift;
+            final int end = old.endOffset() + shift;
+            for (SyntaxNode next : parsed.root().ancestorsAt(start)) {
+                if (next.kind() == SyntaxKind.EMBED && next.offset() == start && next.endOffset() == end
+                        && old.text().equals(next.text()) && sameShape(old.green(), next.green())) {
+                    preserved = true;
+                    break;
+                }
+            }
+            if (!preserved) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameShape(GreenElement first, GreenElement second) {
+        if (first.kind() != second.kind() || first.width() != second.width()) {
+            return false;
+        }
+        if (first instanceof GreenNode) {
+            final GreenNode a = (GreenNode) first;
+            final GreenNode b = (GreenNode) second;
+            if (a.childCount() != b.childCount()) {
+                return false;
+            }
+            for (int index = 0; index < a.childCount(); index++) {
+                if (!sameShape(a.child(index), b.child(index))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    boolean replacementWouldEditHiddenOrStructuralText(int start, int end) {
+        for (Map.Entry<Long, SyntaxNode> entry : embedsById.entrySet()) {
+            final SyntaxNode node = entry.getValue();
+            if (start < node.endOffset() && end > node.offset()) {
+                if (!openEmbedIds.contains(entry.getKey())
+                        || (!contains(WtiParserContextHelper.embedBodySpan(node), start, end)
+                            && !contains(WtiParserContextHelper.labelSpan(node), start, end))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean contains(TextSpan span, int start, int end) {
+        return span != null && start >= span.start() && end <= span.end();
     }
 
     boolean expandEnclosingEmbedsForOffset(ParseResult parseResult, int offset) {
