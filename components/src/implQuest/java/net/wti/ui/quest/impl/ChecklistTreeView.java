@@ -9,6 +9,7 @@ import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
+import com.badlogic.gdx.scenes.scene2d.utils.Disableable;
 import com.badlogic.gdx.scenes.scene2d.utils.Layout;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import net.wti.quest.api.ChecklistSnapshot;
@@ -35,6 +36,66 @@ public final class ChecklistTreeView extends Table {
         /** Optional local preview beside the raw saved note. Return null to keep the usual row. */
         default Actor savedNotePreview(String rootKey, String memberId, NoteItem item, Skin skin) {
             return null;
+        }
+        /// Optional saved-note editor actor factory capability on a {@link Notes} host.
+        /// Hosts that do not implement this interface (or return null) keep the built-in NoteTextArea unchanged.
+        interface SavedNoteEditorFactory {
+            /// Creates a handle for one open saved-note edit session, or returns null to use NoteTextArea.
+            SavedNoteEditor createSavedNoteEditor(String rootKey, String memberId, NoteItem item,
+                                                  String initialText, int initialCursor, Skin skin,
+                                                  SavedNoteEditorCallbacks callbacks);
+        }
+        /// Platform-neutral handle for one mounted saved-note editor actor inside a single row edit.
+        interface SavedNoteEditor {
+            /// Scene2D actor mounted in the row's saved-note edit slot. Never cast to TextArea.
+            Actor actor();
+
+            /// Exact current text held by this editor.
+            String text();
+
+            /// Current caret offset for session resume on Escape; defaults to the end of text.
+            default int cursorPosition() {
+                final String value = text();
+                return value == null ? 0 : value.length();
+            }
+
+            /// Actor inside {@link #actor()} that receives keyboard focus; defaults to {@link #actor()}.
+            default Actor focusTarget() {
+                return actor();
+            }
+
+            /// Places keyboard focus in this editor on the given stage; defaults to focusing {@link #focusTarget()}.
+            default void focus(Stage stage) {
+                final Actor target = focusTarget();
+                if (stage != null && target != null) {
+                    stage.setKeyboardFocus(target);
+                }
+            }
+
+            /// Disables or re-enables editing while saving, confirming deletion, or recovering.
+            default void setDisabled(boolean disabled) {
+                final Actor target = focusTarget();
+                if (target instanceof Disableable) {
+                    ((Disableable) target).setDisabled(disabled);
+                }
+            }
+
+            /// Optional cleanup invoked at most once after the editor is detached on save, cancel, escape, or close.
+            default void dispose() {}
+        }
+        /// Scoped callbacks from one active {@link SavedNoteEditor} back into its owning row.
+        interface SavedNoteEditorCallbacks {
+            /// Notifies the row that the editor's text changed (for example, to clear a stale edit warning).
+            void changed();
+
+            /// Triggers the owning row's single Save action (for example, on Ctrl+S). Never a second persistence path.
+            void requestSave();
+
+            /// Triggers normal Escape handling (retain session draft if changed, otherwise cancel).
+            void requestEscape();
+
+            /// Triggers explicit Cancel (discard session draft and close the edit).
+            void requestCancel();
         }
         void load(String rootKey, String memberId, Consumer<NoteResult> done);
         void append(String rootKey, String memberId, long revision, String id, String text, Consumer<NoteResult> done);
@@ -70,6 +131,14 @@ public final class ChecklistTreeView extends Table {
     }
     /** Host explicitly enrolled in machine-local draft I/O. Legacy Notes never touches the draft port. */
     public interface DurableNotes extends Notes {}
+    /** Optional trailing ordinary row action factory supplied by a host surface.
+     * Receives the exact currently bound entry and skin. Return a fresh, unparented Actor or null.
+     * The row guards Scene2D input/change events while detached, superseded or waiting. The host
+     * still owns the authority and lifetime of any action it initiates. */
+    @FunctionalInterface
+    public interface RowActionFactory {
+        Actor create(ChecklistSnapshot.Entry entry, Skin skin);
+    }
     /** Local, unpublished composer text; UUID version names one exact edit, not a server revision. */
     public static final class NoteDraft {
         public final String version, text, attemptId, attemptText, error;
@@ -97,6 +166,7 @@ public final class ChecklistTreeView extends Table {
     private final Notes notes;
     private Predicate<String> titleHold;
     private Consumer<String> uncheck;
+    private RowActionFactory rowActionFactory;
     private final boolean separateRowActions;
     private ChecklistNoteRow menuOwner, noteOwner;
     private boolean loading, fixedOrder;
@@ -239,6 +309,23 @@ public final class ChecklistTreeView extends Table {
             if (goal == null) { goal = newGoal(); goal.setLoading(loading); }
             arranged.put(identity, goal);
         }
+        if (noteOwner != null) {
+            final ChecklistNoteRow previous = noteOwner;
+            for (final Map.Entry<String, ChecklistGoalView> entry : goals.entrySet()) {
+                if (!arranged.containsKey(entry.getKey()) && previous.isDescendantOf(entry.getValue())) {
+                    noteOwner = null;
+                    previous.closeDetached();
+                    break;
+                }
+            }
+        }
+        if (rowActionFactory != null) {
+            goals.forEach((identity, goal) -> {
+                if (!arranged.containsKey(identity)) {
+                    goal.retireRowActions();
+                }
+            });
+        }
         goals.clear();
         goals.putAll(arranged);
         headers.keySet().retainAll(goals.keySet());
@@ -306,11 +393,24 @@ public final class ChecklistTreeView extends Table {
         for (final ChecklistGoalView goal : goals.values()) goal.setUncheck(action);
     }
 
+    /** Sets an optional factory for one trailing ordinary action per displayed row.
+     * Passing null removes any existing trailing row actions. */
+    public void setRowActionFactory(final RowActionFactory factory) {
+        if (rowActionFactory == factory) {
+            return;
+        }
+        rowActionFactory = factory;
+        for (final ChecklistGoalView goal : goals.values()) {
+            goal.setRowActionFactory(factory);
+        }
+    }
+
     private ChecklistGoalView newGoal() {
         final ChecklistGoalView goal = new ChecklistGoalView(getSkin(), complete, notes,
                 separateRowActions ? this::claimMenu : null, separateRowActions ? this::claimNotes : null);
         goal.setTitleHold(() -> titleHold);
         goal.setUncheck(uncheck);
+        goal.setRowActionFactory(rowActionFactory);
         goal.setCommentHost(() -> countsWanted = true, row -> noteOwner == null || noteOwner == row
                 || noteOwner.getStage() == null || !noteOwner.hasOpenNotePanel());
         return goal;
@@ -322,16 +422,20 @@ public final class ChecklistTreeView extends Table {
     }
 
     private boolean claimNotes(final ChecklistNoteRow owner) {
-        if (noteOwner != null && noteOwner != owner && noteOwner.getStage() != null) {
-            final ScrollPane pane = ancestorPane(owner);
-            final float before = pane == null ? 0 : distanceFromTop(pane, owner);
-            if (!noteOwner.dismissForSwitch()) {
-                return false;
-            }
-            if (pane != null) {
-                anchorOwner = owner;
-                anchorPane = pane;
-                anchorDistance = before;
+        if (noteOwner != null && noteOwner != owner) {
+            if (noteOwner.getStage() != null) {
+                final ScrollPane pane = ancestorPane(owner);
+                final float before = pane == null ? 0 : distanceFromTop(pane, owner);
+                if (!noteOwner.dismissForSwitch()) {
+                    return false;
+                }
+                if (pane != null) {
+                    anchorOwner = owner;
+                    anchorPane = pane;
+                    anchorDistance = before;
+                }
+            } else if (noteOwner.getParent() == null) {
+                noteOwner.closeDetached();
             }
         }
         noteOwner = owner;

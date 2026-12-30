@@ -63,6 +63,7 @@ final class ChecklistGoalView extends Table {
     /** Parents whose children are folded away. View state only, like the goal's own toggle. */
     private final Set<String> foldedParents = new HashSet<>();
     private final Map<String, Integer> commentCounts = new HashMap<>();
+    private final ChecklistRowActions rowActions;
     private Runnable rowsChanged = () -> {};
     private Predicate<ChecklistNoteRow> commentsFree = row -> true;
 
@@ -87,6 +88,7 @@ final class ChecklistGoalView extends Table {
         waitingStyle.disabledFontColor = normalStyle.fontColor;
         waitingStyle.checkboxOnDisabled = normalStyle.checkboxOn;
         waitingStyle.checkboxOffDisabled = normalStyle.checkboxOff;
+        rowActions = new ChecklistRowActions(this, () -> snapshot != null && !pending && !loading);
         status = new Label("", skin); status.setWrap(true);
         top().left();
     }
@@ -291,6 +293,8 @@ final class ChecklistGoalView extends Table {
             shape = next;
             layoutPreservingFocus(retained);
             rowsChanged.run();
+        } else if (previous != null && previous != snapshot) {
+            rowActions.refresh(snapshot);
         }
         updateState();
     }
@@ -348,6 +352,11 @@ final class ChecklistGoalView extends Table {
     private void layoutPreservingFocus(final Map<String, ChecklistNoteRow> retainedRows) {
         final Stage stage = getStage();
         final Actor focused = stage == null ? null : stage.getKeyboardFocus();
+        if (rowActions.ownsFocus(focused)) {
+            layoutRows(retainedRows);
+            restoreActionFocus(stage, focused);
+            return;
+        }
         if (focused != null) {
             for (final ChecklistNoteRow row : actionRows.values()) {
                 if (row.hasOpenNotePanel() && focused.isDescendantOf(row)) {
@@ -364,6 +373,26 @@ final class ChecklistGoalView extends Table {
         KeyboardFocusScope.preserveFocus(this, () -> layoutRows(retainedRows));
     }
 
+    /// A same-named action in another slot must never inherit the old occurrence's keyboard focus.
+    private void restoreActionFocus(final Stage stage, final Actor previous) {
+        if (getStage() != stage || stage.getKeyboardFocus() != null
+                && !stage.getKeyboardFocus().isDescendantOf(this)) {
+            return;
+        }
+        if (previous.getStage() == stage && rowActions.ownsFocus(previous) && canRestoreFocus(previous)) {
+            stage.setKeyboardFocus(previous);
+        } else if (toggle != null && toggle.getStage() == stage && canRestoreFocus(toggle)) {
+            stage.setKeyboardFocus(toggle);
+        } else {
+            for (final CheckBox box : boxes.values()) {
+                if (box.getStage() == stage && canRestoreFocus(box)) {
+                    stage.setKeyboardFocus(box);
+                    return;
+                }
+            }
+        }
+    }
+
     private static boolean canRestoreFocus(final Actor actor) {
         if (actor instanceof Disableable && ((Disableable) actor).isDisabled()) return false;
         for (Actor parent = actor; parent != null; parent = parent.getParent()) {
@@ -373,6 +402,7 @@ final class ChecklistGoalView extends Table {
     }
 
     private void layoutRows(final Map<String, ChecklistNoteRow> retainedRows) {
+        rowActions.beginLayout();
         clearChildren(); boxes.clear(); nestedTitles.clear(); branchHeaders.clear(); actionRows.clear(); toggle = null; retry = null; count = null; placeholder = null;
         if (snapshot == null) {
             placeholder = new Label("", getSkin()); placeholder.setWrap(true);
@@ -381,7 +411,7 @@ final class ChecklistGoalView extends Table {
             final Actor only = task(snapshot.getRoot(),false,retainedRows);
             final boolean described = describe(only, snapshot.getRoot());
             // With a description or open comments below, the actions stay beside the title.
-            add(only).growX().minWidth(0).minHeight(48);
+            rowActions.row(-1, snapshot.getRoot(), only, add(only).growX().minWidth(0).minHeight(48));
             addAuthoringSlot(this);
             row();
             if (!described) {
@@ -412,6 +442,7 @@ final class ChecklistGoalView extends Table {
             trailing.add(count);
             final ChecklistNoteRow comments = rootComments(retainedRows);
             addAuthoringSlot(trailing);
+            rowActions.heading(snapshot.getRoot(), trailing);
             add(trailing).padLeft(12).row();
             if (comments == null && expanded) {
                 addDescription(this, snapshot.getRoot(), 12, 2);
@@ -430,6 +461,7 @@ final class ChecklistGoalView extends Table {
             retryCell = add(retry).colspan(2).height(0).minWidth(48).left(); row();
         }
         add(status).colspan(2).growX().minWidth(0).minHeight(24).padLeft(12).row();
+        rowActions.finishLayout();
     }
 
     private void toggleGoal() {
@@ -498,8 +530,10 @@ final class ChecklistGoalView extends Table {
                             : Collections.emptyList(), () -> openInside(first.getDefinitionKey()));
                 }
                 final boolean described = describe(row, first);
-                body.add(row).growX().minWidth(0).minHeight(48)
-                        .padLeft(indent(first.getNestingLevel())).padTop(ROW_GAP).row();
+                final Cell<Actor> cell = body.add(row).growX().minWidth(0).minHeight(48)
+                        .padLeft(indent(first.getNestingLevel())).padTop(ROW_GAP);
+                rowActions.row(i, first, row, cell);
+                body.row();
                 if (!described) {
                     addDescription(body, first, indent(first.getNestingLevel()) + 4, 1);
                 }
@@ -543,8 +577,9 @@ final class ChecklistGoalView extends Table {
                         final ChecklistSnapshot.Entry entry = children.get(j);
                         final Actor row = task(entry,true,retainedRows);
                         final boolean described = describe(row, entry);
-                        nested.add(row)
-                                .growX().minWidth(0).minHeight(48).padTop(ROW_GAP).row();
+                        final Cell<Actor> cell = nested.add(row).growX().minWidth(0).minHeight(48).padTop(ROW_GAP);
+                        rowActions.row(j, entry, row, cell);
+                        nested.row();
                         if (!described) {
                             addDescription(nested, entry, 4, 1);
                         }
@@ -733,6 +768,7 @@ final class ChecklistGoalView extends Table {
     }
 
     private void updateState() {
+        rowActions.updateReadiness();
         // Completing the edited row (or the last sibling of a root draft) would
         // retire its Add capability and discard the unsubmitted title.
         final boolean drafting = authoringDraft != null || !memberDrafts.isEmpty();
@@ -786,6 +822,12 @@ final class ChecklistGoalView extends Table {
         uncheck = action;
         updateState();
     }
+
+    void setRowActionFactory(final ChecklistTreeView.RowActionFactory factory) {
+        rowActions.setFactory(factory, snapshot);
+    }
+
+    void retireRowActions() { rowActions.retire(); }
 
     private boolean canUncheck(final ChecklistSnapshot.Entry entry) {
         return uncheck != null && entry.canUncheck();

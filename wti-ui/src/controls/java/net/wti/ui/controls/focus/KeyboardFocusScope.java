@@ -4,6 +4,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input.Keys;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.Actor;
+import com.badlogic.gdx.scenes.scene2d.EventListener;
 import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.InputListener;
@@ -30,7 +31,8 @@ public final class KeyboardFocusScope implements Disposable {
     private Actor armed;
     private int armedKey;
     private boolean shiftLeft, shiftRight, disposed;
-    private final InputListener input = new InputListener() {
+    private final NavigationInput input = new NavigationInput();
+    private final class NavigationInput extends InputListener {
         @Override public boolean keyDown(final InputEvent event, final int key) {
             if (key == Keys.SHIFT_LEFT) shiftLeft = true;
             if (key == Keys.SHIFT_RIGHT) shiftRight = true;
@@ -80,7 +82,12 @@ public final class KeyboardFocusScope implements Disposable {
             }
             return false;
         }
-    };
+        private void cancelWithin(final Actor actor) {
+            if (armed != null && (armed == actor || armed.isDescendantOf(actor))) {
+                armed = null;
+            }
+        }
+    }
     private final FocusListener focus = new FocusListener() {
         @Override public void keyboardFocusChanged(final FocusEvent event, final Actor actor, final boolean focused) {
             if (focused) { styles.show(actor); reveal(actor); }
@@ -92,6 +99,18 @@ public final class KeyboardFocusScope implements Disposable {
         this.stage = stage;
         stage.getRoot().addCaptureListener(input);
         stage.getRoot().addCaptureListener(focus);
+    }
+
+    /// Cancel this actor's armed activation without forgetting that the key is still physically down.
+    public static void cancelActivationWithin(final Actor actor) {
+        final Stage stage = actor.getStage();
+        if (stage != null) {
+            for (final EventListener listener : stage.getRoot().getCaptureListeners()) {
+                if (listener instanceof NavigationInput) {
+                    ((NavigationInput) listener).cancelWithin(actor);
+                }
+            }
+        }
     }
 
     private boolean valid(final Actor target) {
