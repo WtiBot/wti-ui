@@ -7,6 +7,7 @@ import com.badlogic.gdx.backends.headless.HeadlessApplicationConfiguration
 import com.badlogic.gdx.backends.headless.mock.graphics.MockGraphics
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
+import com.badlogic.gdx.scenes.scene2d.ui.Table
 import com.badlogic.gdx.utils.Array
 import net.wti.quest.api.LiveQuest
 import net.wti.quest.api.QuestStatus
@@ -77,9 +78,11 @@ class QuestDayViewSpec extends Specification {
         final DayPlanView view = new DayPlanView(skin, today, quests)
         view.refresh()
 
-        then: "at least one row is rendered (basic smoke test)"
+        then: "all dated quest rows are rendered"
         final Array children = view.children
         !children.isEmpty()
+        view.hasItems()
+        children.count { it instanceof Table } == quests.size()
     }
 
     private static LiveQuest sampleQuest(
@@ -94,6 +97,7 @@ class QuestDayViewSpec extends Specification {
         quest.parentDayKey = ModelDay.newKey(day.dayNum)
         quest.dayIndex = day.dayNum
         quest.liveKey = liveKey
+        quest.title = liveKey
         quest.key = LiveQuest.newKey(quest.parentDayKey, liveKey)
 
         quest.deadlineMillis = deadlineMillis
