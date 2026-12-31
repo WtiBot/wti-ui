@@ -227,8 +227,8 @@ class BoardSwitcherViewSpec extends Specification {
         expect:
         statusLabel != null
         statusLabel.text.toString() == "Configure"
-        switcher.accessibleItemDescription("studio") == "East Studio (Configure)"
-        switcher.accessibleItemDescription("harbor") == "North Harbor (Current)"
+        switcher.getAccessibleItemDescription("studio") == "East Studio (Configure)"
+        switcher.getAccessibleItemDescription("harbor") == "North Harbor (Current)"
 
         when:
         tap(unconfiguredRow, 1)
@@ -565,7 +565,7 @@ class BoardSwitcherViewSpec extends Specification {
     }
 
     private static Vector2 stagePoint(Actor actor) {
-        actor.localToStageCoordinates(new Vector2(actor.width / 2f, actor.height / 2f))
+        actor.localToStageCoordinates(new Vector2((actor.width / 2f) as float, (actor.height / 2f) as float))
     }
 
     private void key(int keycode) {
